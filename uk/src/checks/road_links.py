@@ -38,7 +38,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json")))
     b = info["bbox"]
     proj = Projector.build(b["south"], b["west"], b["north"], b["east"], info["meters_per_tile"],
-                           info.get("rotation") or 0.0)
+                           info.get("rotation") or 0.0, warp=info.get("warp"))
     cache = os.path.join(map_dir, info["osm_cache"])
     real = osm.load_cache(cache, tuple(info["osm_bbox"]))
     game = osm.load_cache(cache, tuple(info["osm_bbox"]))

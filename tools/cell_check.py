@@ -31,6 +31,11 @@ def read_cell(lots: str, cx: int, cy: int) -> dict[tuple[int, int, int], list[st
         e = head.index(b"\n", o)
         names.append(head[o:e].decode())
         o = e + 1
+    # The cell's lowest level (rust/knoxlots/src/header.rs: field_a, field_b, min_z, max_z):
+    # the lotpack counts levels up from it, so a cell with a basement two levels down was
+    # read two levels high (KnoxMap UK, 2026-11-10: multitile_check found beds and rugs
+    # split across levels at every lot-cell edge beside such a cell).
+    min_z = struct.unpack_from("<IIi", head, o)[2]
     d = open(f"{lots}/world_{cx}_{cy}.lotpack", "rb").read()
     offs = [struct.unpack_from("<Q", d, 12 + 8 * i)[0] for i in range(1024)] + [len(d)]
     out = {}
@@ -46,7 +51,7 @@ def read_cell(lots: str, cx: int, cy: int) -> dict[tuple[int, int, int], list[st
             else:
                 z, r = divmod(k, 64)
                 a, b = divmod(r, 8)
-                out[(i // 32 * 8 + a, i % 32 * 8 + b, z)] = [names[t] for t in struct.unpack_from(f"<{m}I", ch, o)[1:]]
+                out[(i // 32 * 8 + a, i % 32 * 8 + b, z + min_z)] = [names[t] for t in struct.unpack_from(f"<{m}I", ch, o)[1:]]
                 o += 4 * m
                 k += 1
     return out

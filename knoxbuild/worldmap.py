@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from xml.sax.saxutils import quoteattr
 
 from shapely.geometry import LineString, MultiLineString, Polygon, box
@@ -42,28 +43,63 @@ CELL = 300
 # the vanilla style colours; a shed is drawn as a plain building.
 BUILDING_VALUE = {
     "house": "Residential", "apartment": "Residential",
-    "shop": "RetailAndCommercial", "restaurant": "RestaurantsAndEntertainment",
+    "shop": "RetailAndCommercial", "mall": "RetailAndCommercial",
+    "restaurant": "RestaurantsAndEntertainment",
     "school": "CommunityServices", "civic": "CommunityServices",
     "church": "CommunityServices", "medical": "Medical",
     "industrial": "Industrial", "barn": "Industrial", "shed": "yes",
+    "hangar": "Industrial",
+    "terminal": "CommunityServices",
 }
 # Road classes as the map style knows them. It has no class for a service
-# lane, so those draw as the smallest street.
+# lane or an airfield strip, so runways draw as primary, taxiways as secondary,
+# and service lanes as the smallest street.
 HIGHWAY_VALUE = {
     "road_major": "primary", "road_medium": "secondary",
     "road_minor": "tertiary", "road_service": "tertiary",
     "pedestrian": "tertiary",
-    "dirt_path": "trail", "paved_path": "trail",
+    "dirt_path": "trail", "paved_path": "tertiary",
+    "runway": "primary", "taxiway": "secondary",
 }
+# Footways, pavements and driveways stay off the paper map. On a dense estate
+# they were most of a cell's road points, so the cell budget dropped every
+# building and simplified the streets into wedges (Cambourne).
+MINOR_SERVICE = {"driveway", "parking_aisle", "drive-through"}
 RAIL_WIDTH_M = 4.0
+
+
+def _on_paper(cat: str, tags: dict) -> bool:
+    """Whether a way of road class `cat` is drawn on the paper map."""
+    if cat == "paved_path":
+        return False
+    return not (cat == "road_service"
+                and (tags.get("service") or "").lower() in MINOR_SERVICE)
 AREA_VALUE = {"water": ("water", "river"), "pool": ("water", "river"),
-              "forest": ("natural", "forest")}
+              "forest": ("natural", "forest"),
+              "runway": ("highway", "primary"),
+              "taxiway": ("highway", "secondary"),
+              "apron": ("highway", "tertiary")}
 # Streets worth a name on the map. Footpaths carry names too, but labelling
 # every alley and pavement buries the streets people navigate by.
 NAMED_CLASSES = {"road_major", "road_medium", "road_minor", "road_service",
                  "pedestrian"}
+# The credit lines under the OpenStreetMap note on the paper map: names to a line,
+# and tiles between lines.
+CREDIT_NAMES_PER_LINE = 4
+CREDIT_LINE_GAP = 8
 SIMPLIFY = 0.5     # tiles; the map is drawn far smaller than one tile per pixel
 
+# Points in one <street> of streets.xml, at most. Project Zomboid (Build 42) builds
+# each street's outline for the paper map in one shared 3 KB buffer
+# (IsoMetaGrid.clipperBuffer, in WorldMapStreet.createPolygon and
+# clipToObscuredCells) and never makes it bigger there. A street of more than
+# about 190 points overflows it: BufferOverflowException is thrown inside the
+# map's render, and the whole map window - streets, legend, buttons - draws
+# nothing for as long as that street is under the mouse, so the M map looks
+# broken for the rest of the session. Long country roads in OpenStreetMap get
+# there. 32 keeps a piece's outline and its triangles under 3 KB even with every corner mitred.
+# The map joins pieces of one name that share an end, so a road still highlights as one.
+MAX_STREET_POINTS = 32
 
 # Labels: the style layer each goes on and how large, as the vanilla
 # Muldraugh annotations use them.
@@ -74,11 +110,11 @@ BUILDING_SCALE = 0.6
 # Only buildings people would give directions by, and not every one of them:
 # a label per corner shop buries the map.
 LABELLED_KINDS = {"school", "church", "medical", "civic", "industrial", "shop",
-                  "restaurant", "house", "apartment"}
+                  "restaurant", "house", "apartment", "terminal"}
 MIN_LABELLED_TILES = 150
 MAX_BUILDING_LABELS = 40
 MIN_PLACE_TILES = 400
-PLACE_CATEGORIES = {"park", "plaza", "cemetery", "sports", "grass"}
+PLACE_CATEGORIES = {"park", "plaza", "cemetery", "sports", "grass", "airfield"}
 
 
 def write(out_dir: str, map_name: str, proj, info: dict,
@@ -116,22 +152,27 @@ def write(out_dir: str, map_name: str, proj, info: dict,
     # does not get the newer tags - it writes a map with the buildings on it
     # and not one road, river or wood.
     feats = osm.load_cache(cache, wanted, filters=None) or []
+    feats = osm.proposed_roads(feats, info.get("include_proposed_roads", 0))
     if not feats:
         print(f"  paper map           : no download beside the map "
               f"({os.path.basename(cache)}), so it has buildings only - "
               f"generate the map again to put the streets back")
     if info.get("straight_roads"):
         # The streets as the map drew them, not as they are.
-        from generator.octilinear import straighten_roads
+        from generator.octilinear import replay
         from generator.renderer import classify
-        straighten_roads(feats, proj, classify, _is_polygon, map_dir=out_dir)
+        replay(feats, proj, classify, _is_polygon, info, out_dir, map_name)
     clip = shape_px(info.get("shape"), proj)
     streets: dict[str, list[tuple[LineString, float]]] = {}
+    road_lines: dict[tuple[str, float], list[LineString]] = {}
+    railways = []
     for feat in feats:
         if feat.kind == "node":
             continue
         cat = osm.classify(feat.tags, _is_polygon(feat))
         if cat in HIGHWAY_VALUE and not _is_polygon(feat):
+            if not _on_paper(cat, feat.tags):
+                continue
             line = _line(feat, proj)
             if line is None:
                 continue
@@ -146,20 +187,12 @@ def write(out_dir: str, map_name: str, proj, info: dict,
                         continue
                     line = max(parts, key=lambda g: g.length)
             width_tiles = _way_width_m(feat, cat) / metres_per_tile
-            strip = line.buffer(width_tiles / 2, cap_style=2, join_style=2)
-            poly = _clean(strip)
-            if poly is not None:
-                features.append((poly, "highway", HIGHWAY_VALUE[cat]))
+            road_lines.setdefault((HIGHWAY_VALUE[cat], round(width_tiles, 2)), []).append(line)
             name = (feat.tags.get("name") or "").strip()
             if name and cat in NAMED_CLASSES:
                 streets.setdefault(name, []).append((line, width_tiles))
         elif cat == "railway" and not _is_polygon(feat):
-            line = _line(feat, proj)
-            if line is not None:
-                poly = _clean(line.buffer(RAIL_WIDTH_M / metres_per_tile / 2,
-                                          cap_style=2, join_style=2))
-                if poly is not None:
-                    features.append((poly, "railway", "rail"))
+            railways.append(feat)
         elif cat in AREA_VALUE and _is_polygon(feat):
             key, value = AREA_VALUE[cat]
             for ring in _outer_rings(feat, proj):
@@ -178,6 +211,25 @@ def write(out_dir: str, map_name: str, proj, info: dict,
                 if poly is not None and poly.area >= MIN_PLACE_TILES:
                     spot = poly.representative_point()
                     labels.append((name, "text-place", PLACE_SCALE, spot.x, spot.y))
+
+    for (hw_value, width_tiles), lines in road_lines.items():
+        merged = linemerge(unary_union(lines)) if len(lines) > 1 else lines[0]
+        parts = [merged] if isinstance(merged, LineString) else [
+            g for g in getattr(merged, "geoms", []) if isinstance(g, LineString)
+        ]
+        for line in parts:
+            poly = _clean(line.simplify(SIMPLIFY).buffer(
+                width_tiles / 2, cap_style=2, join_style=2
+            ))
+            if poly is not None:
+                features.append((poly, "highway", hw_value))
+
+    from generator.rendering.rails import rail_paths
+    for path in rail_paths(railways, proj):
+        poly = _clean(LineString(path).buffer(RAIL_WIDTH_M / metres_per_tile / 2,
+                                             cap_style=2, join_style=2))
+        if poly is not None:
+            features.append((poly, "railway", "rail"))
 
     for sea in sea_polygons(feats, proj):
         for part in getattr(sea, "geoms", None) or [sea]:
@@ -201,15 +253,83 @@ def write(out_dir: str, map_name: str, proj, info: dict,
     # players open, as the ODbL attribution guidelines ask of produced works.
     labels.append(("Map data (c) OpenStreetMap contributors", "text-note", 0.35,
                    min(width - 1, 150), min(height - 1, 12)))
+    # And the credit for KnoxMap and everyone who made it, under it: one line
+    # for the maker, then the rest in lines of CREDIT_NAMES_PER_LINE.
+    from . import credits
+    people = list(credits.CONTRIBUTORS)
+    credit_lines = [f"Made with KnoxMap by {credits.MAKER}"]
+    credit_lines += ["with " + ", ".join(people[i:i + CREDIT_NAMES_PER_LINE]) if i == 0
+                     else ", ".join(people[i:i + CREDIT_NAMES_PER_LINE])
+                     for i in range(0, len(people), CREDIT_NAMES_PER_LINE)]
+    for n, line in enumerate(credit_lines, start=1):
+        labels.append((line, "text-note", 0.35, min(width - 1, 150),
+                       min(height - 1, 12 + CREDIT_LINE_GAP * n)))
     _write_annotations(os.path.join(out_dir, "worldmap-annotations.lua"),
                        labels, width, height)
     return {"map_features": len(features), "map_cells": cells, "streets": named,
             "labels": len(labels)}
 
-def _lua_string(text: str) -> str:
-    escaped = (text.replace("\\", "\\\\").replace('"', '\\"')
-               .replace("\n", " ").replace("\r", " "))
-    return f'"{escaped}"'
+def lua_string(text: str) -> str:
+    """A Lua string literal for `text`, with every byte above ASCII escaped.
+
+    The game reads worldmap-annotations.lua with a reader that a non-ASCII byte
+    stops: a town whose name is in Cyrillic lost its whole in-game map, and
+    replacing the one Cyrillic character in a name with a Latin lookalike brought
+    all 44 of that map's annotations back (#38). A Lua decimal escape is the same
+    byte in the string and nothing but ASCII in the file, so the name is still
+    the name - the bytes are exactly the UTF-8 they were, and nothing here
+    guesses at how the game reads them.
+    """
+    out = []
+    for char in text:
+        if char == "\\":
+            out.append("\\\\")
+        elif char == '"':
+            out.append('\\"')
+        elif char in "\n\r" or ord(char) < 0x20 or ord(char) == 0x7F:
+            out.append(" ")          # a control character has no place in a label
+        elif ord(char) < 0x7F:
+            out.append(char)
+        else:
+            # UTF-8 never starts or continues with a byte below 128, so every
+            # escape here is three digits and cannot run into the next one.
+            out.extend(f"\\{byte}" for byte in char.encode("utf-8"))
+    return '"' + "".join(out) + '"'
+
+
+_LUA_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f",
+                "v": "\v", "\\": "\\", '"': '"', "'": "'"}
+
+
+def lua_text(literal: str) -> str:
+    """The text a Lua string literal stands for - lua_string() the other way.
+
+    Takes the literal with or without its quotes: the regex that reads a label
+    back out of worldmap-annotations.lua captures what is between them. A string
+    that is not a literal is decoded as it stands, because a map built by an
+    older KnoxMap has raw UTF-8 in that file and it still has to install.
+    """
+    body = literal[1:-1] if (len(literal) >= 2 and literal.startswith('"')
+                             and literal.endswith('"')) else literal
+    out, i = bytearray(), 0
+    while i < len(body):
+        char = body[i]
+        if char != "\\":
+            out += char.encode("utf-8")
+            i += 1
+            continue
+        following = body[i + 1] if i + 1 < len(body) else ""
+        digits = re.match(r"\d{1,3}", body[i + 1:]) if following.isdigit() else None
+        if digits:
+            out.append(int(digits.group(0)) & 0xFF)
+            i += 1 + len(digits.group(0))
+        elif following in _LUA_ESCAPES:
+            out += _LUA_ESCAPES[following].encode("utf-8")
+            i += 2
+        else:
+            out += following.encode("utf-8")     # not an escape Lua knows: keep it
+            i += 2
+    return out.decode("utf-8", errors="replace")
 
 
 def _write_annotations(path: str, labels: list[tuple[str, str, float, float, float]],
@@ -226,7 +346,7 @@ def _write_annotations(path: str, labels: list[tuple[str, str, float, float, flo
             continue
         seen.add((name, layer))
         lines += [
-            f"\tsymbol = symbolsAPI:addUntranslatedText({_lua_string(name)}, "
+            f"\tsymbol = symbolsAPI:addUntranslatedText({lua_string(name)}, "
             f'"{layer}", {round(x + ox)}, {round(y + oy)})',
             "\tsymbol:setRGBA(0.000, 0.000, 0.000, 0.000)",
             f"\tsymbol:setScale({scale:.3f})",
@@ -283,7 +403,10 @@ def _write_worldmap(path: str, features: list[tuple[Polygon, str, str]],
         for cy in range(max(0, int(miny // CELL)), min(height // CELL, int(maxy // CELL) + 1)):
             for cx in range(max(0, int(minx // CELL)), min(width // CELL, int(maxx // CELL) + 1)):
                 x0, y0 = cx * CELL, cy * CELL
-                clipped = poly.intersection(box(x0, y0, x0 + CELL, y0 + CELL))
+                if minx >= x0 and maxx <= x0 + CELL and miny >= y0 and maxy <= y0 + CELL:
+                    clipped = poly
+                else:
+                    clipped = poly.intersection(box(x0, y0, x0 + CELL, y0 + CELL))
                 for part in _parts(clipped):
                     if part.area < 1:
                         continue
@@ -305,6 +428,19 @@ def _write_worldmap(path: str, features: list[tuple[Polygon, str, str]],
             f.write("\n </cell>\n")
         f.write("</world>\n")
     return len(by_cell)
+    
+def _street_pieces(coords: list, most: int = MAX_STREET_POINTS) -> list[list]:
+    """`coords` cut into runs of at most `most` points, each starting on the last
+    one's final point, so together they are the same line (see MAX_STREET_POINTS)."""
+    if len(coords) <= most:
+        return [coords]
+    pieces, i = [], 0
+    while i < len(coords) - 1:
+        pieces.append(coords[i:i + most])
+        i += most - 1
+    return pieces
+
+
 
 
 def _write_streets(path: str, streets: dict[str, list[tuple[LineString, float]]]) -> int:
@@ -324,10 +460,11 @@ def _write_streets(path: str, streets: dict[str, list[tuple[LineString, float]]]
                 line = line.simplify(SIMPLIFY)
                 if line.length < 10:
                     continue
-                pts = "\n".join(f'            <point x="{x + ox:.1f}" y="{y + oy:.1f}"/>'
-                                for x, y in line.coords)
-                f.write(f'    <street name={quoteattr(name)} width="{width}">\n'
-                        f'        <points>\n{pts}\n        </points>\n    </street>\n')
-                count += 1
+                for coords in _street_pieces(list(line.coords)):
+                    pts = "\n".join(f'            <point x="{x + ox:.1f}" y="{y + oy:.1f}"/>'
+                                    for x, y in coords)
+                    f.write(f'    <street name={quoteattr(name)} width="{width}">\n'
+                            f'        <points>\n{pts}\n        </points>\n    </street>\n')
+                    count += 1
         f.write("</streets>\n")
     return count

@@ -3,6 +3,7 @@ and handing a map to WorldEd.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import shutil
@@ -11,13 +12,14 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, jsonify, make_response, request, send_file
 
 import knoxfiles
 import knoxlog
 import knoxstop
 from generator import edits as mapedits
 from generator import osm, renderer, sketch
+from generator.rendering.forest_params import ForestParams
 from knoxbuild import mapstate
 from knoxbuild.settings import Settings
 
@@ -30,17 +32,78 @@ from web.checks import (BASE_BYTES, BIG_AREA_KM2, BIG_TILES_PER_SIDE,
                         _shape_rings, _too_big_for_memory, tidy_scale)
 from web.common import (SAFE_NAME, _bbox_area_km2, _cos_lat, _json_body,
                         _map_dir, _worlded_exe, failed, log)
-from web.jobs import _PROGRESS_LOCK, _set_progress, _stopped, _stopper
-from web.mapfiles import (_load_edits, _load_settings, _load_sketch,
+from web.jobs import _PROGRESS_LOCK, _hold, _set_progress, _stopped, _stopper
+from web.mapfiles import (_audited, _load_edits, _load_settings, _load_sketch,
                           _map_summary, _osm_cache_for, _population,
                           _save_design, _save_settings, _save_sketch)
 
 bp = Blueprint("generation", __name__)
 
 
+def _sketch_signature(drawn) -> str:
+    return hashlib.sha256(json.dumps(drawn, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 @bp.route("/api/generate", methods=["POST"])
 def generate():
+    return _generate(_json_body())
+
+
+@bp.route("/api/forecast", methods=["POST"])
+def api_forecast():
+    """How long this area will take, from how long the last maps did.
+
+    Asked before Generate, so it comes with the area in the request rather than
+    reading a map that does not exist yet. Nothing here refuses anything: the
+    size checks already do that, and this is the answer to "can I do this
+    tonight?".
+    """
+    from web.forecast import forecast
+
     data = _json_body()
+    try:
+        south, west, north, east = (float(data["south"]), float(data["west"]),
+                                    float(data["north"]), float(data["east"]))
+        meters_per_tile = float(data.get("metersPerTile") or 1.0)
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Draw an area first."}), 400
+    (south, west, north, east), why = _normalise_bbox(south, west, north, east)
+    if why:
+        return jsonify({"error": why}), 400
+    map_name = str(data.get("mapName") or "").strip()
+    map_dir = (common.OUTPUT_DIR / map_name) if map_name and "/" not in map_name and "\\" not in map_name else None
+    return jsonify(forecast(common.OUTPUT_DIR, south, west, north, east,
+                            tidy_scale(meters_per_tile),
+                            map_dir=map_dir if map_dir and map_dir.is_dir() else None))
+
+
+def _fetch_landcover(knoxdata, settings, bbox, map_name) -> None:
+    """Download the WorldCover tiles this map needs, if they are not cached.
+
+    The other layers apply only what is already on disk, but without this
+    one the ground is a guess, and nothing else in the app fetches it. A
+    3-degree tile is 20-120 MB, once; after that every map on it is offline.
+    A failed download is logged and the map is built without it."""
+    source = knoxdata.sources().get("worldcover")
+    if (source is None or not source.enabled(settings)
+            or not source.available(bbox) or source.cached(bbox)):
+        return
+
+    def progress(done, total):
+        mb = f"{done / 1e6:.0f} of {total / 1e6:.0f} MB" if total else f"{done / 1e6:.0f} MB"
+        _set_progress(map_name, stage="osm", done=done, total=total or 0,
+                      note=f"Downloading land cover (ESA WorldCover, once per area) - {mb}")
+
+    progress(0, 0)
+    try:
+        source.fetch(tuple(bbox), progress_cb=progress)
+        log.info("generate %s: fetched WorldCover", map_name)
+    except Exception as exc:             # noqa: BLE001 - optional, never fatal
+        log.warning("generate %s: WorldCover download failed - %s: %s",
+                    map_name, type(exc).__name__, exc)
+
+
+def _generate(data):
     # A map drawn on the editor's own sheet brings its own size and its own
     # corner of the world; the box and the features both come out of it, so
     # there is nothing to draw on the world map and nothing to download.
@@ -98,8 +161,8 @@ def generate():
 
     raw_name = data.get("mapName")
     if not isinstance(raw_name, str) or not raw_name.strip():
-        raw_name = f"knoxify_{int(time.time())}"
-    map_name = SAFE_NAME.sub("_", raw_name).strip("_") or f"knoxify_{int(time.time())}"
+        raw_name = f"knoxmap_{int(time.time())}"
+    map_name = SAFE_NAME.sub("_", raw_name).strip("_") or f"knoxmap_{int(time.time())}"
 
     # Upper bound on the final bitmap size before we even hit Overpass.
     approx_w = ((east - west) * 111320 * _cos_lat((south + north) / 2)) / meters_per_tile
@@ -137,9 +200,14 @@ def generate():
     # holds nothing but the settings, and every failed attempt left one behind.
     made_here = not map_dir.exists()
     map_dir.mkdir(parents=True, exist_ok=True)
+    busy = _hold(map_dir, "generated")
+    if busy is not None:
+        return busy
+
+    drawing_saved = False
 
     def forget_empty_folder() -> None:
-        if made_here and not (map_dir / f"{map_name}_info.json").exists():
+        if made_here and not drawing_saved and not (map_dir / f"{map_name}_info.json").exists():
             shutil.rmtree(map_dir, ignore_errors=True)
 
     bbox = (south, west, north, east)
@@ -147,18 +215,27 @@ def generate():
     # use the same ones without the page having to send them again - and so a
     # map from last week can be reproduced exactly.
     settings = Settings.from_dict(data.get("settings"))
-    _save_settings(map_dir, settings)
+    try:
+        _save_settings(map_dir, settings)
+    except OSError as exc:
+        forget_empty_folder()
+        return failed(f"Could not save this map's settings: {exc}.", 500, exc)
 
     # The drawn map, kept beside the real one. The page sends it when there is
     # one; when there is not, whatever was drawn for this map last time is used
     # again, so Generate map twice over does not quietly lose it.
-    if isinstance(design, dict):
-        _save_design(map_dir, design)
-    drawn = data.get("sketch")
-    if drawn is None:
-        drawn = _load_sketch(map_dir)
-    else:
-        _save_sketch(map_dir, drawn)
+    try:
+        if isinstance(design, dict):
+            _save_design(map_dir, design)
+        drawn = data.get("sketch")
+        if drawn is None:
+            drawn = _load_sketch(map_dir)
+        else:
+            _save_sketch(map_dir, drawn)
+        drawing_saved = isinstance(design, dict) or bool(
+            drawn.get("features") if isinstance(drawn, dict) else False)
+    except OSError as exc:
+        return failed(f"Could not save this map's drawing: {exc}.", 500, exc)
     drawn_only = bool(data.get("drawnOnly"))
 
     # What to download. A map turned to its street grid (see
@@ -180,7 +257,7 @@ def generate():
     if features is None:
         _set_progress(map_name, stage="osm", done=0, total=1)
         def _progress(i, total, note=""):
-            _set_progress(map_name, stage="osm", done=i - 1, total=total,
+            _set_progress(map_name, stage="osm", done=max(0, i - 1), total=total,
                           note=note)
 
         try:
@@ -208,21 +285,51 @@ def generate():
     # so the street angle, the ground, the gardens and the .tbx all see them
     # exactly as they see a mapped one (generator/overture.py).
     gaps = {"added": 0}
-    if settings.fill_gaps:
-        from generator import overture
+    if settings.fill_gaps and not settings.terrain_only:
+        from generator import msbuildings, overture
         _set_progress(map_name, stage="overture", done=0, total=1)
+        # Microsoft's files first: plain downloads, nothing to install. Overture
+        # (DuckDB) only if they cannot be reached.
+        source = "Microsoft's footprints"
         try:
-            features, gaps = overture.add_missing(
-                features, fetch_box, str(map_dir), map_name,
-                should_stop=_stopper(map_name))
+            try:
+                features, gaps = msbuildings.add_missing(
+                    features, fetch_box, str(map_dir), map_name,
+                    should_stop=_stopper(map_name))
+            except knoxstop.Stopped:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.warning("microsoft buildings %s: %s", map_name, exc)
+                source = "Overture Maps"
+                features, gaps = overture.add_missing(
+                    features, fetch_box, str(map_dir), map_name,
+                    should_stop=_stopper(map_name))
         except knoxstop.Stopped:
             return _stopped(map_name, "generate")
         except Exception as exc:  # noqa: BLE001 - OSM alone still makes a map
             log.warning("overture %s: %s", map_name, exc)
             gaps = {"added": 0, "error": str(exc)}
         if gaps.get("added"):
-            log.info("overture %s: %d buildings OSM had not got, from %d fetched",
-                     map_name, gaps["added"], gaps.get("fetched", 0))
+            log.info("fill gaps %s: %d buildings OSM had not got, from %d fetched (%s)",
+                     map_name, gaps["added"], gaps.get("fetched", 0), source)
+        else:
+            # A town that came out empty is the report KnoxMap gets most, and
+            # this used to end in "0 from Overture" whether the package that
+            # reads it was missing, the download failed, or OpenStreetMap
+            # already had every roof in the box - the one case that needs
+            # nothing done about it. The window says this beside the finished
+            # map, and offers the install when a missing package is the reason
+            # (the reply's `gapFillWhy`, web/system.py's /api/install-optional).
+            roofs = gaps.get("fetched", 0)
+            if gaps.get("error") or gaps.get("why"):
+                gaps["why"] = gaps.get("error") or gaps.get("why")
+            elif roofs:
+                gaps["why"] = (f"{source} had {roofs} roof{'s' if roofs != 1 else ''} here "
+                               "and OpenStreetMap already had every one of them")
+            else:
+                gaps["why"] = (f"{source} had nothing here, so OpenStreetMap's own "
+                               "buildings are all there is")
+            log.warning("fill gaps %s: nothing added - %s", map_name, gaps["why"])
 
     # What the mapper drew, on top of whatever came down. It goes in here, with
     # the real features and before a single thing is measured from them, so the
@@ -237,6 +344,7 @@ def generate():
         log.info("generate %s: %d removed, %d moved, %d retagged by hand",
                  map_name, used["removed"], used["moved"], used["tags"])
 
+    features = osm.proposed_roads(features, settings.include_proposed_roads)
     drawn_features = sketch.features(drawn)
     if drawn_features:
         features = list(features) + drawn_features
@@ -253,8 +361,77 @@ def generate():
     osm_cache_name = Path(cache).name
     osm_bbox = fetch_box
 
+    layers = None
+    landcover_for = None
+    suggested_preset = None
+    try:
+        import knoxdata
+        from knoxdata import cache as layer_cache
+        from knoxdata.worldcover import suggest_preset
+        # Read here so RENDER_SETTINGS can tell a changed knob needs a redraw.
+        layer_knobs = {
+            "landcover": settings.landcover, "elevation": settings.elevation,
+            "max_relief": settings.max_relief, "ne_context": settings.ne_context,
+            "region_override": settings.region_override,
+            "hospitals": settings.hospitals,
+            "hospitals_place_missing": settings.hospitals_place_missing,
+            "climate_flavor": settings.climate_flavor,
+            "winter_look": settings.winter_look,
+        }
+        layers = knoxdata.MapContext(
+            bbox=(south, west, north, east), settings=settings,
+            map_dir=map_dir, map_name=map_name, features=features)
+        # The map image runs past the bbox to whole cells, turned with the
+        # map: fetch every WorldCover tile under it, not only the bbox's.
+        try:
+            from generator.rendering.projection import Projector
+            extent = Projector.build(south, west, north, east, meters_per_tile,
+                                     rotation).latlon_bbox()
+        except Exception:                # noqa: BLE001
+            extent = (south, west, north, east)
+        _fetch_landcover(knoxdata, settings, extent, map_name)
+        report = knoxdata.run_layers(settings, (south, west, north, east), map_dir,
+                                     map_name=map_name, features=features,
+                                     ctx=layers, require_cache=True)
+        if report.get("used"):
+            log.info("generate %s: data layers used %s", map_name,
+                     ", ".join(report["used"]))
+        landcover_for = knoxdata.landcover_for(settings, (south, west, north, east))
+        fractions = (report.get("worldcover") or {}).get("fractions") or {}
+        if fractions:
+            suggested_preset = suggest_preset(fractions)
+        layer_cache.write_json(map_dir / f"{map_name}_knoxdata.json", {
+            "used": report.get("used", []),
+            "region": layers.region,
+            "climate": layers.climate,
+            "landcover": fractions,
+            "suggestedPreset": suggested_preset,
+            "knobs": layer_knobs,
+        })
+    except Exception as exc:             # noqa: BLE001 - optional, never fatal
+        log.warning("generate %s: data layers skipped - %s: %s", map_name,
+                    type(exc).__name__, exc)
+
     osm_time = time.time() - t0
-    _set_progress(map_name, stage="render", features=len(features))
+    # Both vanilla layouts can use the native road search.
+    from generator.roadgraph import rustsearch
+    native_ok = rustsearch.available()
+    slow_roads = int(settings.straight_roads) in renderer.ROAD_LAYOUTS and not native_ok
+    if slow_roads:
+        log.warning("generate %s: the road router (knoxroute) was not found - routing the "
+                    "roads in Python, which is far slower", map_name)
+    from web import forecast
+    est_render = None
+    try:
+        gen_rate = forecast.rates(map_dir.parent).get("generate")
+        if gen_rate:
+            est_render = max(10, int(round(gen_rate * approx_w * approx_h - osm_time)))
+    except Exception:                    # noqa: BLE001 - optional forecast
+        est_render = None
+    _set_progress(map_name, stage="render", features=len(features),
+                  slowRoads=slow_roads, nativeAccelerated=native_ok,
+                  **({"estimatedSeconds": est_render} if est_render else {}))
+    t_render_start = time.time()
 
     try:
         result = renderer.render(
@@ -265,12 +442,44 @@ def generate():
             spawn_density=settings.spawn_density,
             tree_density=settings.tree_density,
             forest_density=settings.forest_density,
+            forest_params=ForestParams(
+                stand_m=settings.forest_stand_m, edge_m=settings.forest_edge_m,
+                thickets=settings.forest_thickets,
+                stand_variety=settings.forest_stand_variety,
+                raggedness=settings.forest_raggedness,
+                edge_wobble=settings.forest_edge_wobble,
+                spill_thick=settings.forest_spill_thick,
+                keep_meadows=settings.forest_keep_meadows,
+                seed=settings.forest_seed,
+                house_clearing_m=settings.forest_house_clearing_m,
+                big_trees=settings.forest_big_trees,
+                groves=settings.forest_groves,
+                wild_growth=settings.forest_wild_growth,
+                shrubland=settings.forest_shrubland),
             rotation=rotation,
             osm_cache=osm_cache_name,
             osm_bbox=osm_bbox,
             shape=shape,
             straight_roads=int(settings.straight_roads),
+            include_proposed_roads=int(settings.include_proposed_roads),
+            fill_frontage=int(settings.fill_frontage),
+            terrain_only=int(settings.terrain_only),
+            landcover_for=landcover_for,
+            climate=(layers.climate if layers else None),
+            # The country builds the ground its own way (back alleys in GB);
+            # "Default" architecture builds every country the game's way.
+            country=(layers.region if layers and settings.arch_style != "off" else None),
+            winter_look=settings.winter_look,
+            elevation=(layers.elevation if layers else None),
+            elevation_span=((layers.report.get("elevation_3dep") or {}).get("span_m")
+                            if layers else None),
             should_stop=_stopper(map_name),
+            progress=lambda done, total: _set_progress(
+                map_name, stage="chunks", done=done, total=total, fraction=None),
+            road_progress=lambda done, total: _set_progress(
+                map_name, stage="roads", done=done, total=total, fraction=None),
+            render_progress=lambda frac, note=None: _set_progress(
+                map_name, stage="render", done=0, total=0, fraction=frac, note=note),
         )
     except knoxstop.Stopped:
         return _stopped(map_name, "generate")
@@ -288,17 +497,30 @@ def generate():
             f"the memory of 1 m. Everything downloaded is kept, so a second run "
             f"starts from the OpenStreetMap data already on disk.", 507)
 
+    render_time = time.time() - t_render_start
+    total_time = time.time() - t0
     _write_readme(map_dir, map_name, result)
     _set_progress(map_name, stage="done")
-    mapstate.stamp(str(map_dir), "generate")
+    mapstate.stamp(str(map_dir), "generate", took=total_time)
     from_addresses = 0
+    street_infill = 0
+    street_infill_report: dict = {}
     try:
         with open(map_dir / f"{map_name}_info.json", encoding="utf-8") as f:
-            from_addresses = json.load(f).get("houses_from_addresses", 0)
+            applied = json.load(f)
+        from_addresses = applied.get("houses_from_addresses", 0)
+        applied["sketch_hash"] = _sketch_signature(drawn)
+        applied["drawn_only"] = drawn_only
+        # houses_infilled is the street infill's own count, written by the
+        # renderer; the gap fill's is kept beside it, not over it.
+        applied["houses_from_gap_fill"] = int(gaps.get("added", 0))
+        street_infill = int(applied.get("houses_infilled", 0))
+        street_infill_report = dict(applied.get("street_infill_report") or {})
+        knoxfiles.write(str(map_dir / f"{map_name}_info.json"), applied)
     except (OSError, ValueError):
         pass
     log.info("generate %s: done, %d features, %dx%d tiles, rotation %.1f, "
-             "%d houses from addresses, %d from Overture, %.1fs (download %.1fs)",
+             "%d houses from addresses, %d from gap fill, %.1fs (download %.1fs)",
              map_name, len(features), result.width, result.height, rotation,
              from_addresses, gaps.get("added", 0), time.time() - t0, osm_time)
 
@@ -311,6 +533,9 @@ def generate():
         "featureCount": len(features),
         "rotation": round(rotation, 1),
         "osmSeconds": round(osm_time, 2),
+        "renderSeconds": round(render_time, 2),
+        "totalSeconds": round(total_time, 2),
+        "nativeAccelerated": native_ok,
         # What Overture put in that OpenStreetMap had not got, so the window
         # can say whether turning it on was worth it here.
         # What the window warned about and the mapper went ahead with anyway,
@@ -319,8 +544,21 @@ def generate():
         # As they were taken, clamped and saved - not as the page sent them -
         # so it can tell afterwards which knobs have really been moved since.
         "settings": settings.to_dict(),
-        "fromOverture": gaps.get("added", 0),
-        "overtureError": gaps.get("error") or gaps.get("why") or "",
+        # What the gap fill put in that OpenStreetMap had not got - Microsoft's
+        # footprints or Overture, whichever answered - and when it added
+        # nothing, why not, in a sentence the window can show as it stands.
+        "fromGapFill": gaps.get("added", 0),
+        "fromStreetInfill": street_infill,
+        # Why street infill left gaps empty, and what it made (the infill's own
+        # reasons: generator/rendering/infill.py), for the panel under the tiles.
+        "streetInfillReport": street_infill_report,
+        "gapFillWhy": gaps.get("error") or gaps.get("why") or "",
+        # What the optional data layers did (knoxdata/): which applied, the
+        # suggested preset from real land cover, and the region/climate read.
+        "dataLayers": (layers.report.get("used", []) if layers else []),
+        "suggestedPreset": suggested_preset,
+        "region": (layers.region if layers else ""),
+        "climate": (layers.climate if layers else {}),
         "files": {
             "landscape": f"/output/{map_name}/{Path(result.landscape_path).name}",
             "vegetation": f"/output/{map_name}/{Path(result.vegetation_path).name}",
@@ -393,8 +631,37 @@ def api_buildings():
     map_dir = _map_dir(data.get("mapName", ""))
     if map_dir is None:
         return jsonify({"error": "Unknown map."}), 404
+    busy = _hold(map_dir, "built")
+    if busy is not None:
+        return busy
     settings = Settings.from_dict(data.get("settings"))         if data.get("settings") else _load_settings(map_dir)
-    _save_settings(map_dir, settings)
+    try:
+        _save_settings(map_dir, settings)
+    except OSError as exc:
+        return failed(f"Could not save this map's settings: {exc}.", 500, exc)
+    terrain = None
+    if "sketch" in data:
+        drawn = data["sketch"]
+        if not isinstance(drawn, dict) or not isinstance(drawn.get("features"), list):
+            return jsonify({"error": "Expected a GeoJSON FeatureCollection."}), 400
+        applied = knoxfiles.read(str(map_dir / f"{map_dir.name}_info.json"), "what the map is", default={})
+        drawn_only = bool(data.get("drawnOnly", applied.get("drawn_only", False)))
+        changed = (applied.get("sketch_hash") != _sketch_signature(drawn)
+                   or bool(applied.get("drawn_only")) != drawn_only)
+        # Old maps with no sketches need no terrain refresh on their first Build.
+        if "sketch_hash" not in applied and not drawn["features"] and not _load_sketch(map_dir).get("features"):
+            changed = drawn_only != bool(applied.get("drawn_only"))
+        if changed:
+            if not applied.get("bbox"):
+                return jsonify({"error": "Generate the map before building its drawings."}), 400
+            log.info("buildings %s: applying changed drawings before building", map_dir.name)
+            refreshed = make_response(_generate({
+                **applied["bbox"], "mapName": map_dir.name,
+                "metersPerTile": applied["meters_per_tile"], "shape": applied.get("shape"),
+                "settings": settings.to_dict(), "sketch": drawn, "drawnOnly": drawn_only}))
+            if refreshed.status_code >= 400:
+                return refreshed
+            terrain = refreshed.get_json()
     log.info("buildings %s: started", map_dir.name)
     # Say so now if this PC cannot hold the map's bitmaps, rather than after
     # minutes of work. Free memory moves, so only a 32-bit Python's hard 2 GB
@@ -411,9 +678,36 @@ def api_buildings():
     out = io.StringIO()
     try:
         from contextlib import redirect_stdout
+        layout_started: float | None = None
+
         def say(text: str, fraction: float | None) -> None:
+            nonlocal layout_started
+            extra: dict = {}
+            if text.startswith("Laying out buildings:"):
+                if layout_started is None:
+                    layout_started = time.time()
+                parts = text.split(":", 1)[1].split(" of ")
+                if len(parts) == 2:
+                    try:
+                        done = int(parts[0].replace(",", "").strip())
+                        total = int(parts[1].replace(",", "").strip())
+                        extra = {"done": done, "total": total,
+                                 "etaStarted": layout_started, "etaDisable": False}
+                    except ValueError:
+                        pass
+            elif text.startswith("Laying out "):
+                if layout_started is None:
+                    layout_started = time.time()
+                extra = {"done": None, "total": None, "etaStarted": layout_started,
+                         "etaDisable": True}
+            elif fraction is not None and fraction <= 0.05:
+                extra = {"done": None, "total": None, "etaStarted": None,
+                         "etaDisable": True}
+            else:
+                extra = {"done": None, "total": None, "etaStarted": None,
+                         "etaDisable": False}
             _set_progress(map_dir.name, stage="buildings", note=text,
-                          fraction=fraction)
+                          fraction=fraction, **extra)
 
         say("Starting", 0.0)
         with redirect_stdout(out):
@@ -441,13 +735,46 @@ def api_buildings():
                  out.getvalue()[-4000:])
         return failed(f"Building generation failed: {exc}", 500, exc)
     tbx = sorted((map_dir / "buildings").glob("*.tbx"))
-    mapstate.stamp(str(map_dir), "build")
+    mapstate.stamp(str(map_dir), "build", took=time.time() - t0)
     log.info("buildings %s: %d files in %.1fs\n%s", map_dir.name, len(tbx),
              time.time() - t0, out.getvalue()[-3000:])
-    return jsonify({"count": len(tbx),
+    return jsonify({"count": len(tbx), "terrain": terrain,
                     "pzw": f"{map_dir.name}.pzw",
+                    # So the window can say what did not get built without
+                    # anybody reading a log for it.
+                    "left_out": _log_left_out(map_dir),
                     "settings": settings.to_dict(),
-                    "population": _population(map_dir)})
+                    "population": _audited(map_dir, _population(map_dir))})
+
+
+def _log_left_out(map_dir) -> dict:
+    """Why footprints did not become buildings, in the log as well as the file.
+
+    The build prints this among everything else it has to say, and only the
+    last 3000 characters of that reach the log - on a map with a lot to report
+    the block scrolls off. It is the first thing wanted when somebody says
+    nothing generated where their house is, and the report zip carries both
+    this line and the file it names (knoxbuild/build.py, knoxlog.report_zip).
+
+    Returns the counts in words as well, which is what the window shows under
+    the Buildings step so that nobody has to go and read a log at all.
+    """
+    from knoxbuild import why
+
+    try:
+        report = why.summary(str(map_dir))
+    except OSError:
+        return {}
+    if not report["total"]:
+        log.info("left out %s: nothing - every footprint became a building",
+                 map_dir.name)
+        return report
+    log.info("left out %s: %d footprints (%s); each one with where and why in %s",
+             map_dir.name, report["total"],
+             ", ".join(f"{line['n']} {line['reason']}"
+                       for line in report["lines"]),
+             f"{map_dir.name}_left_out.csv")
+    return report
 
 
 @bp.route("/api/layout-preview")
@@ -489,11 +816,14 @@ def api_zombies():
     # the preset being asked for, so "town" after a recount at 1.5 stayed 1.5.
     settings = Settings.from_dict(data.get("settings"))         if data.get("settings") else _load_settings(map_dir)
     try:
+        _save_settings(map_dir, settings)
+    except OSError as exc:
+        return failed(f"Could not save this map's settings: {exc}.", 500, exc)
+    try:
         summary = recount(str(map_dir), settings)
     except FileNotFoundError as exc:
         return failed(f"Cannot recount zombies: {exc}.", 400, exc)
-    _save_settings(map_dir, settings)
-    return jsonify({"population": summary})
+    return jsonify({"population": _audited(map_dir, summary)})
 
 
 @bp.route("/api/worlded", methods=["POST"])
@@ -514,7 +844,12 @@ def api_worlded():
     pzw = map_dir / f"{map_dir.name}.pzw"
     if not pzw.exists():
         return jsonify({"error": "No .pzw yet — generate the buildings first."}), 400
-    subprocess.Popen(knoxpaths.command_for(exe) + [str(pzw)])
+    try:
+        subprocess.Popen(knoxpaths.command_for(exe) + [str(pzw)])
+    except OSError as exc:
+        # Wine missing, or the tool moved since it was found: a request that
+        # cannot start a program is the caller's problem to read, not a 500.
+        return failed(f"Could not start PZWorldEd: {exc}.", 400, exc)
     return jsonify({"launched": str(pzw)})
 
 

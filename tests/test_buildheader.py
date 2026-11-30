@@ -75,7 +75,7 @@ class TableTests(unittest.TestCase):
         b = building([[[1, 1]]])
         placed = placed_rooms([(b, 10, 3, 0)])
         cx = (24000 + 10) // 256
-        rooms, buildings = cell_tables(cx, 0, placed, 24000)
+        rooms, buildings = cell_tables(cx, 0, placed, (24000, 0))
         self.assertEqual(rooms[0]["rects"], [((24000 + 10) % 256, 3, 2, 1)])
         self.assertEqual(buildings, [[0]])
 
@@ -88,6 +88,15 @@ class TableTests(unittest.TestCase):
         rooms, buildings = cell_tables(82, 1, placed_rooms(lots))
         self.assertEqual([r["rects"][0][:2] for r in rooms], [(158, 24), (18, 54)])
         self.assertEqual(buildings, [[0], [1]])
+
+
+class BasementTests(unittest.TestCase):
+    def test_a_basement_is_its_own_building(self):
+        # As in every map the game ships; joined to the house, the game took
+        # the house's roof off.
+        house = building([[[1, 1], [1, 1]]], names=("hall",))
+        bsmt = building([[[1, 1], [1, 1]]], names=("storage",))
+        self.assertEqual(len(placed_rooms([(house, 10, 10, 0), (bsmt, 10, 10, -1)])), 2)
 
 
 if __name__ == "__main__":

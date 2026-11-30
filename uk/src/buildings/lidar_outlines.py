@@ -76,13 +76,12 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json")))
     b = info["bbox"]
     proj = RP.Projector.build(b["south"], b["west"], b["north"], b["east"],
-                              info["meters_per_tile"], info.get("rotation") or 0.0)
+                              info["meters_per_tile"], info.get("rotation") or 0.0, warp=info.get("warp"))
     gj_path = os.path.join(map_dir, f"{name}_buildings.geojson")
     gj = json.load(open(gj_path, encoding="utf-8"))
     real = {str(f["properties"]["osm_id"]): f for f in
             json.load(open(os.path.join(area, "buildings.geojson"), encoding="utf-8"))["features"]}
-    corners = [proj.to_latlon(x, y) for x, y in ((0, 0), (proj.width, 0), (0, proj.height),
-                                                (proj.width, proj.height))]
+    corners = [proj.to_latlon(x, y) for x, y in proj.border_px()]   # a warped map's edges bend
     es, ns = zip(*[RP.TO_BNG.transform(lon, lat) for lat, lon in corners])
     lidar = RP.Lidar(area, (int(min(es)) - 5, int(min(ns)) - 5, int(max(es)) + 5, int(max(ns)) + 5))
 
@@ -132,7 +131,7 @@ def main() -> int:
         # The outline as a few solid rectangles at least MIN_SIDE across: the
         # body, the tower, a real wing. Eaves, buttresses and a porch's edge
         # are left off; edges come out straight.
-        rects = [r for r in RP.roof_rects(built.astype(int).tolist())
+        rects = [r for r in RP.roof_rects(built.astype(int).tolist(), keep_greedy=True)
                  if min(r[2], r[3]) >= MIN_SIDE and r[2] * r[3] >= MIN_SIDE * MIN_SIDE]
         if not rects:
             print(f"{osm_id}: no solid part in the LiDAR, outline kept")

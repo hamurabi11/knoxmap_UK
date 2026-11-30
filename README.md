@@ -12,7 +12,7 @@
   <img alt="Project Zomboid Build 42" src="https://img.shields.io/badge/Project%20Zomboid-Build%2042-8b0000"/>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d6"/>
   <img alt="Linux and macOS" src="https://img.shields.io/badge/Linux%20%C2%B7%20macOS-supported-4c8b2b"/>
-  <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776ab"/>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776ab"/>
   <img alt="Unofficial fan project" src="https://img.shields.io/badge/unofficial-fan%20project-555"/>
 </p>
 
@@ -55,7 +55,7 @@ actually lived, and installs the result as a mod.
   schools, churches, clinics, offices and factories laid out as what they are.
   Every room has a light switch, every staircase is clear, and roofs follow the
   footprint.
-- **Real heights, up to 30 storeys**, taken from OpenStreetMap where they are
+- **Real heights, up to 31 storeys**, taken from OpenStreetMap where they are
   mapped and from the neighbours where they are not.
 - **Working lifts** in buildings of five storeys or more, when the
   [Elevators](https://steamcommunity.com/sharedfiles/filedetails/?id=3780306632)
@@ -100,11 +100,13 @@ actually lived, and installs the result as a mod.
 ## Quick start
 
 **You need:** Windows 10 or 11 · **Project Zomboid Build 42** installed through
-Steam · an internet connection. Python is optional: if your PC doesn't have it,
-setup downloads a private copy into the KnoxMap folder.
+Steam · an internet connection · the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vc14/vc_redist.x64.exe)
+version 14.51.36247 or newer. Python is optional: if your PC doesn't have it,
+setup downloads a private copy into the KnoxMap folder. If Setup says the C++
+runtime is missing or old, install it from that link, then run Setup again.
 
 **On Linux or macOS** it is `./setup.sh` once and `./knoxmap.sh` after that,
-and you need your own 64-bit Python 3.10+. Everything works; Compile runs the
+and you need your own 64-bit Python 3.12+. Everything works; Compile runs the
 map tools through Wine, which a PC playing Project Zomboid through Proton
 already has. See [LINUX.md](LINUX.md).
 
@@ -114,36 +116,73 @@ already has. See [LINUX.md](LINUX.md).
    elsewhere — and unpack it anywhere. (Or `git clone` it for the latest
    changes.)
 2. **Double-click `KnoxMap.exe`.** The first time, it runs setup for you, which:
-   - uses your Python 3.10+ if you have one, or downloads the official python.org
+   - uses your Python 3.12+ if you have one, or downloads the official python.org
      build (checked against its fingerprint) into the folder if not,
    - creates a private Python environment inside the KnoxMap folder,
    - downloads the free [PZ Mapping Tools](https://github.com/Unjammer/PZ_Mapping_Tools),
    - downloads the map compiler from this repository's releases and checks its fingerprint,
    - finds your Project Zomboid install and copies the tile artwork the map tools
      need **from your own copy of the game** (games or Workshop mods on another
-     drive: name it when setup asks, or later under *Settings > Steam libraries*),
+     drive: name it when setup asks, or later under *Edit > Preferences > Steam libraries*),
    - adds the rules for kerbs, road markings and Build 42 trees to the map tools.
 
    It takes a few minutes, once. After that `KnoxMap.exe` opens straight away.
 3. **Make a map** in the window that opens:
-   1. **Choose an area** (see below). Start small, a few streets, while you get a
-      feel for it.
-   2. Pick a **kind of place** (Town, Suburb, City, Rural) and press **Generate map**.
-   3. Under *Finish the map*: **Build** → **Compile** → **Install**.
+   1. On **Home**, type your street and house number, a town or a city, and press
+      **Enter**. Pick a result: **Make a map here** for a box around it, or
+      **outline** for the place's real boundary. Start small, a few streets,
+      while you get a feel for it.
+   2. Pick a **kind of place** (Town, Suburb, City, Rural) in the **Properties**
+      panel on the right.
+   3. Press the big button in the steps row above the map. It always does what
+      comes next: **Generate map ▶**, then **Build ▶**, **Compile ▶** and
+      **Install ▶**.
 4. **In Project Zomboid**: enable your map in **Mods** (and **Elevators** too, if
    you want working lifts), then start a **new** game and choose it. Existing
    saves never pick up new maps.
 
-If anything is missing, a *Setup incomplete* panel in the app says exactly what
-and how to fix it. You can run `Setup.bat` again at any time; it only does what
-is still needed.
+If anything is missing, a *Setup isn't finished* bar at the top of the window
+says exactly what and how to fix it. You can run `Setup.bat` again at any time;
+it only does what is still needed.
+
+## The window
+
+<p align="center">
+  <img src="docs/images/app_home.jpg" alt="KnoxMap's Home: a search box for your street or town, your maps, saved areas and the setup check" width="100%"/>
+</p>
+
+KnoxMap is laid out like a desktop design tool:
+
+- **Menus** along the top: *File*, *Edit*, *View*, *Map*, *Build* and *Help*
+  hold everything, with keyboard shortcuts (`Ctrl+N` new map, `Ctrl+W` close
+  it, `Ctrl+F` search, `F5` the next step). The **search** box sits beside them,
+  and 🌐 picks the window's language.
+- **Home** is where you start: search for a place, open **Your maps** (with
+  *Update* and *Uninstall* for the installed ones), your **saved areas**, and
+  *Check my setup*.
+- **Tabs**: every map you open gets one. ✕ closes it, and ⧉ (or dragging the
+  tab down) pops it out into its own window to look at beside another.
+- **The steps row** over the map: *Generate › Buildings › Compile › Install ›
+  Publish check*, each marked done, running or needing to be redone, and one
+  button for whatever comes next. Click a step for its details: the census
+  after Buildings, the WorldEd fallback under Compile, the name and mod id
+  under Install. While a step runs, the button is **Stop**.
+- **Tools** on the left: *Move*, *Area*, *Add to this area*, *Zones*, *Change
+  what is here*, and the building editor and drawing board. The bar above the
+  map says what the chosen tool does.
+- **Panels** on the right: **Properties** (the area, the map's settings, or the
+  chosen tool's panel) and **Layers** (show or hide the area, what you drew,
+  zones, changes and named places). Drag the column's edge or a panel's bottom
+  edge to resize; drag a panel by its title to float it, and back to dock it.
+- **Real place / Game world** switches the map between the place itself and
+  where it sits in the game's world, for placing it or making it standalone.
 
 ## Choosing an area
 
 | Tool | How |
 |---|---|
-| **Search** | Type a place and press **Enter**. Pick a result for a box around it, or its **OUTLINE** button for the place's real boundary: a park, a district, a whole town. |
-| **Rectangle** | Drag a box on the map. |
+| **Search** | Type a place, or your street and number, in the search box (top bar, or on Home) and press **Enter**. Pick a result for a box around it, or its **outline** button for the place's real boundary: a park, a district, a whole town. |
+| **Rectangle** | Pick the **Area** tool on the left, then drag a box on the map. |
 | **Polygon** | Click point by point round any outline; click the first point to finish. |
 | **Circle** | Drag out a radius from a centre. |
 | **Freehand ✎** | Drag round what you want. The line is smoothed into a clean outline. |
@@ -160,9 +199,46 @@ the address, and `&outline=1` to take its real boundary.
   <img src="docs/images/shape_circle.png" alt="A circle around Times Square: only the circle is built" width="420"/>
 </p>
 
+## Map data sources
+
+**Auto** reads a cached Geofabrik regional extract when pyosmium is installed,
+and falls back to Overpass if the extract is unavailable. A regional file can
+be hundreds of megabytes; the first download and scan take longer than a small
+online query. The reading stage reports object counts, not a percentage of
+the compressed file. Rebuilding a generated map reuses its saved map data.
+
+**Overpass API** downloads just the selected area. It keeps completed tiles,
+respects failed servers' cooldowns and retries at most three passes. Server
+roots entered in Settings are expanded to interpreter URLs; aliases of the
+same public service count as one server. A responding status page does not
+guarantee a free query slot. If all servers are unavailable, choose Auto or
+Geofabrik rather than repeatedly starting the same online download.
+
+**Optional enrichment layers** (`knoxdata/`). Five public datasets can fill
+what OpenStreetMap leaves blank. They are opt-in and independently switchable,
+and a map is never failed by one: OSM and hand-drawn data always win. Each
+layer has its own switch under *More settings*, and a map credits the ones it used
+in `ATTRIBUTION.txt`. Details: [docs/DATASETS.md](docs/DATASETS.md).
+
+| Layer | Fills | Licence |
+|---|---|---|
+| ESA WorldCover | land cover where OSM has no land-use tag: woods, meadow, farmland, marsh, water | CC-BY 4.0 |
+| USGS 3DEP | real terrain relief (US only) | public domain |
+| Natural Earth 1:110m | country/region, coastline fallback, place labels | CC0 |
+| HIFLD Hospitals | real hospital name, size and type (US only) | public domain |
+| NOAA Climate Normals | region-correct climate tint (US only) | public domain |
+
+The heavy parts are optional: `rasterio` (WorldCover, 3DEP) and `pyarrow`
+(NOAA) — `python -m pip install rasterio pyarrow` into KnoxMap's own `.venv`.
+Without them those layers say why and are skipped. Fetch an area's data once
+with **Download data layers** (or `POST /api/datasets/refresh`); generate then
+applies it from cache without touching the network.
+
 ## Tuning a map
 
-Open **Fine tuning** under *Style*:
+Every setting is in the **Properties** panel on the right: *Kind of place* and
+*Scale* at the top, then **More settings**, which has a search box. A changed
+setting is put into an open map with only the steps it needs.
 
 | Setting | What it does |
 |---|---|
@@ -173,8 +249,9 @@ Open **Fine tuning** under *Style*:
 | **Living space** | Floor area per person. Lower means more crowded buildings and more zombies. |
 | **Horde cap** | The most zombies one 10×10-tile spot can hold. Vanilla towns peak at 10. |
 | **Flats above / Flats chance** | How readily large untagged buildings become blocks of flats. |
-| **Tallest building** | The storey limit, up to 30. Real heights from OpenStreetMap are used where mapped. Tall cities take much longer to compile. |
+| **Tallest building** | The storey limit, up to 31. Real heights from OpenStreetMap are used where mapped. Tall cities take much longer to compile. |
 | **Straighten streets** | 1 turns the map so its main street grid runs along the tiles; 0 keeps north straight up, with diagonal streets as staircases. |
+| **Proposed roads** | On includes roads marked as proposed in OpenStreetMap, using their proposed road type when known. Off leaves them out. |
 | **Knox County roads** | 1 lays every road in straight runs along the tiles and on 45-degree diagonals, like the game's own map: curves become straight sides with 45-degree corners, and the buildings, parks and car parks move with their streets and stand upright beside them. Streets end up a little way off their real places. 0 draws roads as mapped. |
 | **Woodland**, **Parking**, **Room size** | What they say. |
 | **Seed** | The same area and seed always give the same town. |
@@ -190,13 +267,24 @@ second without rebuilding, then compile again so the game sees the change.
 
 ## Good to know
 
-- **KnoxMap in your language.** `lang/english.txt` holds every line the window
-  says, as `English = English`. Copy it, name the copy after the language
-  (`russian.txt`, `deutsch.txt`, `turkce.txt`), translate the right-hand side
-  of each line, and pick it from the menu at the top of the window. Lines left
-  in English stay English, so you can translate as much or as little as you
-  like, and `python tools/make_lang_template.py` writes the English file again
-  after an update. Translations are welcome as pull requests.
+- **KnoxMap in your language.** The window comes in English, Português
+  (Brasil), Русский, Español and Türkçe: pick one from 🌐 at the top.
+  `lang/english.txt` holds every line the window says, as `English = English`.
+  Copy it, name the copy after the language (`deutsch.txt`), translate the
+  right-hand side of each line, and put `# name: Deutsch` at the top so the menu
+  shows it in its own name. Lines left in English stay English, so you can
+  translate as much or as little as you like, and
+  `python tools/make_lang_template.py` writes the English file again after an
+  update. Translations are welcome as pull requests.
+- **Build a building yourself, and send it to anyone.** Under **Hand-built
+  buildings** you can draw a house, a police station or a shop room by room
+  and have the generator stamp it onto the map wherever it has one of those,
+  instead of laying out its own. **Share** writes the whole thing - the
+  building, the drawing it was made from and what it stands in for - into one
+  `.knoxbuilding.json` file, and **Take one in** reads one somebody sent you.
+  Send one to the [KnoxMap Discord](https://discord.gg/ePM8dSxPm7) and it can
+  go into the library that ships with KnoxMap, with your name on it, for
+  everybody's maps.
 - **Fresh loot without a new save.** The game fills a container once and
   remembers it, so a map installed again keeps what it rolled the first time.
   In game, right-click the ground and pick **Reset loot** - this building, or
@@ -204,14 +292,14 @@ second without rebuilding, then compile again so the game sees the change.
   their loot tables. It asks first, because what is in them is thrown away.
   Single player only.
 - **An update does not mean starting over.** Each step of a map records the
-  KnoxMap that ran it. Open a map again under *Your maps* and, if a newer
+  KnoxMap that ran it. Open a map again from *Your maps* on Home and, if a newer
   release changed anything it uses, the window offers to upgrade it and runs
   only the steps that changed - often just **Install**, which is all the cars
   and the in-game map need.
 
 - **Size and time.** A few square kilometres is a comfortable town. Compiling is
   the slow part: a 600 × 600 m city block takes a minute or two, and several
-  minutes with 30-storey towers.
+  minutes with 31-storey towers.
 - **North may not be up.** With *Straighten streets* on, the map is turned to
   its street grid, often by 20-45°. The in-game map is turned the same way.
 - **Maps are cached.** Regenerating the same area reuses its OpenStreetMap
@@ -249,14 +337,19 @@ second without rebuilding, then compile again so the game sees the change.
 ## Known limitations
 
 KnoxMap is new, and most of it has been checked by tools rather than by
-playing. Help is very welcome here, especially screenshots from the game.
+playing. Help is very welcome here, especially screenshots from the game — see
+[the in-game test map guide](docs/INGAME_TEST_MAP.md) (`tools/make_ingame_test_map.py`)
+for a small, repeatable 1-cell route covering all of the open checks below.
 
 - **Not yet confirmed in game:** that kerb tiles face the right way, that lifts
   carry players with the Elevators mod, how labels in non-Latin scripts appear
-  on the in-game map, and how 30-storey towers play.
+  on the in-game map, and how 31-storey towers play.
 - **Winding old towns** have no single street grid, so their streets still step
   across the tiles where they turn.
-- **Very large buildings** (over 200 tiles across by default) are skipped.
+- **Very large buildings** (over 200 tiles across by default) are retried and
+  split into units up to the oversized cap rather than dropped outright; only
+  footprints that still cannot fit or exceed the cap are skipped, and the
+  Buildings summary reports how many were split or skipped.
 - **Overpasses** are lifted one or two storeys on Build 42's ramp tiles, which
   carry players and cars; not yet driven in game. Big interchanges come out
   busy, and tunnels are left out.
@@ -277,6 +370,7 @@ playing. Help is very welcome here, especially screenshots from the game.
 | Setup says the game looks like Build 41 | In Steam: right-click Project Zomboid → **Properties → Betas** → pick the Build 42 branch, then run `Setup.bat` again. |
 | *OSM query failed* | The free OpenStreetMap servers are busy. Wait a minute and try again, or choose a smaller area. |
 | The map is not in the game | Enable it under **Mods**, then start a **new** game. |
+| Project Russia Tiles is subscribed but the game does not list it | Its Workshop copy has no `42/` or `common/` folder, so Build 42 skips it. Run `Setup.bat` again: it makes a small link-only copy in `Zomboid/mods/projectrussia_tiles_b42`. If Setup says it could not link, make that folder by hand: copy `mod.info`, `icon.png` and `poster.png` from the Workshop copy into it and into a `42` subfolder, add an empty `common` folder, and link the Workshop `media` folder as `media` and as `common/media` (Windows: `mklink /J`). Never copy `media`. A dedicated server needs the same. |
 | The window is blank | Install the [Microsoft Edge WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (built into Windows 11). |
 | It opened in my browser instead of a window (Linux) | That is the whole app — nothing is missing. For a window of its own, install a desktop toolkit; see [LINUX.md](LINUX.md). |
 | KnoxMap closes straight away | It shows a message and writes the error to `logs/knoxmap.log`. Running `Setup.bat` again fixes most causes. |

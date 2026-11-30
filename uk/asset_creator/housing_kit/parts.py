@@ -23,6 +23,18 @@ upper sits on it) and an upper piece (with the roof), laid a storey apart:
    12  iw_single   1930s, one storey: brick, clay tile roof
    14  e80         1980s: a shallow square bay, brick, stained casements, tiled lean-to
 
+bays_uk_02_<wall> (style review SR7, 2026-11-17: the bays were drawn in the
+Edwardian red only and clashed with white, pebbledash and orange ground
+floors; "bay bricks must match the wall"): the same pieces in the same slots,
+every brick face (vic, edw, iw, e80 alike) in housing_kit's wall <wall> -
+one sheet for each of BAY_WALLS. Build takes the sheet of the house's ground
+wall (export_regional house_parts `bay_wall`, regional_uk.BAY_WALL_SHEETS),
+bays_uk_01 for any other. Each face's courses start where the wall's would
+at that height; a banded wall's bays are in its plain brick (BAY_PLAIN), a
+rendered wall's stand on a brick foot as its plinth (BAY_FEET), and a
+two-storey bay's upper storey is in its styles' upper wall (BAY_UPPERS:
+tile-hanging on the tile-hung Edwardian and inter-war rustic).
+
 doorways_uk_02 (PORCHES): over a front door (house_walls.DOOR's opening):
 
     0  canopy_bracket  Victorian / Edwardian: a timber canopy, tiled lean-to, on two carved brackets
@@ -65,8 +77,10 @@ def _mat(maker, seed=7):
 MATS = {
     "brick_vic": lambda: _mat(WK.red_brick),
     "brick_edw": lambda: _mat(HK.WALLS["brick_red_edw"][0]),
-    "roughcast": lambda: _mat(lambda r: HK.pebbledash(r, (220, 217, 206), (1.06, 1.10), 236)),
-    "pebbledash": lambda: _mat(HK.pebbledash),
+    # (SR7) the upper walls' own: Edwardian white roughcast, 1930s pebbledash (the review: a bay's
+    # upper storey read cream or yellow against the wall beside it)
+    "roughcast": lambda: _mat(HK.WALLS["roughcast_white"][0]),
+    "pebbledash": lambda: _mat(HK.WALLS["pebbledash_cream"][0]),
     "brick_80s": lambda: _mat(HK.WALLS["brick_orange_80s"][0]),
 }
 
@@ -128,10 +142,12 @@ def _light(north: bool, normal_out: float, normal_along: float) -> float:
 def _window_face(mat, width_m, z0, z1, sill, head, frame, panes, lead=False, margin=3, fascia=None, string=None):
     """A face's texture (rows down from z1): the wall material, a window from
     `sill` to `head` (m above z0), `margin` px of wall (a corner post) each
-    side; a fascia band (rgb) under the eaves, a gutter's shadow under it."""
+    side; a fascia band (rgb) under the eaves, a gutter's shadow under it.
+    The material's rows as the wall's at the same height (its storey's row 0
+    at STOREY_M): courses and bands run on from the wall's (SR7)."""
     h, w = max(2, round((z1 - z0) * PX)), max(2, round(width_m * PX))
     tex = np.zeros((h, w, 4))
-    rows = np.arange(h)
+    rows = np.arange(h) + round((STOREY_M - z1) * PX)
     tex[..., :3] = mat[(rows % mat.shape[0])][:, (np.arange(w) % mat.shape[1])]
     tex[..., 3] = 255
     y0, y1 = round((z1 - z0 - head) * PX), round((z1 - z0 - sill) * PX)
@@ -245,8 +261,19 @@ def box_bay(north, mat, frame, panes, roof, depth_m=0.44, a0=0.08, a1=0.92, z1=2
                fascia=STAINED, span=span)
 
 
-def BAYS():
+def BAYS(wall=None):
+    """The bay pieces; `wall` (one of BAY_WALLS, a housing_kit wall): every brick face in it."""
     m = {k: f() for k, f in MATS.items()}
+    if wall:
+        mat = _mat(BAY_PLAIN.get(wall) or HK.WALLS[wall][0])
+        if wall in BAY_FEET:                 # a rendered bay stands on the house's brick plinth
+            kit, h_m, shade = BAY_FEET[wall]
+            foot = round(h_m * PX)
+            mat[-foot:] = _mat(HK.WALLS[kit][0])[-foot:] * shade
+            mat[-foot - 2:-foot] = BAY_FOOT_BED
+        m["brick_vic"] = m["brick_edw"] = m["brick_80s"] = mat
+        if wall in BAY_UPPERS:
+            m["roughcast"] = m["pebbledash"] = _mat(BAY_UPPERS[wall])
     sash2 = (2, 2, None)            # two-over-two
     sash1 = (1, 2, None)            # one over one
     case = (2, 1, 0.3)              # casements under a transom
@@ -322,6 +349,9 @@ def _brick_box(p, o0, o1, a0, a1, z0, z1, mat):
     p.plane((o0, a0, z1), (0, a1 - a0, 0), (o1 - o0, 0, 0), DK._flat((150, 80, 62)), W.TOP_LIGHT)
 
 
+PORCH30_OUT = (0.44, 0.66)                 # porch_30s: its piers' faces, metres out from the wall
+
+
 def porch_30s(north):
     p = Bay(north)
     brick = MATS["brick_edw"]()
@@ -330,12 +360,15 @@ def porch_30s(north):
     quarry[::4, :, :3] *= 0.8
     quarry[:, ::4, :3] *= 0.8
     quarry[..., 3] = 255
-    p.plane((WALL, D0 - 0.24, 0.06), (0, D1 - D0 + 0.48, 0), (0.86 - WALL, 0, 0), quarry, W.TOP_LIGHT)   # quarry tiles
-    _brick_box(p, 0.58, 0.86, D0 - 0.26, D0 - 0.02, 0.06, DH + 0.05, brick)                               # stocky piers
-    _brick_box(p, 0.58, 0.86, D1 + 0.02, D1 + 0.26, 0.06, DH + 0.05, brick)
+    # SR7 (2026-11-17): shallower (piers 0.44-0.66 m out, were 0.58-0.86): the piers stand in front of
+    # the door, and the deeper they stood the more of the door the far one hid on the picture
+    o0, o1 = PORCH30_OUT
+    p.plane((WALL, D0 - 0.24, 0.06), (0, D1 - D0 + 0.48, 0), (o1 - WALL, 0, 0), quarry, W.TOP_LIGHT)    # quarry tiles
+    _brick_box(p, o0, o1, D0 - 0.26, D0 - 0.02, 0.06, DH + 0.05, brick)                                   # stocky piers
+    _brick_box(p, o0, o1, D1 + 0.02, D1 + 0.26, 0.06, DH + 0.05, brick)
     q = DK.Piece(north)
-    q.box(0.74, 0.88, D0 - 0.26, D1 + 0.26, DH + 0.05, DH + 0.16, WHITE)                                  # the beam
-    q.gable(WALL, 0.92, D0 - 0.30, D1 + 0.30, DH + 0.16, DH + 0.72, TILE, (226, 222, 210))
+    q.box(o1 - 0.12, o1 + 0.02, D0 - 0.26, D1 + 0.26, DH + 0.05, DH + 0.16, WHITE)                        # the beam
+    q.gable(WALL, o1 + 0.06, D0 - 0.30, D1 + 0.30, DH + 0.16, DH + 0.72, TILE, (226, 222, 210))
     out, dep = q.draw()
     base, base_d = p.render(0)
     m = out[..., 3] > 0                                   # the roof over the piers
@@ -364,6 +397,31 @@ PORCHES = [("canopy_bracket", canopy_bracket), ("porch_30s", porch_30s), ("canop
            ("canopy_tiled", canopy_tiled)]
 BAY_SHEET, PORCH_SHEET = "bays_uk_01", "doorways_uk_02"
 BAYS_ONE = ["vic", "edw_lower", "edw_upper", "edw_single", "iw_lower", "iw_upper", "iw_single", "e80"]
+# (SR7) the ground walls with bays of their own (bays_uk_02_<wall>; regional_uk.BAY_WALL_SHEETS):
+# white roughcast (Edwardian tile-hung, roughcast), pebbledash (1930s bungalow, semi), the
+# Bedford Park / 1980s orange, the 1980s buff, the 1950s red-brown (inter-war rustic), the
+# Victorian polychrome and the 1980s starter terrace's banded red. New walls only ever appended.
+BAY_WALLS = ["roughcast_white", "pebbledash_cream", "brick_orange_80s", "brick_buff_80s", "brick_red_50s",
+             "brick_red_poly", "brick_red_80s_band"]
+
+
+# A rendered wall's bays stand on a brick foot as high as the plinth its styles have (plinth_rededw
+# 0.45 m under the tile-hung Edwardian's roughcast; dpc_rededw's darker courses, 0.15 m, under
+# pebbledash): (brick, height m, shade), a cement bed over it.
+BAY_FEET = {"roughcast_white": ("brick_red_edw", 0.45, 1.0), "pebbledash_cream": ("brick_red_edw", 0.15, 0.76)}
+BAY_FOOT_BED = (176, 168, 156)
+# A banded wall's bays in its plain brick (the review: the bands showed as stubs on the bay's posts).
+BAY_PLAIN = {"brick_red_poly": HK.multi_brick(*HK._RED_VIC, "flemish", dark={3}, header="same"),
+             "brick_red_80s_band": HK.multi_brick(*HK._RED_80S, dark={1, 3})}
+# A two-storey bay's upper storey in the upper wall of the styles with that ground wall (the
+# tile-hung Edwardian on white roughcast or Bedford Park orange: tile-hung, as photo
+# edwardian_1901_1914/04; the 1930s rustic on brick_red_50s: its tile-hanging).
+BAY_UPPERS = {"roughcast_white": HK.WALLS["tilehung_clay_edw"][0], "brick_orange_80s": HK.WALLS["tilehung_clay_edw"][0],
+              "brick_red_50s": WK.MATERIALS["tile_hung"][0]}
+
+
+def bay_wall_sheet(wall: str) -> str:
+    return f"bays_uk_02_{wall}"
 
 
 def index(sheet_items, name) -> int:
@@ -384,7 +442,7 @@ def write(sheet, items) -> None:
     # Seen only, no vanilla piece - but a bay's roofed piece is a roof to the
     # game, so it fades when the player is up on its floor (B42 fades a roof
     # on the player's level only by its WestRoof type: QA, 2026-10-19).
-    roofed = sheet == BAY_SHEET
+    roofed = sheet == BAY_SHEET or sheet.startswith("bays_uk_02_")
     slots = [{"props": [["WestRoofB", ""], ["RoofGroup", "3"], ["BlockRain", ""]]}
              if roofed and "lower" not in n else None for n in names]
     with open(WK.sheet_file(sheet + ".slots.json"), "w", encoding="utf-8") as f:
@@ -418,8 +476,10 @@ def write(sheet, items) -> None:
 def main() -> int:
     write(BAY_SHEET, BAYS())
     write(PORCH_SHEET, PORCHES)
+    for w in BAY_WALLS:
+        write(bay_wall_sheet(w), BAYS(w))
     have = json.load(open(HK.ORDER, encoding="utf-8"))
-    for s in (BAY_SHEET, PORCH_SHEET):
+    for s in [BAY_SHEET, PORCH_SHEET] + [bay_wall_sheet(w) for w in BAY_WALLS]:
         if s not in have:
             have.append(s)
     json.dump(have, open(HK.ORDER, "w", encoding="utf-8"), indent=1)

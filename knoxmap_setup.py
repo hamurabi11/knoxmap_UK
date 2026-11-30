@@ -38,9 +38,16 @@ import knoxpaths  # noqa: E402
 # The exact PZ Mapping Tools release the patched compiler was built from. The
 # compiler links against this release's Qt and editor libraries, so the two
 # are pinned together rather than following "latest".
-TOOLS_RELEASE = "43.00B260909"
+# The map tools are somebody else's release, and they retag rather than add:
+# the build KnoxMap was pinned to (43.00B260909) stopped existing, so Setup
+# 404ed for everybody installing KnoxMap, the tools never arrived, and the
+# compile then fell over on their absence. The latest release is asked for
+# first and this is only the fallback for a machine that cannot reach the
+# API - so a retag upstream costs nobody an install again.
+TOOLS_REPO = "Unjammer/PZ_Mapping_Tools"
+TOOLS_RELEASE = "43.00B261111"
 TOOLS_URL = ("https://github.com/Unjammer/PZ_Mapping_Tools/releases/download/"
-             "43.00B260909/PZ_Mapping_Tools_build20260909f.zip")
+             "43.00B261111/PZ_Mapping_Tools_build20261111d.zip")
 
 REPO = "spytheeuclidean-a11y/knoxmap"
 CLI_URL = (f"https://github.com/{REPO}/releases/download/"
@@ -57,6 +64,19 @@ CLI_LINUX_SHA256 = "9ef88e23cb58e3fe3e1f9b5d901244b59203ec15d1a456f9f5e16d33164b
 
 USER_AGENT = f"KnoxMap-setup (+https://github.com/{REPO})"
 
+# What this run could not do. The exit code says whether it is empty, because
+# a run that says "Setup complete" must leave nothing for the window's setup
+# card to complain about, and Setup.bat turns a non-zero exit into "Setup
+# stopped with an error" instead of a window that lies. Only things that
+# damage nothing - a rule file that could not be written yet - go here: the app
+# still draws terrain and builds houses without them.
+PROBLEMS: list[str] = []
+
+
+def note_problem(text: str) -> None:
+    PROBLEMS.append(text)
+    say(f"      {text}")
+
 
 def say(msg: str = "") -> None:
     print(msg, flush=True)
@@ -65,6 +85,29 @@ def say(msg: str = "") -> None:
 def step(n: int, title: str) -> None:
     say()
     say(f"[{n}/5] {title}")
+
+
+def latest_tools() -> tuple[str, str]:
+    """(url, release name) of the newest map tools, or the pinned ones.
+
+    Anything at all going wrong here - offline, rate limited, the release
+    with no zip in it - falls back to the pinned build rather than stopping
+    Setup, because a version that is merely old still installs.
+    """
+    import requests
+
+    try:
+        r = requests.get(f"https://api.github.com/repos/{TOOLS_REPO}/releases/latest",
+                         headers={"User-Agent": USER_AGENT}, timeout=30)
+        r.raise_for_status()
+        release = r.json()
+        for asset in release.get("assets", []):
+            name = asset.get("name") or ""
+            if name.lower().endswith(".zip") and asset.get("browser_download_url"):
+                return asset["browser_download_url"], release.get("tag_name") or name
+    except Exception:                                   # noqa: BLE001
+        pass
+    return TOOLS_URL, TOOLS_RELEASE
 
 
 def download(url: str, what: str) -> bytes:
@@ -97,7 +140,8 @@ def ensure_mapping_tools() -> Path:
         say(f"      found at {existing}")
         return existing
 
-    data = download(TOOLS_URL, f"PZ Mapping Tools {TOOLS_RELEASE} (~40 MB)")
+    url, release = latest_tools()
+    data = download(url, f"PZ Mapping Tools {release} (~40 MB)")
     target = knoxpaths.VENDOR_DIR / "PZMappingTools"
     with tempfile.TemporaryDirectory() as tmp:
         zipfile.ZipFile(io.BytesIO(data)).extractall(tmp)
@@ -313,6 +357,59 @@ def find_game() -> Path | None:
         say("      media/texturepacks folder. Try again, or press Enter to skip.")
 
 
+def ensure_tree_catalogue(tilesets: Path) -> None:
+    """Restore Build 42 tree sheets absent from older mapping-tools catalogues."""
+    from tools.extract_tiles import read_tilesets_txt
+    from worlded.patch_rules_b42_trees import DECIDUOUS, EVERGREEN
+
+    sizes, _packs = read_tilesets_txt(str(tilesets))
+    entries = [("f_flowerbed_1", "Tiles2x.pack", 4)]
+    for sheet in DECIDUOUS + EVERGREEN:
+        rows = 3 if sheet in DECIDUOUS else (1 if sheet == "e_americanholly_1" else 2)
+        entries.append((sheet, "Tiles2x.pack", rows))
+        stem = sheet[:-2]
+        entries.append((stem + "JUMBO_1", "JumboTrees2x.pack", 2 if sheet in DECIDUOUS else 1))
+        for size in ("XL", "XXL"):
+            entries.append((stem + "JUMBO" + size + "_1", "JumboTreesBigs2x.pack", 3))
+    missing = [(name, pack, rows) for name, pack, rows in entries if name not in sizes]
+    if missing:
+        with tilesets.open("a", encoding="utf-8") as f:
+            for name, pack, rows in missing:
+                f.write(f"\ntileset\n{{\n    file = {pack}/{name}\n    size = 8,{rows}\n}}\n")
+        say(f"      added {len(missing)} missing tree and flower sheets to the tile catalogue")
+
+
+def ensure_road_catalogue(tilesets: Path) -> None:
+    """Ensure Build 42 curb and road marking sheets are in the tile catalogue."""
+    from tools.extract_tiles import read_tilesets_txt
+
+    sizes, _packs = read_tilesets_txt(str(tilesets))
+    entries = [
+        ("street_curbs_01", "Tiles2x.pack", 8),
+        ("street_curbs_01_blend_dark_grass", "Tiles2x.pack", 11),
+        ("street_curbs_01_blend_dirt", "Tiles2x.pack", 11),
+        ("street_curbs_01_blend_gravel", "Tiles2x.pack", 11),
+        ("street_curbs_01_blend_light_grass", "Tiles2x.pack", 11),
+        ("street_curbs_01_blend_medium_grass", "Tiles2x.pack", 11),
+        ("street_curbs_01_blend_sand", "Tiles2x.pack", 11),
+        ("street_curbs_01_blend_street", "Tiles2x.pack", 11),
+        ("street_curbs_01_diag", "Tiles2x.pack", 10),
+        ("street_curbs_01_diag_2", "Tiles2x.pack", 10),
+        ("street_trafficlines_01", "Tiles2x.pack", 7),
+        ("street_trafficlines_curb_white_faded", "Tiles2x.pack", 20),
+        ("street_trafficlines_curb_white_full", "Tiles2x.pack", 20),
+        ("street_trafficlines_curb_yellow_faded", "Tiles2x.pack", 20),
+        ("street_trafficlines_curb_yellow_full", "Tiles2x.pack", 20),
+        ("floors_exterior_natural_01", "Tiles2x.pack", 7),
+    ]
+    missing = [(name, pack, rows) for name, pack, rows in entries if name not in sizes]
+    if missing:
+        with tilesets.open("a", encoding="utf-8") as f:
+            for name, pack, rows in missing:
+                f.write(f"\ntileset\n{{\n    file = {pack}/{name}\n    size = 8,{rows}\n}}\n")
+        say(f"      added {len(missing)} missing curb and road marking sheets to the tile catalogue")
+
+
 def configure_tools(tools: Path, game: Path | None) -> None:
     step(4, "Tile artwork and tool configuration")
     config_dir = tools / "config"
@@ -347,60 +444,110 @@ def configure_tools(tools: Path, game: Path | None) -> None:
     say("      editor paths written")
 
     if game is None:
-        say("      skipped tile extraction - no game folder. Run Setup again once it is installed.")
-        return
-    from tools import extract_tiles, prune_tilesets
-
-    # Wherever this system keeps the game's artwork - inside the application
-    # bundle on a Mac, in <game>/media everywhere else.
-    packs = knoxpaths.pz_media_dir(game) / "texturepacks"
-    tilesets = config_dir / "Tilesets.txt"
-    # Start again from the full catalogue, so a sheet pruned by an earlier run
-    # (say, before the game was updated) gets another chance to be extracted.
-    full = config_dir / "Tilesets.txt.pre-prune"
-    if full.exists():
-        shutil.copyfile(full, tilesets)
-    catalog, _packs = extract_tiles.read_tilesets_txt(str(tilesets))
-    # Sheets extracted before the split-sheet fix lack the tiles B42 keeps in
-    # the floor packs - flat roof tops among them - so merge those in once.
-    merged = tools / "settings" / "floor_tiles_merged"
-    present = sorted(n for n in catalog if (two_x / f"{n}.png").exists())
-    if present and not merged.exists():
-        say("      adding Build 42 floor-pack tiles to your tile sheets ...")
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            for pack in sorted(packs.glob("*2x.floor.pack")):
-                extract_tiles.extract_pack(str(pack), catalog, set(present), str(two_x), merge=True)
-        merged.parent.mkdir(parents=True, exist_ok=True)
-        merged.write_text("1", encoding="utf-8")
-    missing = sorted(n for n in catalog if not (two_x / f"{n}.png").exists())
-    if missing:
-        say(f"      extracting {len(missing)} tile sheets from your game (a few minutes) ...")
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            extract_tiles.main(["extract_tiles", str(packs),
-                                str(tilesets), str(two_x), *missing])
-        (tools / "settings" / "extract_tiles.log").write_text(log.getvalue(), encoding="utf-8")
-        merged.write_text("1", encoding="utf-8")   # main() merges the floor packs itself
-        found = sum(1 for n in missing if (two_x / f"{n}.png").exists())
-        say(f"      extracted {found} of {len(missing)}"
-            + ("" if found == len(missing) else
-               f" - {len(missing) - found} no longer exist in Build 42, which is fine"))
+        say("      skipped tile extraction - no game folder. Run Setup again once "
+            "it is installed.")
     else:
-        say("      tile sheets already extracted")
-    # Sheets Build 42 no longer ships would otherwise be retried by the
-    # editor on every building it loads, stalling compiles for minutes.
-    with contextlib.redirect_stdout(io.StringIO()):
-        prune_tilesets.main(["prune_tilesets", str(tilesets), str(two_x)])
+        from tools import extract_tiles, prune_tilesets
 
-    add_erikas_tiles(tools, tilesets, two_x)
+        # Wherever this system keeps the game's artwork - inside the application
+        # bundle on a Mac, in <game>/media everywhere else.
+        packs = knoxpaths.pz_media_dir(game) / "texturepacks"
+        tilesets = config_dir / "Tilesets.txt"
+        # Start again from the full catalogue, so a sheet pruned by an earlier run
+        # (say, before the game was updated) gets another chance to be extracted.
+        full = config_dir / "Tilesets.txt.pre-prune"
+        if full.exists():
+            shutil.copyfile(full, tilesets)
+        ensure_tree_catalogue(tilesets)
+        ensure_road_catalogue(tilesets)
+        catalog, _packs = extract_tiles.read_tilesets_txt(str(tilesets))
+        # Sheets extracted before the split-sheet fix lack the tiles B42 keeps in
+        # the floor packs - flat roof tops among them - so merge those in once,
+        # or whenever the game's floor packs are updated.
+        merged = tools / "settings" / "floor_tiles_merged"
+        floor_packs = sorted(packs.glob("*2x.floor.pack"))
+        needs_floor_merge = not merged.exists()
+        if not needs_floor_merge and floor_packs:
+            merged_mtime = merged.stat().st_mtime
+            if any(p.stat().st_mtime > merged_mtime for p in floor_packs):
+                needs_floor_merge = True
+        present = sorted(n for n in catalog if (two_x / f"{n}.png").exists())
+        if present and needs_floor_merge:
+            say("      adding Build 42 floor-pack tiles to your tile sheets ...")
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                for pack in floor_packs:
+                    extract_tiles.extract_pack(str(pack), catalog, set(present), str(two_x), merge=True)
+            merged.parent.mkdir(parents=True, exist_ok=True)
+            merged.write_text("1", encoding="utf-8")
+        missing = sorted(n for n in catalog if not (two_x / f"{n}.png").exists())
+        if missing:
+            say(f"      extracting {len(missing)} tile sheets from your game (a few minutes) ...")
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                extract_tiles.main(["extract_tiles", str(packs),
+                                    str(tilesets), str(two_x), *missing])
+            (tools / "settings" / "extract_tiles.log").write_text(log.getvalue(), encoding="utf-8")
+            merged.write_text("1", encoding="utf-8")   # main() merges the floor packs itself
+            found = sum(1 for n in missing if (two_x / f"{n}.png").exists())
+            say(f"      extracted {found} of {len(missing)}"
+                + ("" if found == len(missing) else
+                   f" - {len(missing) - found} no longer exist in Build 42, which is fine"))
+        else:
+            say("      tile sheets already extracted")
+        # Sheets Build 42 no longer ships would otherwise be retried by the
+        # editor on every building it loads, stalling compiles for minutes.
+        with contextlib.redirect_stdout(io.StringIO()):
+            prune_tilesets.main(["prune_tilesets", str(tilesets), str(two_x)])
 
-    for script, what in (("patch_rules_b42_trees.py", "Build 42 trees and flowers"),
-                         ("patch_rules_roads.py", "Kerbs and road markings")):
-        rules = subprocess.run([sys.executable, str(BASE_DIR / "worlded" / script), str(tools)],
-                               capture_output=True, text=True, check=False)
-        say(f"      {what} " +
-            ("set up" if rules.returncode == 0 else f"not set up: {rules.stderr.strip()[-200:]}"))
+        add_erikas_tiles(tools, tilesets, two_x)
+        add_melos_tiles(tools, tilesets, two_x)
+        add_project_russia_tiles(tools, tilesets, two_x)
+        ensure_project_russia_shim()
+
+    # The rules last, and whether or not there is a game: the kerbs and street
+    # furniture need no artwork, and the tree rules say what they are missing
+    # if they do. Skipping the whole step on a PC without the game left both
+    # red with nothing on screen to say why.
+    if game is None:
+        say("      Note: Big trees and tree rules require tile artwork from Project Zomboid.")
+        say("      They will be configured once Setup is run with your game folder located.")
+    patch_rules(tools)
+
+
+def patch_rules(tools: Path) -> None:
+    """Write the rules the map tools need, and say what each run really did.
+
+    Both scripts are safe to run again: rules already present are not added
+    twice. Their output is printed here, so logs/setup.log keeps which sheets
+    were written, which were left out and why - a run that did nothing because
+    a sheet had not been extracted yet used to leave two words on screen and no
+    record anywhere.
+
+    "Set up" is the window's own question (knoxpaths.*_rules_ok) and not just
+    the script's exit code: the scripts answer that same question, so a run
+    that says it here and a red row in the window cannot happen together.
+    """
+    for script, what, ok in (
+            ("patch_rules_b42_trees.py", "Build 42 trees and flowers",
+             knoxpaths.tree_rules_ok),
+            ("patch_rules_roads.py", "Kerbs and road markings",
+             knoxpaths.road_rules_ok)):
+        done = subprocess.run([sys.executable, str(BASE_DIR / "worlded" / script),
+                               str(tools)], capture_output=True, text=True, check=False)
+        for line in (done.stdout + done.stderr).splitlines():
+            if line.strip():
+                say(f"        {line.rstrip()}")
+        try:
+            ready = ok(tools)
+        except OSError:
+            ready = False
+        if done.returncode == 0 and ready:
+            say(f"      {what} set up")
+        else:
+            why = (done.stderr.strip() or done.stdout.strip()
+                   or "nothing was written")[-300:]
+            note_problem(f"{what} not set up - {why}")
 
 
 def add_erikas_tiles(tools: Path, tilesets: Path, two_x: Path) -> None:
@@ -429,6 +576,191 @@ def add_erikas_tiles(tools: Path, tilesets: Path, two_x: Path) -> None:
     if add:
         tilesets.write_text(text.rstrip("\n") + "\n" + add, encoding="utf-8")
     say(f"      Erika's Tiles set up ({len(catalog)} sheets)")
+
+
+def add_melos_tiles(tools: Path, tilesets: Path, two_x: Path) -> None:
+    """Melos Tiles for Miles, if subscribed: extract its KnoxMap-used sheets
+    into the map tools so maps can use them alongside or without Erika's Tiles."""
+    import gzip
+    import json
+
+    from tools import extract_tiles
+
+    media = knoxpaths.melos_tiles_media()
+    if media is None:
+        say("      Melos Tiles not installed - skipping")
+        return
+    cat_path = Path(__file__).resolve().parent / "knoxbuild" / "data" / "melos_catalog.json.gz"
+    if not cat_path.is_file():
+        say("      Melos catalog missing - skipping")
+        return
+    with gzip.open(cat_path, "rt", encoding="utf-8") as f:
+        wanted = set(json.load(f).get("MELOS_SHEETS", ()))
+    if not wanted:
+        return
+
+    pairs = [
+        ("melos_tiles_for_miles_def1.tiles", "melos_tiles_for_miles1.pack"),
+        ("melos_tiles_for_miles_def2.tiles", "melos_tiles_for_miles2.pack"),
+    ]
+    catalog: dict[str, tuple[int, int]] = {}
+    pack_of: dict[str, str] = {}
+    for def_name, pack_name in pairs:
+        def_path = media / def_name
+        pack_path = media / "texturepacks" / pack_name
+        if not def_path.is_file() or not pack_path.is_file():
+            continue
+        for name, _fname, cols, rows, _tiles in extract_tiles.read_tiles_bin(str(def_path)):
+            if name in wanted:
+                catalog[name] = (cols, rows)
+                pack_of[name] = pack_name
+
+    for pack_name in ("melos_tiles_for_miles1.pack", "melos_tiles_for_miles2.pack"):
+        missing = {n for n, p in pack_of.items()
+                   if p == pack_name and not (two_x / f"{n}.png").exists()}
+        if missing:
+            with contextlib.redirect_stdout(io.StringIO()):
+                extract_tiles.extract_pack(
+                    str(media / "texturepacks" / pack_name),
+                    catalog, missing, str(two_x),
+                )
+
+    text = tilesets.read_text(encoding="utf-8", errors="replace")
+    add = "".join(
+        f"tileset\n{{\n    file = {pack_of[n]}/{n}\n    size = {c},{r}\n}}\n"
+        for n, (c, r) in catalog.items() if f"/{n}\n" not in text
+    )
+    if add:
+        tilesets.write_text(text.rstrip("\n") + "\n" + add, encoding="utf-8")
+    say(f"      Melos Tiles set up ({len(catalog)} sheets)")
+
+
+def add_project_russia_tiles(tools: Path, tilesets: Path, two_x: Path) -> None:
+    """Project Russia Tiles, if subscribed: extract the sheets KnoxMap's Russian
+    profile uses. They come from several packs, so each is taken from the pack
+    that holds it and listed under that pack's name."""
+    import gzip
+    import json
+
+    from tools import extract_tiles
+
+    media = knoxpaths.project_russia_media()
+    if media is None:
+        say("      Project Russia Tiles not installed - skipping")
+        return
+    cat_path = Path(__file__).resolve().parent / "knoxbuild" / "data" / "project_russia_catalog.json.gz"
+    if not cat_path.is_file():
+        say("      Project Russia catalog missing - skipping")
+        return
+    with gzip.open(cat_path, "rt", encoding="utf-8") as f:
+        wanted = set(json.load(f).get("PROJECT_RUSSIA_SHEETS", ()))
+
+    catalog: dict[str, tuple[int, int]] = {}
+    for def_path in sorted(media.glob("*.tiles")):
+        for name, _fname, cols, rows, _tiles in extract_tiles.read_tiles_bin(str(def_path)):
+            if name in wanted:
+                catalog[name] = (cols, rows)
+
+    text = tilesets.read_text(encoding="utf-8", errors="replace")
+    todo = {n for n in catalog
+            if not (two_x / f"{n}.png").exists() or f"/{n}\n" not in text}
+    if todo:
+        # Which pack holds a sheet is only known by reading the packs, so a
+        # second run with everything in place skips this scan altogether.
+        pack_of: dict[str, str] = {}
+        for pack in sorted((media / "texturepacks").glob("*.pack")):
+            held: set[str] = set()
+            try:
+                reader = extract_tiles.PackReader(str(pack))
+                try:
+                    for _page, entries, read_png in reader.pages():
+                        for ename, *_rest in entries:
+                            parsed = extract_tiles.split_name(ename)
+                            if parsed and parsed[0] in todo:
+                                held.add(parsed[0])
+                        read_png()
+                finally:
+                    reader.f.close()
+            except (OSError, EOFError, ValueError) as e:
+                say(f"      skipping {pack.name}: {e}")
+                continue
+            for n in held:
+                pack_of.setdefault(n, pack.name)
+        for pack in sorted(set(pack_of.values())):
+            missing = {n for n, p in pack_of.items()
+                       if p == pack and not (two_x / f"{n}.png").exists()}
+            if missing:
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        extract_tiles.extract_pack(str(media / "texturepacks" / pack),
+                                                   catalog, missing, str(two_x))
+                except Exception as e:  # noqa: BLE001 - a bad pack must not stop Setup
+                    say(f"      skipping {pack}: {e}")
+        add = "".join(
+            f"tileset\n{{\n    file = {pack_of[n]}/{n}\n    size = {c},{r}\n}}\n"
+            for n, (c, r) in sorted(catalog.items())
+            if n in pack_of and (two_x / f"{n}.png").exists() and f"/{n}\n" not in text
+        )
+        if add:
+            text = text.rstrip("\n") + "\n" + add
+            tilesets.write_text(text, encoding="utf-8")
+    placed = sum(1 for n in wanted if n in catalog and (two_x / f"{n}.png").exists()
+                 and f"/{n}\n" in text)
+    if placed < len(wanted):
+        say(f"      skipped {len(wanted) - placed} catalog sheets not found in the mod")
+    say(f"      Project Russia Tiles set up ({placed} sheets)")
+
+
+def _make_dir_link(link: Path, target: Path) -> None:
+    """A folder link: a junction on Windows (no admin rights needed), a symlink elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def ensure_project_russia_shim() -> None:
+    """Build 42 does not list a mod whose folder has no 42/ or common/, and the
+    Workshop copy of Project Russia Tiles has neither - so a map that requires it
+    cannot be enabled. Make a local copy of the small files with links to the
+    Workshop media (604 MB, another team's work: never copied). Never aborts Setup."""
+    media = knoxpaths.project_russia_media()
+    if media is None:
+        return
+    mod = media.parent
+    local = knoxpaths.zomboid_user_dir() / "mods" / knoxpaths.PROJECT_RUSSIA_MOD_ID
+    if not knoxpaths.project_russia_shim_needed():
+        if knoxpaths.project_russia_layout_bare():
+            say(f"      Project Russia Tiles: {local} already exists - left alone")
+        return
+    made: list[Path] = []      # undone, newest first, if anything fails
+
+    def make(path: Path, how) -> None:
+        how(path)
+        made.append(path)
+
+    try:
+        local.parent.mkdir(parents=True, exist_ok=True)
+        make(local, Path.mkdir)
+        make(local / "42", Path.mkdir)
+        make(local / "common", Path.mkdir)
+        make(local / "common" / "media", lambda p: _make_dir_link(p, media))
+        make(local / "media", lambda p: _make_dir_link(p, media))
+        for name in ("mod.info", "icon.png", "poster.png"):
+            if (mod / name).is_file():
+                for where in (local, local / "42"):
+                    make(where / name, lambda p, n=name: shutil.copyfile(mod / n, p))
+    except OSError as e:
+        for path in reversed(made):    # never recursive: a link is removed, not followed
+            try:
+                os.unlink(path) if path.is_file() or path.is_symlink() else os.rmdir(path)
+            except OSError:
+                pass
+        say(f"      could not link {local / 'media'} to {media}: {e}; "
+            "create it by hand, see README")
+        return
+    say(f"      Project Russia Tiles: made a link-only copy in {local} so Build 42 lists it")
 
 
 # ---- 5. where the game keeps mods ---------------------------------------------------
@@ -461,6 +793,18 @@ def finish(tools: Path, game: Path | None, cli_ok: bool) -> None:
                            "zomboid_dir": zomboid})
     say(f"      maps will be installed into {zomboid / 'mods'}")
     say()
+    if PROBLEMS:
+        # Last, because the window is usually shut before anybody scrolls
+        # back, and a run that could not finish its work must not end in
+        # "Setup complete".
+        say("Setup finished, but not everything is in place:")
+        for problem in PROBLEMS:
+            say(f"  - {problem}")
+        say()
+        say("Run Setup.bat again once the cause is sorted; logs/setup.log has the")
+        say("details. KnoxMap still draws terrain and builds houses, and the setup")
+        say("card in the window says which parts of compiling are affected.")
+        return
     say("Setup complete." if game and cli_ok else "Setup finished with notes above.")
     say("Start KnoxMap by double-clicking KnoxMap.bat.")
 
@@ -472,6 +816,7 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    PROBLEMS.clear()
     say("KnoxMap setup")
     say("=============")
     if sys.maxsize <= 2 ** 32:
@@ -488,7 +833,7 @@ def main() -> int:
     game = find_game()
     configure_tools(tools, game)
     finish(tools, game, cli_ok)
-    return 0
+    return 1 if PROBLEMS else 0
 
 
 class _Tee:

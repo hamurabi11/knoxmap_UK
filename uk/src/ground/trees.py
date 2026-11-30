@@ -33,7 +33,8 @@ same plots are (LOG 2026-10-07).
    where there is the file) goes onto its game plot's boundary: the tile of
    the plot nearest it along the plot's edge.
 4. Never on a building or next to its wall, on a street (a grass verge is
-   fine), drive, path or paving, in water, or within a tile of another tree; a tile that is any of
+   fine), drive, path, farm track or paving, in water, or within a tile of another tree
+   (and an OSM wood's trees come off its tracks and paths); a tile that is any of
    those is swapped for the nearest free one within NUDGE tiles.
 5. Species (uk_tree_rules.py's colours): a big tree (TALL_M, or crown
    BIG_CROWN_M) the same mix but only species with a big sprite (lime,
@@ -100,6 +101,111 @@ MIX = {   # species shares by where a tree stands
     "garden": {"birch": 0.3, "maple": 0.27, "lime": 0.15, "hawthorn": 0.15, "holly": 0.05, "conifer": 0.08},
     "open": {"hawthorn": 0.3, "maple": 0.3, "lime": 0.2, "birch": 0.2},
 }
+# The English trees (asset_creator/Tile_creator/src/uk_trees.py: e_uk<species> sheets in vanilla's
+# four sizes, a vegetation colour each species and size, laid by register.py's rules). Absent (no
+# asset_creator), the map keeps the vanilla look-alikes below.
+try:
+    sys.path.insert(0, os.path.join(ukpaths.ASSETS or "", "Tile_creator", "src"))
+    import uk_trees as UKT   # noqa: E402
+except Exception:            # noqa: BLE001
+    UKT = None
+UK_SIZE = {None: "n", "JUMBO": "j", "JUMBOXL": "xl", "JUMBOXXL": "xxl"}
+UK_STEM = {UKT.SPECIES[k].get("sheet", "e_uk" + k.replace("_", "")): k for k in UKT.SPECIES} if UKT else {}
+
+
+def uk_size_ok(sp: str, size) -> bool:
+    return bool(UKT) and UK_SIZE[size] in UKT.SPECIES[sp].get("sizes", UKT.FRAMES)
+
+
+def tree_colour(sp: str, size) -> tuple:
+    """A placed tree's vegetation colour: "uk:<species>" one of ours (uk_trees.rule_colour), else a
+    uk_tree_rules species (vanilla's look-alike)."""
+    if sp.startswith("uk:"):
+        return UKT.rule_colour(sp[3:], UK_SIZE[size])
+    return (SIZES[size] if size else SPECIES)[sp][0]
+
+
+# Hedgerow trees (hedgerows.py, on the field hedges): the species each size is drawn as - a sheet
+# stem of ours (e_uk...), or a uk_tree_rules species ("maple": vanilla's red maple).
+HEDGEROW_TREES = {"JUMBO": "e_ukoak", "JUMBOXL": "e_ukoak"}
+
+
+def hedgerow_colour(size: str) -> tuple:
+    """The vegetation colour of a hedgerow tree of this size (HEDGEROW_TREES)."""
+    name = HEDGEROW_TREES[size]
+    if name in UK_STEM and uk_size_ok(UK_STEM[name], size):
+        return tree_colour("uk:" + UK_STEM[name], size)
+    return SIZES[size]["maple" if name in UK_STEM else name][0]
+
+
+# Which English tree a LiDAR tree is: a lookup on what the point cloud and the map say of it -
+# crown width over height (2 x crown radius / height), how dense its crown is leaf-off (the
+# National LiDAR Programme flies in winter: an evergreen's crown returns many points, a bare
+# broadleaf's few) and where it stands. First match wins. Evergreens (the densest EVERGREEN_SHARE
+# of crowns) stay vanilla's holly and hemlock (no English evergreen sheet yet: yew, holly, Scots
+# pine, Leyland cypress); a species with no sheet of the tree's size falls to the next row.
+# Settings: "boundary" (a property line), "street" (on or by a verge), "garden", "green" (open
+# ground among houses), "field" (open ground FIELD_TILES from any house).
+EVERGREEN_SHARE = 0.12
+WATER_TILES = 6            # a willow stands this near water
+LONE_M = 9.0               # no other tree top this near: a lone, open-grown tree
+FIELD_TILES = 25
+UK_RULES = [   # (settings, width/height at least, below, height at least (m), by water, lone, species)
+    (None, 1.0, 9.9, 0.0, True, None, "willow"),
+    ({"field", "green"}, 1.2, 9.9, 0.0, False, True, "oak_parkland"),
+    ({"boundary", "field"}, 0.8, 9.9, 0.0, None, None, "oak"),
+    ({"boundary", "field"}, 0.0, 0.8, 0.0, None, None, "ash"),
+    ({"street"}, 0.0, 0.85, 0.0, None, None, "lime"),          # vanilla's linden: lime, the street tree
+    ({"street"}, 0.85, 9.9, 0.0, None, None, "sycamore"),
+    ({"green"}, 0.0, 9.9, 10.0, None, None, "horse_chestnut"),
+    ({"green"}, 0.0, 9.9, 0.0, None, None, "sycamore"),
+    ({"garden"}, 0.95, 9.9, 7.0, None, None, "beech"),
+    ({"garden"}, 0.0, 9.9, 7.0, None, None, "sycamore"),
+    ({"garden"}, 0.0, 9.9, 0.0, None, None, None),             # a small garden tree: the vanilla mix (birch, hawthorn...)
+    (None, 0.9, 9.9, 0.0, None, None, "oak"),
+    (None, 0.0, 9.9, 0.0, None, None, "ash"),
+]
+
+
+# A wood (OSM's, the vegetation map's dense trees) square by square: mostly English broadleaves (a
+# normal-size tree of ours, uk_trees' "n" sheets), with vanilla's look-alikes where they fit: birch,
+# hawthorn and holly in the understorey, a few conifers. WOOD_GRASS_TREES: the share of a
+# trees-and-grass square given one of these (the rest keep the vanilla mix, half grass).
+WOOD_MIX = {"uk:oak": 0.28, "uk:ash": 0.18, "uk:beech": 0.12, "uk:sycamore": 0.12, "uk:horse_chestnut": 0.03,
+            "birch": 0.10, "hawthorn": 0.09, "holly": 0.05, "conifer": 0.03}
+WOOD_GRASS_TREES = 0.45
+
+
+def wood_colours(xs, ys, share, keep):
+    """The vegetation colour of each wood square (WOOD_MIX), the same every run for the same square;
+    a square past `share` keeps its colour (keep)."""
+    x, y = xs.astype(np.uint64), ys.astype(np.uint64)
+    r1 = ((x * np.uint64(73856093) ^ y * np.uint64(19349663)) % np.uint64(1000003)).astype(float) / 1000003
+    r2 = ((x * np.uint64(83492791) ^ y * np.uint64(2654435761)) % np.uint64(999983)).astype(float) / 999983
+    names = list(WOOD_MIX)
+    cum = np.cumsum([WOOD_MIX[n] for n in names]) / sum(WOOD_MIX.values())
+    idx = np.searchsorted(cum, r2)
+    table = np.array([tree_colour(n, None) for n in names], np.uint8)
+    out = table[np.minimum(idx, len(names) - 1)]
+    return np.where((r1 < share)[:, None], out, keep)
+
+
+def uk_species(setting, ratio, height, evergreen, by_water, lone, size):
+    """The species key for a tree (UK_RULES): "uk:<species>", a uk_tree_rules name, or None (the mix)."""
+    if evergreen:
+        return "holly" if height < 8 else "conifer"
+    if not UKT:
+        return None
+    for where_, lo, hi, hmin, water, alone, sp in UK_RULES:
+        if ((where_ is None or setting in where_) and lo <= ratio < hi and height >= hmin
+                and (water is None or water == by_water) and (alone is None or alone == lone)):
+            if sp is None or sp == "lime":
+                return sp
+            if uk_size_ok(sp, size):
+                return "uk:" + sp
+    return None
+
+
 GARDEN_GREEN = 2       # a plot with this many trees and shrubs or more is a garden, not paving (--garden)
 SHRUB_M = 1.0          # a shrub: vegetation this high...
 SHRUB_APART = 3        # ...the highest within this many metres, below TOP_M
@@ -136,13 +242,13 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     b = info["bbox"]
     proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
     W, H = proj.width, proj.height
     P = np.load(os.path.join(map_dir, f"{name}_plots.npz"))
     plot, frames, building, street = P["plot"], P["frames"], P["building"], P["street"]
 
     # --- 1: tree tops ----------------------------------------------------------------
-    corners = [proj.to_latlon(x, y) for x, y in ((0, 0), (W, 0), (0, H), (W, H))]
+    corners = [proj.to_latlon(x, y) for x, y in proj.border_px()]   # a warped map's edges bend
     es, ns = zip(*[B.TO_BNG(lon, lat) for lat, lon in corners])
     E0, N0, E1, N1 = int(min(es)), int(min(ns)), int(max(es)) + 1, int(max(ns)) + 1
     d = np.load(os.path.join(area, "nlp", "core.npz"))
@@ -168,6 +274,13 @@ def main() -> int:
     own = np.where((chm >= CANOPY_M) & (dist <= 10), lab[iy, ix], 0)
     crown = np.sqrt(np.bincount(own.ravel(), minlength=len(tops) + 1)[1:] / np.pi)
     height = sm[tops[:, 0], tops[:, 1]]
+    # leaf-off density: the vegetation returns over CANOPY_M a square metre of the crown (UK_RULES)
+    hv = (z - np.nan_to_num(dtm[r, c], nan=1e9)) >= CANOPY_M
+    pts = np.bincount(r[hv] * chm.shape[1] + c[hv], minlength=chm.size).reshape(chm.shape)
+    dens = np.bincount(own.ravel(), weights=pts.ravel(), minlength=len(tops) + 1)[1:] / np.maximum(np.pi * crown ** 2, 1)
+    evergreen = dens >= (np.quantile(dens, 1 - EVERGREEN_SHARE) if len(dens) > 20 else np.inf)
+    ratio = 2 * crown / np.maximum(height, 1.0)
+    lone = (cKDTree(tops).query(tops, k=2)[0][:, 1] >= LONE_M) if len(tops) > 1 else np.ones(len(tops), bool)
     te, tn = E0 + tops[:, 1] + 0.5, N1 - tops[:, 0] - 0.5
 
     # Real property lines, for the trees that stand on them.
@@ -250,11 +363,11 @@ def main() -> int:
     # three in four within 12 tiles of a link's end).
     rs_path = os.path.join(map_dir, f"{name}_roadside.npz")
     pave_in_garden = np.zeros((H, W), bool)
+    homes = P["home"] if "home" in P.files else np.ones(int(plot.max()), bool)
+    home_plot = np.zeros((H, W), bool)
+    home_plot[plot > 0] = homes[plot[plot > 0] - 1]
     if os.path.exists(rs_path):
         with np.load(rs_path) as rs:
-            homes = P["home"] if "home" in P.files else np.ones(int(plot.max()), bool)
-            home_plot = np.zeros((H, W), bool)
-            home_plot[plot > 0] = homes[plot[plot > 0] - 1]
             pave_in_garden = (rs["pavement"][:H, :W] & home_plot & ~street & ~forecourt & ~P["drive"] & ~P["path"]
                               & np.all(ground == C.PALE_CONCRETE, axis=2) & ~ndimage.binary_dilation(building))
             # (a home's garden only, still painted pavement, off its drive and
@@ -268,7 +381,7 @@ def main() -> int:
     hard = np.zeros((H, W), bool)
     for col in HARD:
         hard |= np.all(ground == col, axis=2)
-    hard &= ~forecourt                    # trees stand in a forecourt, in a planter or the paving
+    # (a shop's forecourt is paving too: no tree on it - Alton's rebuild stood rows of them on yards)
 
     veg_paths = [os.path.join(map_dir, f"{name}_veg_base.bmp"), os.path.join(map_dir, f"{name}_veg.bmp")]
     # Each run starts again from the vegetation as it was before any trees
@@ -278,6 +391,13 @@ def main() -> int:
         Image.open(veg_paths[0]).save(before, format="BMP")
     veg = np.array(Image.open(before).convert("RGB"))[:H, :W]
     veg[pave_in_garden] = C.VEG_NOTHING           # the street's dressing (lamps, hydrants) went with its pavement
+    # KnoxMap's woods painted over a home's garden (an OSM wood or scrub drawn across the back
+    # gardens: half of Alton's had some, 368 more than a third) are lawn: the garden's own trees
+    # are the LiDAR's, which stood "in a wood already" and were left out (user 2026-11-12: "way too
+    # many trees" in the gardens; one Alton garden was 581 of its 792 squares trees and grass).
+    garden_wood = home_plot & (np.all(veg == C.TREES, axis=2) | np.all(veg == C.TREES_DARK_GRASS, axis=2)
+                               | np.all(veg == C.SPARSE_TREES, axis=2))
+    veg[garden_wood] = C.SHORT_GRASS
     wooded = np.all(veg == C.TREES, axis=2) | np.all(veg == C.TREES_DARK_GRASS, axis=2)
     # A road-graph map's grass verges (roadgraph/roadside.py) are street to
     # plots2.py, but a real tree on one is a street tree: it stays.
@@ -319,6 +439,12 @@ def main() -> int:
                         best = (dd, qx, qy)
         return best and best[1:]
 
+    # For UK_RULES: water nearby, and ground far from any house (a field).
+    water = np.all(ground == C.WATER, axis=2)
+    near_water = ndimage.binary_dilation(water, iterations=WATER_TILES) if water.any() else water
+    far_from_house = (ndimage.distance_transform_edt(~building.astype(bool)) > FIELD_TILES) if building.any() \
+        else np.ones((H, W), bool)
+
     # --- 4-5: the trees ---------------------------------------------------------------------
     placed = []                                   # (x, y, species, where, size)
     count = {"outside the map": 0, "no room": 0, "in a wood already": 0}
@@ -353,19 +479,51 @@ def main() -> int:
             count["no room"] += 1
             continue
         gx, gy = spot
-        # A big tree: the species of where it stands that have a big sprite.
-        mix = {n: v for n, v in MIX[where].items() if n in BIG} if size else MIX[where]
-        sp = pick(mix if sum(mix.values()) else MIX["big"], (gx, gy))
+        # The species: UK_RULES on its LiDAR shape and setting; else the mix of where it stands
+        # (a big tree: only species with a big sprite).
+        setting = where
+        if where == "open":
+            win = (slice(max(0, gy - 1), gy + 2), slice(max(0, gx - 1), gx + 2))
+            setting = "street" if (street[win] | verge[win]).any() else ("field" if far_from_house[gy, gx] else "green")
+        sp = uk_species(setting, float(ratio[i]), float(height[i]), bool(evergreen[i]), bool(near_water[gy, gx]),
+                        bool(lone[i]), size[0] if size else None)
+        if sp is None or (size and not sp.startswith("uk:") and sp not in BIG):
+            mix = {n: v for n, v in MIX[where].items() if n in BIG} if size else MIX[where]
+            sp = pick(mix if sum(mix.values()) else MIX["big"], (gx, gy))
+            if sp == "maple" and uk_size_ok("sycamore", size[0] if size else None):
+                sp = "uk:sycamore"                 # vanilla's red maple stood in for the sycamore: ours now
         taken[gy, gx] = size[1] if size else 1
         placed.append((gx, gy, sp, where, size[0] if size else None))
 
     # --- 6: write ---------------------------------------------------------------------------
+    # Nothing grows on a farm track or a path through a wood (the ground's DIRT, and any square
+    # the surface map paves): OSM's woods were painted over them (an Odiham wood stood on its track).
+    on_way = np.all(ground == C.DIRT, axis=2)
+    if os.path.exists(rs_path):
+        with np.load(rs_path) as rs:
+            if "surface" in rs.files:
+                sf = rs["surface"][:H, :W]
+                on_way[:sf.shape[0], :sf.shape[1]] |= sf > 0
+    # Nothing grows on a surfaced square - paving, a forecourt, a yard, a road, a track - as the
+    # ground is written (and the roadside's surfaces): the woods were painted over them too.
+    surfaced = hard | on_way | (street & ~verge)
     for vp in veg_paths:
         v = np.array(Image.open(before).convert("RGB"))
-        v[np.all(v == C.TREES, axis=2)] = SPECIES["wood"][0]
-        v[np.all(v == C.TREES_DARK_GRASS, axis=2)] = WOOD_GRASS[0]
+        v[:H, :W][pave_in_garden] = C.VEG_NOTHING
+        v[:H, :W][garden_wood] = C.SHORT_GRASS
+        woods = np.all(v == C.TREES, axis=2)
+        woods_grass = np.all(v == C.TREES_DARK_GRASS, axis=2)
+        v[woods] = SPECIES["wood"][0]
+        v[woods_grass] = WOOD_GRASS[0]
+        if UKT:                                   # the woods' trees English, square by square (WOOD_MIX)
+            for mask, share in ((woods, 1.0), (woods_grass, WOOD_GRASS_TREES)):
+                ys, xs = np.nonzero(mask)
+                v[ys, xs] = wood_colours(xs, ys, share, v[ys, xs])
+        sub = v[:H, :W]
+        tree_px = (sub[..., 0] >= 64) & (sub[..., 1] < 60) & (sub[..., 2] == 0)       # every tree colour (255 k 0, 127 k 0, 64 0 0)
+        sub[surfaced & tree_px] = C.VEG_NOTHING
         for gx, gy, sp, _w, size in placed:
-            v[gy, gx] = (SIZES[size] if size else SPECIES)[sp][0]
+            v[gy, gx] = tree_colour(sp, size)
         Image.fromarray(v).save(vp, format="BMP")
 
     by_where, by_sp = {}, {}
@@ -387,7 +545,8 @@ def main() -> int:
     print(f"  species: {dict(sorted(by_sp.items(), key=lambda kv: -kv[1]))}")
     print(f"  sizes: {by_size}; crowns drawn cover about {cover:.0f} tiles, "
           f"the real canopy (>= {CANOPY_M:.0f} m) inside the map {real_cover:.0f} m2 ({cover / max(1, real_cover):.0%})")
-    print(f"  woods repainted in the British mix: {int(wooded.sum())} tiles")
+    print(f"  woods repainted in the British mix: {int(wooded.sum())} tiles; "
+          f"painted woods in homes' gardens made lawn: {int(garden_wood.sum())} tiles")
     print(f"  gardens (>= {garden_green} trees and shrubs, of {int(shrub.sum())} shrubs found): "
           f"{len(garden_plots)} of {int(plot.max())} plots; paving turned to grass: {int(to_grass.sum())} tiles; "
           f"pavement inside gardens turned to grass: {int(pave_in_garden.sum())} tiles")
@@ -404,7 +563,7 @@ def main() -> int:
         for gx, gy, sp, _w, _big in placed:
             if x0 <= gx < x0 + w and y0 <= gy < y0 + h:
                 cx, cy = (gx - x0) * K + K // 2, (gy - y0) * K + K // 2
-                dr.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=col[sp], outline=(0, 0, 0))
+                dr.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=col.get(sp, (120, 60, 20)), outline=(0, 0, 0))
         img.save(picture)
         print("wrote", picture)
     return 0

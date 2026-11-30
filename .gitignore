@@ -1,12 +1,27 @@
 # The Windows launcher, built by .github/workflows/launcher.yml and put in
 # the Windows download. A binary does not belong in the repository.
 /KnoxMap.exe
+# The Rust map compiler, built by .github/workflows/knoxlots.yml and put in
+# every download. Same rule as the launcher: the release carries the binary,
+# the repository carries the source (rust/knoxlots) - not one of each, which is
+# what it used to be. A copy built here by hand still works; it just is not
+# committed. `git rm --cached knoxlots.exe` untracks the one that is.
+/knoxlots.exe
+/knoxlots
+# The Rust road router, the same way (.github/workflows/knoxroute.yml).
+/knoxroute.exe
+/knoxroute
 
 # Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
 
 # Generated maps, OpenStreetMap downloads and compiled lots. Large, and built
 # from OSM data rather than source. The folder itself is kept.
@@ -33,8 +48,11 @@ Tiles/
 
 # Kept from the original project
 .DS_Store
+# Local AI/Claude settings and skills stay out of the repository.
 .claude/
+CLAUDE.md
 CLAUDE.local.md
+AGENTS.md
 knoxmap_error.log
 
 # Map tiles cached by the app, per the OSM tile policy
@@ -49,8 +67,35 @@ logs/
 
 # Downloaded updates (updater.py)
 update/
-.knoxmap_files.json
 
 # Buildings built by hand (knoxbuild/presets.py, knoxbuild/designer.py).
 # Somebody's own buildings, kept beside the app rather than in it.
+# presets/library/ is the other half - buildings people sent in, which ship
+# with KnoxMap - and that one belongs in the repository.
 presets/buildings/
+
+# Areas and buildings written out to send to somebody (knoxbuild/share.py).
+preset_exports/
+
+# Cargo build output
+rust/*/target/
+/knoxroute.exe
+/knoxroute
+
+# ESLint and node:test for static/js; installed by CI, never shipped.
+node_modules/
+
+# Local scan output (graphify, graft), never source.
+/graft/
+/graphify-out/
+
+# A snapshot of the tree taken before 0.87: kept locally, not source.
+.pre87_backup/
+
+# Local WorldEd regression fixtures (set KNOXLOTS_FIXTURES to use)
+rust/knoxlots/fixtures/
+
+# Design notes and scratch from the superpowers workflow, never shipped.
+docs/superpowers/
+.superpowers/
+.test_timings.json

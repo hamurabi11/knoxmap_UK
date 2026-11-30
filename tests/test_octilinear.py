@@ -9,17 +9,41 @@ from shapely.geometry import LineString, Point
 
 class OctilinearRoadDefaults(unittest.TestCase):
     def test_straight_roads_are_default_but_can_be_disabled(self):
-        self.assertEqual(Settings().straight_roads, 1)
-        self.assertEqual(Settings.from_dict({}).straight_roads, 1)
-        self.assertEqual(Settings.from_dict({"straight_roads": 0}).straight_roads, 0)
+        self.assertEqual(Settings().straight_roads, 0)
+        self.assertEqual(Settings.from_dict({}).straight_roads, 0)
+        self.assertEqual(Settings.from_dict({"straight_roads": 4}).straight_roads, 4)
         # By name, not by position: counted off the end of the argument list
         # this moved every time the renderer gained a knob, and said nothing
         # about straight roads when it did.
         straight = inspect.signature(renderer.render).parameters["straight_roads"]
-        self.assertEqual(straight.default, 1)
-        # ...and its third choice, the grid where buildings are
-        self.assertEqual(Settings.from_dict({"straight_roads": 2}).straight_roads, 2)
-        self.assertEqual(Settings.from_dict({"straight_roads": 5}).straight_roads, 2)
+        self.assertEqual(straight.default, 0)
+        # ...upstream's clean (octilinear.CLEAN_MODE) and KnoxMap UK's grid where
+        # buildings are (octilinear.GRID_BUILT_MODE), the last choice
+        self.assertEqual(octilinear.CLEAN_MODE, 4)
+        self.assertEqual(octilinear.GRID_BUILT_MODE, -1)
+        self.assertEqual(Settings.from_dict({"straight_roads": 4}).straight_roads, 4)
+        self.assertEqual(Settings.from_dict({"straight_roads": 5}).straight_roads, 5)
+        self.assertEqual(Settings.from_dict({"straight_roads": -1}).straight_roads, -1)
+        self.assertEqual(Settings.from_dict({"straight_roads": 6}).straight_roads, 5)
+
+    def test_an_older_map_of_ours_that_says_4_is_grid_where_buildings_are(self):
+        # 4 was ours until upstream 1.8.5.8 (2026-11-12): a map Building_types'
+        # handover made before then ("road_graph", no marker) means ours by it
+        layout = octilinear.road_layout
+        self.assertEqual(layout({"straight_roads": 4}), octilinear.CLEAN_MODE)
+        self.assertEqual(layout({"straight_roads": 4, "road_graph": "m_rg.json"}),
+                         octilinear.GRID_BUILT_MODE)
+        self.assertEqual(layout({"straight_roads": 4, "road_graph": "m_rg.json",
+                                 octilinear.FORK_MARKER: "uk"}), octilinear.CLEAN_MODE)
+        # 5 was ours until upstream 1.8.7's Vanilla 45 degree grid (2026-11-28): a map our
+        # renderer made before then has a "warp" key and no numbering
+        self.assertEqual(layout({"straight_roads": 5}), 5)
+        self.assertEqual(layout({"straight_roads": 5, "warp": None}), octilinear.GRID_BUILT_MODE)
+        self.assertEqual(layout({"straight_roads": 5, "warp": None,
+                                 octilinear.FORK_MARKER: octilinear.FORK_NUMBERING}), 5)
+        self.assertEqual(layout({"straight_roads": -1}), octilinear.GRID_BUILT_MODE)
+        self.assertEqual(layout({"straight_roads": True, "road_graph": "m_rg.json"}), 1)
+        self.assertEqual(layout({}), 0)
 
     def _diagonal_street(self, with_buildings: bool, grid_built: bool):
         """A 45-degree street across a 160-tile square, a row of houses along it
@@ -140,6 +164,28 @@ class StraighteningKnowsWhenToStop(unittest.TestCase):
         on_the_ring = {point for arc in arcs for point in arc.geometry}
         for arm in arms:
             self.assertIn(arm.geometry[0], on_the_ring)
+
+    def test_two_runs_a_tile_apart_become_one_straight_run(self):
+        # What a street that shifts sideways by a tile looks like after the fit.
+        from generator.octilinear import _de_dogleg, _tidy
+        stepped = [(0, 0), (20, 0), (20, 1), (40, 1)]
+        self.assertEqual(_tidy(_de_dogleg(stepped)), [(0, 0), (40, 0)])
+
+    def test_a_real_corner_is_left_alone(self):
+        from generator.octilinear import _de_dogleg, _tidy
+        corner = [(0, 0), (20, 0), (20, 1), (40, 1), (40, 30)]
+        self.assertEqual(_tidy(_de_dogleg(corner)),
+                         [(0, 0), (40, 0), (40, 30)])
+
+    def test_diagonal_runs_a_tile_apart_become_one_straight_run(self):
+        from generator.octilinear import _de_dogleg, _tidy
+        stepped = [(0, 0), (15, 15), (16, 15), (31, 30)]
+        self.assertEqual(_tidy(_de_dogleg(stepped)), [(0, 0), (30, 30)])
+
+    def test_diagonal_runs_two_tiles_apart_become_one_straight_run(self):
+        from generator.octilinear import _de_dogleg, _tidy
+        stepped = [(0, 0), (15, 15), (17, 15), (32, 30)]
+        self.assertEqual(_tidy(_de_dogleg(stepped)), [(0, 0), (30, 30)])
 
 
 if __name__ == "__main__":

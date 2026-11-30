@@ -6,6 +6,9 @@ a new map, its roads the road graph's, for the rest of the pipeline.
     python handover.py <source map dir> <area data dir> <new map name> --repaint
         (the routing the last full run kept; the dropped ways, Generate and the
         painting again - after a change to those, without routing for an hour)
+    python handover.py <source map dir> <area data dir> <new map name> --surfaces
+        (only the pavements' surface map and the crossings' tactile, from the routing
+        the last full run kept, whatever the fingerprint says: then blocks.py on)
     python handover.py <source map dir> <area data dir> <new map name> --markings
         (only the markings again, from the routing the last full run kept:
         then kerbs.py, Build and compile)
@@ -30,10 +33,17 @@ a new map, its roads the road graph's, for the rest of the pipeline.
    then the carriageways (half tiles as road), worn as Generate wears them.
    <new>_roadside.npz keeps the verge, pavement and parking masks for the
    later steps (a verge is grass, so they cannot tell it from a lawn by its
-   colour: plots2.py keeps gardens off it, kerbs.py kerbs it). The
+   colour: plots2.py keeps gardens off it, kerbs.py kerbs it), and each
+   square's paving from OSM's surface tags (surfaces.py: "surface", painted
+   after Build by streets/pavement_surfaces.py; the pavement is PALE_CONCRETE
+   until then). The
    vegetation map's street dressing - edge lines, lamps, drains, hydrants -
    laid again for this ground (redress), and a white line along the
    carriageway where bays run beside it.
+
+Every A* search the routing makes is kept in <new>_route_cache.pkl (snap.ROUTE_CACHE,
+keyed by everything the search reads), so a run after a change searches again only where
+the change reaches; --no-route-cache routes everything afresh.
 
 Skipped when nothing it depends on has changed since it last ran (FINGERPRINT:
 the routing's code - ROUTING_CODE, not markings.py or this file - the source
@@ -82,6 +92,9 @@ MODE = sys.argv[sys.argv.index("--roads") + 1] if "--roads" in sys.argv else "gr
 LANES = "--lanes" in sys.argv
 ROAD_MODE = {"mode": MODE}   # what the routing used (modes.prepare), into the map's info.json
 LANE_RESULT: dict = {}       # --lanes: the driveways, passages and dropped lanes (road_graph)
+# The routing's searches kept (snap.ROUTE_CACHE): the same map routes again from them, and a
+# change re-searches only the links it reaches; --no-route-cache routes everything afresh.
+ROUTE_CACHE = None if "--no-route-cache" in sys.argv else os.path.join(OUT, f"{NAME}_route_cache.pkl")
 FRONT_FLAG = "written by handover.py --roads"     # front_anchor.on's text when this wrote it
 
 import numpy as np  # noqa: E402
@@ -91,10 +104,10 @@ from scipy import ndimage  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, KNOX)
-from roadgraph import markings, modes, network, osroads, raster, roadside, snap, widths  # noqa: E402
+from roadgraph import markings, modes, network, osroads, raster, roadside, snap, surfaces, widths  # noqa: E402
 from roadgraph.run import town_mask  # noqa: E402
 from area import area_conf  # noqa: E402
-from generator import osm, renderer  # noqa: E402
+from generator import octilinear, osm, renderer  # noqa: E402
 from generator import pz_colors as C  # noqa: E402
 
 PAINTED_MIN = 0.9            # --check: this share of the routed road must be road on the finished ground
@@ -206,15 +219,23 @@ def road_graph(log=print):
     def route(hard):
         # (reads `links` as it is now: the final routing below has the dropped lanes out)
         snap.HARD = hard
+        snap.PROGRESS = log                           # links done of the total, with the time
         got["r"] = snap.snap(nodes, links, town, log=lambda *a: None, pins=pins)
         return got["r"][0]
     ROAD_MODE.update(modes.prepare(MODE, SRC, AREA, proj.height, proj.width, fields))
+    if ROUTE_CACHE:
+        log(f"route cache: {snap.load_cache(ROUTE_CACHE):,} searches from {ROUTE_CACHE}")
     try:
         links, chosen = _route_lanes(route, links, chosen, lanes, fields, proj, log) if LANES else (links, chosen)
         if not LANES:
             route({})
     finally:
         modes.reset()
+        if ROUTE_CACHE:
+            snap.save_cache(ROUTE_CACHE)
+            log(f"route cache: {snap.ROUTE_CACHE_STATS['hit']:,} searches reused, "
+                f"{snap.ROUTE_CACHE_STATS['miss']:,} searched, {len(snap.ROUTE_CACHE):,} kept")
+            snap.ROUTE_CACHE = None
     paths, corner, merged, failed = got["r"]
     log(f"snapped: {len(paths)} of {len(links)} links routed, {len(failed)} failed")
     for i in failed:                                  # by name: what is missing from the map
@@ -238,8 +259,7 @@ def _route_lanes(route, links, chosen, lanes, fields, proj, log):
     buildings_px = [p for p in map(shapely.Polygon, modes.building_rings(SRC)) if p.is_valid]
 
     def lidar_built():
-        corners = [proj.to_latlon(x, y) for x, y in ((0, 0), (proj.width, 0), (0, proj.height),
-                                                     (proj.width, proj.height))]
+        corners = [proj.to_latlon(x, y) for x, y in proj.border_px()]   # a warped map's edges bend
         es, ns = zip(*[BK.TO_BNG(lon, lat) for lat, lon in corners])
         ground = BK.Ground(AREA, (int(min(es)) - 5, int(min(ns)) - 5, int(max(es)) + 5, int(max(ns)) + 5))
         return LN.lidar_on_tiles(ground, proj, proj.height, proj.width)
@@ -313,6 +333,9 @@ def generate(graph: str, out: str, name: str) -> None:
     """Generate `name` in `out` from the source map's box, turn, settings and
     OSM download, the roads from the road graph file `graph`."""
     os.environ["KNOXMAP_ROAD_GRAPH"] = graph
+    # no plots cut into OSM farmland (upstream 1.8.5.8, generator/rendering/fields.py): a UK field is its OSM
+    # polygon, its crop streets/country_ground.py's (2026-11-19: fields read as grids of small ploughed plots)
+    os.environ["KNOXMAP_UK_FIELDS"] = "1"
     info = json.load(open(os.path.join(SRC, f"{os.path.basename(os.path.normpath(SRC))}_info.json"), encoding="utf-8"))
     os.makedirs(out, exist_ok=True)
     shutil.copy(os.path.join(SRC, "settings.json"), os.path.join(out, "settings.json"))
@@ -326,7 +349,7 @@ def generate(graph: str, out: str, name: str) -> None:
                         meters_per_tile=info["meters_per_tile"], output_dir=os.path.relpath(out, KNOX), map_name=name,
                         spawn_density=10, tree_density=1.0, rotation=info["rotation"],
                         osm_cache=info["osm_cache"], osm_bbox=tuple(info["osm_bbox"]),
-                        shape=info.get("shape"), straight_roads=True)
+                        shape=info.get("shape"), straight_roads=True, warp=info.get("warp"))
     finally:
         os.chdir(cwd)
     # The later steps start again from copies of the map as it was before
@@ -336,13 +359,16 @@ def generate(graph: str, out: str, name: str) -> None:
     # old roads back. Gone, each step takes them afresh from this map.
     for suffix in ("_ground_base.pretrees.bmp", "_veg_base.pretrees.bmp", "_ground_base.prekerbs.bmp",
                    "_veg_base.prekerbs.bmp", "_kerbs_state.json", "_buildings.orig.geojson",
-                   "_fences.orig.geojson", "_structures.orig.json"):
+                   "_fences.orig.geojson", "_structures.orig.json", "_roadside.orig.npz"):
         stale = os.path.join(out, name + suffix)
         if os.path.exists(stale):
             os.remove(stale)
     gi_path = os.path.join(out, f"{name}_info.json")
     gi = json.load(open(gi_path, encoding="utf-8"))
     gi["road_graph"] = os.path.basename(graph)       # every later step needs KNOXMAP_ROAD_GRAPH set to it
+    # its straight_roads is in our numbering (4 upstream's clean, 5 its 45 degree grid, -1 ours):
+    # without this mark a 4 beside "road_graph" is read as an older map's 4, ours (octilinear.road_layout)
+    gi[octilinear.FORK_MARKER] = octilinear.FORK_NUMBERING
     gi["road_mode"] = ROAD_MODE                       # how its built-up streets were routed (modes.py)
     json.dump(gi, open(gi_path, "w", encoding="utf-8"), indent=1)
     # The road option's buildings: cost-front squares them about their fronts (blocks.py).
@@ -370,6 +396,17 @@ def car_parks(proj, H: int, W: int, shift: list) -> np.ndarray:
         pts = [proj.to_px(*move(la, lo)) for la, lo in f.geometry]
         d.line(pts, fill=1, width=2 * BAY_TILES + 3, joint="curve")
     return np.array(img, bool)
+
+
+def _moved_feats(proj, shift):
+    """(the source map's OSM features, to_px(lat, lon) on this map's tiles moved with the
+    roads as Generate moves what it draws: octilinear.displacement of the shift samples)."""
+    from generator import octilinear
+    move = octilinear.displacement([(np.array(proj.to_px(a, b)), np.subtract(proj.to_px(c, d), proj.to_px(a, b)))
+                                    for a, b, c, d in shift], proj)
+    info, _p = network.projector(SRC)
+    feats = osm.load_cache(os.path.join(SRC, info["osm_cache"]), tuple(info["osm_bbox"])) or []
+    return feats, lambda la, lo: proj.to_px(*move(la, lo))
 
 
 def repaint(bare: np.ndarray, proj, links, paths, owner, half, town, chosen, hand, parks=None, lidar=None,
@@ -429,11 +466,18 @@ def repaint(bare: np.ndarray, proj, links, paths, owner, half, town, chosen, han
     # did, and saw Generate's own roads instead of the graph's).
     Image.fromarray(out).save(path)
     Image.fromarray(out).save(os.path.join(OUT, f"{NAME}.bmp"), format="BMP")
-    np.savez_compressed(os.path.join(OUT, f"{NAME}_roadside.npz"), verge=verge, pavement=pave, parking=bays)
+    # Each square's paving (surfaces.py, from OSM's tags): the pavement stays PALE_CONCRETE
+    # here, for every step that finds the pavement by its colour; streets/pavement_surfaces.py
+    # paints the surfaces after Build.
+    feats, to_px = _moved_feats(proj, shift)
+    surface, tally, precinct = surfaces.paint(feats, to_px, links, link_at, pave, road, proj.meters_per_tile)
+    print("pavement surfaces:", tally)
+    np.savez_compressed(os.path.join(OUT, f"{NAME}_roadside.npz"), verge=verge, pavement=pave, parking=bays,
+                        surface=surface, precinct=precinct)
     # UK markings and signals (markings.py), laid by kerbs.py with its kerbs.
     bayed = {i for i, both in chosen.items() if any(side[2] for side in both)}
     rows, counts, heads = markings.lay(paths, links, owner, half, town[:H, :W], bayed, bays, pave | verge, pave | verge,
-                                       hand, proj, AREA, lidar)
+                                       hand, proj, AREA, lidar, pave=pave)
     json.dump(rows, open(os.path.join(OUT, f"{NAME}_markings.json"), "w", encoding="utf-8"))
     edges = redress(img, road, markings.edge_keep(owner, links, town), heads)
     return {"road tiles": int(road.sum()), "verge tiles": int(verge.sum()), "pavement tiles": int(pave.sum()),
@@ -551,6 +595,61 @@ def check() -> int:
 STATE = os.path.join(OUT, f"{NAME}_roadgraph_state.pkl")
 
 
+def add_surfaces(force: bool = False) -> int:
+    """The surface map (surfaces.paint) into <new>_roadside.npz (and the .orig blocks.py
+    starts again from) when it has none - a map handed over before 2026-10-29, whose
+    routing is unchanged since - from the routing the last full run kept (STATE) and the
+    pavement it painted: no routing, no Generate. force: written again either way."""
+    import pickle
+    rs_path = os.path.join(OUT, f"{NAME}_roadside.npz")
+    orig = os.path.join(OUT, f"{NAME}_roadside.orig.npz")
+    if not os.path.exists(rs_path) or not os.path.exists(STATE) or not os.path.exists(GRAPH):
+        return 0
+    with np.load(rs_path) as rs:
+        if "surface" in rs.files and not force:
+            return 0
+    links, _paths, proj, owner, half, _town, _chosen = pickle.load(open(STATE, "rb"))
+    with np.load(orig if os.path.exists(orig) else rs_path) as rs:
+        pave = rs["pavement"]
+    H, W = pave.shape
+    owner = owner[:H, :W]
+    road = owner != 0
+    for (x, y) in half:
+        if 0 <= y < H and 0 <= x < W:
+            road[y, x] = True
+    lab = np.where(owner > 0, owner - 1, -1)
+    _d, (iy, ix) = ndimage.distance_transform_edt(lab < 0, return_indices=True)
+    shift = json.load(open(GRAPH, encoding="utf-8")).get("shift") or []
+    feats, to_px = _moved_feats(proj, shift)
+    plots = os.path.join(OUT, f"{NAME}_plots.npz")
+    building = np.load(plots)["building"][:H, :W] if os.path.exists(plots) else None
+    surface, tally, precinct = surfaces.paint(feats, to_px, links, lab[iy, ix], pave, road, proj.meters_per_tile,
+                                              building)
+    print("pavement surfaces (added to the hand-over's roadside):", tally)
+    for p in (rs_path, orig):
+        if os.path.exists(p):
+            with np.load(p) as rs:
+                masks = {k: rs[k] for k in rs.files}
+            masks["surface"], masks["precinct"] = surface, precinct
+            np.savez_compressed(p, **masks)
+    # ...and the crossings' tactile paving into <new>_markings.json, the rest of it as it was
+    # (markings.lay again, its tactile rows only: the street dressing is left alone).
+    marks_path = os.path.join(OUT, f"{NAME}_markings.json")
+    if os.path.exists(marks_path):
+        with np.load(orig if os.path.exists(orig) else rs_path) as rs:
+            side, parking = rs["pavement"] | rs["verge"], rs["parking"]
+        lidar = widths.Lidar(widths.box_for(proj, links), os.path.join(AREA, "lidar"))
+        bayed = {i for i, both in _chosen.items() if any(s[2] for s in both)}
+        rows, _counts, _heads = markings.lay(_paths, links, owner, half, _town[:H, :W], bayed, parking, side, side,
+                                             roadside.handedness(proj), proj, AREA, lidar, pave=pave)
+        tact = [r for r in rows if r[4].startswith(tuple(markings.TACTILE.values()))]
+        old = [r for r in json.load(open(marks_path, encoding="utf-8"))
+               if not r[4].startswith(tuple(markings.TACTILE.values()))]
+        json.dump(old + tact, open(marks_path, "w", encoding="utf-8"))
+        print(f"tactile paving at crossings: {len(tact)} squares")
+    return 0
+
+
 def markings_only() -> int:
     """The markings again (markings.py), from the routing the last full run
     kept (STATE) and the roadside it painted, without routing again."""
@@ -566,7 +665,7 @@ def markings_only() -> int:
     bayed = {i for i, both in chosen.items() if any(s[2] for s in both)}
     owner = owner[:H, :W]
     rows, counts, heads = markings.lay(paths, links, owner, half, town[:H, :W], bayed, rs["parking"], side, side,
-                                       roadside.handedness(proj), proj, AREA, lidar)
+                                       roadside.handedness(proj), proj, AREA, lidar, pave=rs["pavement"])
     json.dump(rows, open(os.path.join(OUT, f"{NAME}_markings.json"), "w", encoding="utf-8"))
     # The street dressing again, on the ground as it now is (the hand-over's road).
     road = owner != 0
@@ -584,12 +683,14 @@ def main() -> int:
         return check()
     if "--markings" in sys.argv:
         return markings_only()
+    if "--surfaces" in sys.argv:          # the surface map and tactile only: no routing, no Generate
+        return add_surfaces(force=True)
     os.makedirs(OUT, exist_ok=True)
     stamp = fingerprint()
     done = [GRAPH, os.path.join(OUT, f"{NAME}_ground_base.bmp"), os.path.join(OUT, f"{NAME}_info.json")]
     if "--force" not in sys.argv and "--repaint" not in sys.argv and all(os.path.exists(f) for f in done) and os.path.exists(FINGERPRINT)             and open(FINGERPRINT).read().strip() == stamp:
         print(f"road graph unchanged since it last ran: {OUT} reused (--force to route it again)")
-        return 0
+        return add_surfaces()
     import pickle
     if "--repaint" in sys.argv:          # the routing the last run kept; the drops, Generate and painting again
         links, paths, proj, owner, half, town, chosen = pickle.load(open(STATE, "rb"))

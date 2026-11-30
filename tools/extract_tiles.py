@@ -122,7 +122,9 @@ def read_tilesets_txt(path: str) -> tuple[dict[str, tuple[int, int]],
     sizes: dict[str, tuple[int, int]] = {}
     packs: dict[str, str] = {}
     name = None
-    for raw in open(path, encoding="utf-8", errors="replace"):
+    with open(path, encoding="utf-8", errors="replace") as stream:
+        lines = stream.readlines()
+    for raw in lines:
         s = raw.strip()
         if s.startswith("file = "):
             ref = s[7:]
@@ -134,6 +136,47 @@ def read_tilesets_txt(path: str) -> tuple[dict[str, tuple[int, int]],
             sizes[name] = (int(cols), int(rows))
             name = None
     return sizes, packs
+
+
+def read_tiles_bin(path: str) -> list[tuple[str, str, int, int, dict[int, dict[str, str]]]]:
+    """Parse a binary Project Zomboid ``.tiles`` definition file.
+
+    Returns ``[(sheet_name, file_name, cols, rows, {tile_idx: props}), ...]``.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"tdef":
+        raise ValueError(f"Not a binary .tiles file: {path}")
+    pos = 8  # skip magic + version
+    n_sets = struct.unpack_from("<i", data, pos)[0]
+    pos += 4
+
+    def read_line() -> str:
+        nonlocal pos
+        end = data.index(b"\n", pos)
+        s = data[pos:end].decode("utf-8", errors="replace")
+        pos = end + 1
+        return s
+
+    sets = []
+    for _ in range(n_sets):
+        name = read_line()
+        fname = read_line()
+        cols, rows, _unk, n_tiles = struct.unpack_from("<4i", data, pos)
+        pos += 16
+        tiles: dict[int, dict[str, str]] = {}
+        for idx in range(n_tiles):
+            n_props = struct.unpack_from("<i", data, pos)[0]
+            pos += 4
+            if n_props > 0:
+                props = {}
+                for _ in range(n_props):
+                    k = read_line()
+                    v = read_line()
+                    props[k] = v
+                tiles[idx] = props
+        sets.append((name, fname, cols, rows, tiles))
+    return sets
 
 
 def extract_pack(pack_path: str, catalog: dict, wanted: set,
@@ -187,7 +230,8 @@ def extract_pack(pack_path: str, catalog: dict, wanted: set,
         if not relevant:
             continue
         pages_decoded += 1
-        page_img = Image.open(io.BytesIO(png)).convert("RGBA")
+        with Image.open(io.BytesIO(png)) as page:
+            page_img = page.convert("RGBA")
 
         for tname, idx, x, y, w, h, ox, oy, fx, fy in relevant:
             cols, rows = catalog[tname]
@@ -221,6 +265,7 @@ def extract_pack(pack_path: str, catalog: dict, wanted: set,
         flush(tname)
     print(f"decoded {pages_decoded} pages, placed {placed} tiles, "
           f"wrote {written} sheets to {out_dir}")
+    reader.f.close()
     return set(last_page)
 
 

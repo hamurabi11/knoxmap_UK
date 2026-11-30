@@ -86,7 +86,7 @@ def score(map_dir: str) -> dict:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     bb = info["bbox"]
     proj = B.Projector.build(bb["south"], bb["west"], bb["north"], bb["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
     z = np.load(os.path.join(map_dir, f"{name}_plots.npz"))
     street, building = z["street"], z["building"]
     H, W = street.shape

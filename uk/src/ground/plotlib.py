@@ -79,9 +79,12 @@ PLOT_HEDGE_SHARE = 0.35
 
 COLOURS = {"hedge_tall": (20, 90, 20), "hedge_low": (110, 200, 80), "brick_tall": (120, 20, 20),
            "brick_low": (230, 70, 50), "tall_wooden": (120, 70, 30), "short_wooden": (230, 180, 110),
-           "black_metal": (10, 10, 10), "uk_brick_tall": (120, 20, 20), "uk_brick_low": (230, 70, 50)}
+           "black_metal": (10, 10, 10), "uk_brick_tall": (120, 20, 20), "uk_brick_low": (230, 70, 50),
+           "uk_closeboard": (140, 90, 40), "uk_lap": (170, 100, 50), "uk_picket": (245, 245, 235),
+           "uk_closeboard_low": (200, 140, 80), "uk_brick_railing": (60, 30, 90)}
 
-FRONT_STYLES = {"hedge_low", "uk_brick_low", "short_wooden"}   # plots2's style() gives these to fronts only
+FRONT_STYLES = {"hedge_low", "uk_brick_low", "short_wooden", "uk_picket", "uk_closeboard_low",
+                "uk_brick_railing"}   # plots2's style() gives these to fronts only
 
 # The LiDAR reading of a side (from boundaries.py).
 CORRIDOR_M = 0.75
@@ -91,6 +94,11 @@ FLANK_M = 2.5
 WALL_LOW_M = 0.7
 WALL_HIGH_M = 3.0
 WALL_SHARE = 0.4
+# A front of black railings on a brick dwarf wall (uk_brick_railing, walls_garden_uk_02: Church
+# Street, Alton, 2026-11-16): an old town house's - its look one of these, or a listed or pre-1900
+# terrace house (types.csv; not a listed house in its own grounds) - where the row is in town (plots2).
+RAILING_LOOKS = {"town_cottage", "georgian_townhouse"}
+RAILING_FORMS = {"terrace_row", "mid_terrace", "end_terrace"}
 OLD_TYPES = ("victorian", "edwardian", "georgian", "listed", "pre1900", "timber", "rural_cottage")
 
 
@@ -101,6 +109,11 @@ class Heights:
     def __init__(self, area, box_):
         e0, n0, e1, n1 = box_
         self.box = box_
+        from area import area_conf
+        if not area_conf.has_lidar(area):       # osm_only: nothing seen standing, so no line is read as hedge or wall
+            shape_ = (int((n1 - n0) / RES), int((e1 - e0) / RES))
+            self.veg, self.solid = np.zeros(shape_, np.float32), np.zeros(shape_, np.float32)
+            return
         dtm = mosaic("dtm", (int(e0), int(n0), int(e1), int(n1)), os.path.join(area, "lidar"))
         d = np.load(os.path.join(area, "nlp", "core.npz"))
         x, y, z, cls = d["x"], d["y"], d["z"], d["cls"]

@@ -39,7 +39,8 @@ RENDERS = os.path.join(ROOT, "renders")
 ALL = ["street_furniture_uk_01", "street_furniture_uk_02", "road_signs_uk_01", "doors_uk_01", "vegetation_uk_01",
        "street_lighting_uk_01", "road_markings_uk_01", "countryside_uk_01",
        "street_curbs_uk_01", "street_curbs_uk_01_diag", "street_curbs_uk_01_diag_2",
-       "road_markings_uk_02", "street_furniture_uk_03", "pub_signs_uk_01", "street_drains_uk_01"]
+       "road_markings_uk_02", "street_furniture_uk_03", "pub_signs_uk_01", "street_drains_uk_01",
+       "car_park_uk_01", "garden_uk_01", "garden_uk_02", "garden_uk_03", "car_ramps_uk_01", "bridge_parts_uk_01"]
 
 
 def slot_files(sheet, entry):

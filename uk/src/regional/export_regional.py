@@ -13,27 +13,259 @@ Per building (by OSM id):
           schools, or a building whose OSM tags give its storeys).
 Buildings blocks.py drew from the LiDAR (source=lidar) take the style most of
 their typed neighbours have.
-  upper_wall, door_surround, bay  a house's parts from its style (house_parts):
+  upper_wall, door_surround, bay, door  a house's parts from its style (house_parts):
           its upper floors' wall, its front door's porch, the bays in front of
-          its street windows.
+          its street windows, its front door.
+  style   (again) a house whose style is one of the palette's colour_sets takes
+          the member for its place in its row (house_colours), so the houses of a
+          painted terrace differ in colour, neighbour from neighbour; `render`
+          the colours of a joined row Build draws as one building.
 """
 import csv
 import json
 from collections import Counter
 import os
 import sys
+import zlib
 
 NO_LIDAR = {"", "no_building", "too_small"}
+LISTED_LOOKS = {"vern_flint", "vern_thatched", "vern_timber", "vern_brick", "georgian_townhouse", "georgian_house",
+                "town_cottage"}  # a listed building keeps these looks' styles
 NEIGHBOURS = 6        # a LiDAR-drawn building takes the style of this many typed neighbours
 NEIGHBOUR_M = 80      # ...within this far
 GUESS_NEIGHBOURS = 8  # a building with no storeys of its own takes the median of this many near it
 GUESS_MAX_LEVELS = 3  # ...at most this many (Odiham's tallest homes)
 GUESS_DEFAULT = 2     # ...or this many with none near
+CLIMBERS = ("wisteria", "ivy", "virginia", "rose")
+CLIMBER_FRONT_SETBACK_M = 1.5   # a climber on the street front only where the house is this far back (none on the pavement)
 BAY_SETBACK_M = 2.0   # a bay stands in front of the wall: only where the house is this far back from the road
+
+
+def look_rule(rules, r):
+    """The palette's `look_rules`: the first rule a types.csv row meets
+    gives its styles - a lookup on the row's own evidence, never a landuse zone. A rule's keys: `look`
+    (the row's look or sub-type, one of a list), `era` (one of a list), `epc_type` (one of a list),
+    `min_homes` (its addresses, uprn_count, at least), `styles`; keys starting "_" are notes. None
+    where no rule meets it. (Alton: purpose-built pre-1930 blocks of flats - Flat certificates, 6+
+    homes - take uk_flats_edwardian.)"""
+    look = r.get("look") or r.get("subtype") or ""
+    for rule in rules or ():
+        if "look" in rule and look not in rule["look"]:
+            continue
+        if "era" in rule and (r.get("era") or "") not in rule["era"]:
+            continue
+        if "epc_type" in rule and (r.get("epc_type") or "") not in rule["epc_type"]:
+            continue
+        try:
+            homes = int(float(r.get("uprn_count") or 0))
+        except ValueError:
+            homes = 0
+        if homes < rule.get("min_homes", 0):
+            continue
+        return rule["styles"]
+    return None
 
 
 def pick(options, osm_id):
     return options[int(osm_id) % len(options)] if options else None
+
+
+def wall_details(oid: str, e: dict, s: dict, setback: dict, form: dict) -> list:
+    """A house's window heads, cills and climber from its palette style (wall details,
+    2026-11-16; knoxbuild regional_uk._wall_details): `window_heads` (a kind, or {form: kind,
+    "default": kind} - a detached Victorian villa's stone lintels), `window_heads_upper` (over
+    the style's upper wall: none unless named), `cills`, and `climbers` (the share of the
+    style's houses with one, or {"share": f, "kinds": [...]}): the climber and its kind by a
+    hash of the id, so a street varies and a rebuild gives the same; on the street front only
+    where the house stands CLIMBER_FRONT_SETBACK_M back. Never over what the listed step chose.
+    The keys it set."""
+    got = []
+    heads = s.get("window_heads")
+    if isinstance(heads, dict):
+        heads = heads.get(form.get(oid) or "", heads.get("default"))
+    if heads and "window_heads" not in e:
+        e["window_heads"] = heads
+        got.append("window_heads")
+        if s.get("upper_wall"):
+            e["window_heads_upper"] = s.get("window_heads_upper", "none")
+    if s.get("cills") and "cills" not in e:
+        e["cills"] = s["cills"]
+        got.append("cills")
+    c = s.get("climbers")
+    if c and "climbers" not in e:
+        share, kinds = (c.get("share", 0), c.get("kinds") or CLIMBERS) if isinstance(c, dict) else (float(c), CLIMBERS)
+        h = zlib.crc32(("climbers:" + oid).encode())
+        if (h % 1000) / 1000 < share:
+            e["climbers"] = {"kind": kinds[(h // 1000) % len(kinds)],
+                             "front": setback.get(oid, 0) >= CLIMBER_FRONT_SETBACK_M}
+            got.append("climbers")
+    return got
+
+
+PORCH_SETBACK_M = 7.0   # a porch stands in front of the door: the house this far back from the street's middle
+
+
+def _detail_b_draw(oid: str, salt: str) -> float:
+    return (zlib.crc32(f"{salt}:{oid}".encode()) % 10000) / 10000
+
+
+def _detail_b_pick(shares: dict, u: float):
+    acc = 0.0
+    for name, share in shares.items():
+        acc += share
+        if u < acc:
+            return name
+    return None
+
+
+def _detail_b_parts(oid: str, e: dict, s: dict, setback: dict, n) -> None:
+    """Bargeboards, a porch in place of the style's, the Edwardian pent roof and a conservatory
+    from the style's `bargeboards`, `porch_alt`, `pent` and `conservatory` (KnoxMap UK detail
+    batch B), each house drawn by a hash of its id, never over what the listed step chose."""
+    if s.get("bargeboards") and "bargeboards" not in e:
+        e["bargeboards"] = s["bargeboards"]
+        n["bargeboards"] += 1
+    alt = s.get("porch_alt") or {}
+    if alt and e.get("door_surround") == s.get("porch") and setback.get(oid, 0) >= PORCH_SETBACK_M:
+        name = _detail_b_pick(alt, _detail_b_draw(oid, "porch"))
+        if name:
+            e["porch_narrow"], e["door_surround"] = e.get("door_surround"), name
+            n["porch_alt"] += 1
+    if (s.get("pent") and e.get("bay") and e.get("door_surround") == s.get("porch") and "pent" not in e
+            and _detail_b_draw(oid, "pent") < s["pent"]):
+        e["pent"] = "slate" if "slate" in str(s.get("roof_sheet", "")) else "tile"
+        n["pent"] += 1
+    cons = s.get("conservatory") or {}
+    if cons and "conservatory" not in e:
+        kind = _detail_b_pick(cons, _detail_b_draw(oid, "conservatory"))
+        if kind:
+            e["conservatory"] = kind
+            n["conservatory"] += 1
+
+
+# KnoxMap UK ED34 (2026-11-16): quoins, wall plaques and doorsteps (house_parts)
+ED34_MILK_SHARE = 0.12   # milk on the step: this share of homes whose style has a front door
+
+
+def _ed34_draw(oid: str, salt: str) -> float:
+    return (zlib.crc32(f"{salt}:{oid}".encode()) % 10000) / 10000
+
+
+def _ed34_pick(shares, u: float):
+    if isinstance(shares, str):
+        return shares
+    acc = 0.0
+    for name, share in (shares or {}).items():
+        acc += share
+        if u < acc:
+            return name
+    return None
+
+
+def _ed34_parts(oid: str, e: dict, s: dict, n) -> None:
+    """Quoins, a wall plaque and the front door's doorstep (KnoxMap UK ED34) from the style's
+    `quoins` {kind: share}, `plaques` {kind: share}, `door_steps`, `tiled_path` {colourway: share},
+    `boot_scraper`, `carriage_lamps`, `milk_bottles` (shares), each house drawn by a hash of its id,
+    never over what the listed step chose."""
+    if s.get("quoins") and "quoins" not in e and (q := _ed34_pick(s["quoins"], _ed34_draw(oid, "quoins"))):
+        e["quoins"] = q
+        n["quoins"] += 1
+    if s.get("plaques") and "plaque" not in e and (p := _ed34_pick(s["plaques"], _ed34_draw(oid, "plaque"))):
+        e["plaque"] = p
+        n["plaque"] += 1
+    if "doorstep" in e:
+        return
+    d = {}
+    if s.get("door_steps"):
+        d["steps"] = s["door_steps"]
+    if s.get("tiled_path") and (c := _ed34_pick(s["tiled_path"], _ed34_draw(oid, "path"))):
+        d["path"] = c
+    for key, field, default in (("scraper", "boot_scraper", 0), ("lamps", "carriage_lamps", 0),
+                                ("milk", "milk_bottles", ED34_MILK_SHARE if s.get("front_door") else 0)):
+        if _ed34_draw(oid, key) < s.get(field, default):
+            d[key] = True
+    if d:
+        e["doorstep"] = d
+        n["doorstep"] += 1
+
+
+def _ed2_parts(oid: str, e: dict, s: dict, row: str, n) -> None:
+    """Crested ridges, chimney pots, eaves courses and gable panels from the style's
+    `ridge_crest`, `chimney_pots`, `eaves_course` and `gable_panel` (KnoxMap UK external details
+    batch ED2), never over what the listed step chose. The crest, the course and the panel are
+    drawn by a hash of the house's row (`row`: the building a unit was split from), so a terrace
+    keeps one look; the pots' colour by the house's own id."""
+    for key, salt in (("ridge_crest", "crest"), ("eaves_course", "eaves"), ("gable_panel", "gable")):
+        shares = s.get(key) or {}
+        if shares and key not in e:
+            kind = _detail_b_pick(shares, _detail_b_draw(row, salt))
+            if kind == "dentil_white" and (e.get("wall_trim") or {}).get("cornice") != "cornice_white":
+                kind = None                  # white dentils only under the white eaves cornice
+            if kind:
+                e[key] = kind
+                n[key] += 1
+    pots = s.get("chimney_pots") or {}
+    if pots and "chimney_pots" not in e and s.get("chimney") is not False:
+        colours = pots.get("colours") or {"red": 1.0}
+        colour = _detail_b_pick(colours, _detail_b_draw(oid, "pots") * sum(colours.values())) or next(iter(colours))
+        e["chimney_pots"] = {"colour": colour, "n": list(pots.get("n") or [2, 2]), "cowl": pots.get("cowl", 0.0)}
+        n["chimney_pots"] += 1
+
+
+# KnoxMap UK ED5 (2026-11-16): alarm boxes, meter boxes, dishes, baskets, window boxes, garage
+# doors (house_parts)
+ED5_FRONT_SETBACK_M = 1.5   # a basket, a window box, a meter box on the street front: the house this far back
+ED5_DISH_CHIMNEY = 0.4      # dishes on a chimney (the rest on a wall): this share, where the style has stacks
+ED5_SQUARIAL = 0.15         # BSB's squarial (1990) in place of a Sky dish: this share of the dishes
+
+
+def _ed5_draw(oid: str, salt: str) -> float:
+    return (zlib.crc32(f"{salt}:{oid}".encode()) % 10000) / 10000
+
+
+def _ed5_pick(shares, u: float):
+    if isinstance(shares, str):
+        return shares
+    acc = 0.0
+    for name, share in (shares or {}).items():
+        acc += share
+        if u < acc:
+            return name
+    return None
+
+
+def _ed5_parts(oid: str, e: dict, s: dict, setback: dict, n) -> None:
+    """A burglar alarm box, meter boxes, a satellite dish, hanging baskets, window boxes and the
+    garage's door (KnoxMap UK ED5) from the style's `alarm_box`, `meter_box`, `hanging_baskets`,
+    `window_boxes`, `garage_doors` ({kind: share}), `meter_side` (the share of meter boxes on a
+    side wall, not by the door), `window_boxes_upper` (on the first floor's windows too),
+    `satellite` (a share; `satellite_chimney`, `squarial` shares of those), each house drawn by a
+    hash of its id, never over what the listed step chose."""
+    for key, field in (("alarm", "alarm_box"), ("basket", "hanging_baskets")):
+        if s.get(field) and key not in e and (k := _ed5_pick(s[field], _ed5_draw(oid, key))):
+            e[key] = k
+            n[key] += 1
+    if s.get("meter_box") and "meters" not in e and (k := _ed5_pick(s["meter_box"], _ed5_draw(oid, "meters"))):
+        side = _ed5_draw(oid, "meter_side") < s.get("meter_side", 0.5)
+        e["meters"] = {"kind": k, "place": "side" if side else "door"}
+        n["meters"] += 1
+    if s.get("window_boxes") and "window_boxes" not in e and (
+            k := _ed5_pick(s["window_boxes"], _ed5_draw(oid, "window_boxes"))):
+        e["window_boxes"] = {"kind": k, "upper": bool(s.get("window_boxes_upper"))}
+        n["window_boxes"] += 1
+    if s.get("satellite") and "satellite" not in e and _ed5_draw(oid, "dish") < s["satellite"]:
+        chimney = (s.get("chimney") is not False
+                   and _ed5_draw(oid, "dish_place") < s.get("satellite_chimney", ED5_DISH_CHIMNEY))
+        kind = "squarial" if _ed5_draw(oid, "squarial") < s.get("squarial", ED5_SQUARIAL) else "sky"
+        e["satellite"] = {"kind": kind, "place": "chimney" if chimney else "wall"}
+        n["satellite"] += 1
+    if any(k in e for k in ("alarm", "basket", "meters", "window_boxes", "satellite")):
+        e["ed5_front"] = setback.get(oid, 0) >= ED5_FRONT_SETBACK_M
+    g = e.get("garage")
+    if (isinstance(g, dict) and s.get("garage_doors") and "door" not in g
+            and (k := _ed5_pick(s["garage_doors"], _ed5_draw(oid, "garage_door")))):
+        g["door"] = k
+        n["garage_door"] += 1
 
 
 def house_parts(out, pal, area, feats) -> dict:
@@ -65,6 +297,15 @@ def house_parts(out, pal, area, feats) -> dict:
             setback.setdefault(str(p["osm_id"]), setback[parent])
         if parent in form:
             form.setdefault(str(p["osm_id"]), form[parent])
+    # KnoxMap UK external details batch ED2: each unit's row (the building it was split from)
+    row_of = {str(ft["properties"].get("osm_id")): str(ft["properties"].get("parent_osm_id")
+                                                   or ft["properties"].get("osm_id")) for ft in feats}
+    # (flats package) what shops.py found each building to be (a unit: its parent's)
+    dwelling = {str(ft["properties"].get("osm_id")): ft["properties"].get("knox_dwelling") for ft in feats}
+    for ft in feats:
+        p = ft["properties"]
+        if not dwelling.get(str(p.get("osm_id"))) and dwelling.get(str(p.get("parent_osm_id") or "")):
+            dwelling[str(p.get("osm_id"))] = dwelling[str(p["parent_osm_id"])]
     n = Counter()
     for oid, e in out.items():
         # Downpipes on every building, not only the listed ones (user,
@@ -80,19 +321,341 @@ def house_parts(out, pal, area, feats) -> dict:
             if s.get("upper_sides"):
                 e["upper_sides"] = s["upper_sides"]
             n["upper_wall"] += 1
+        # The style's front door (doors_uk_01, regional_uk.DOOR_STYLES; one of a
+        # list by OSM id, so a terrace's doors differ), unless the listed step
+        # chose one: era-right, not Build's town-wide shares (style review, 2026-11-16).
+        door = s.get("front_door")
+        if door and not e.get("door"):
+            if isinstance(door, list):     # (by a hash of the id: split units' ids run in even steps)
+                door = door[zlib.crc32(oid.encode()) % len(door)]
+            e["door"] = door
+            n["door"] += 1
         if s.get("porch") and not e.get("door_surround"):
             e["door_surround"] = s["porch"]
             n["porch"] += 1
         if s.get("plinth") and not e.get("wall_trim"):
             e["wall_trim"] = {"plinth": s["plinth"]}
             n["plinth"] += 1
+        # The style's string course or cornice (regional_uk.TRIMS band_*/cornice_*;
+        # photo review 2026-11-16: white strings on Edwardian and inter-war fronts,
+        # a white eaves cornice on Georgian ones), beside its plinth, never over a
+        # trim the listed step chose.
+        for k, v in (s.get("wall_trim") or {}).items():
+            e.setdefault("wall_trim", {}).setdefault(k, v)
+            n["trim_" + k] += 1
+        # The style's eaves gutters (regional_uk.gutter_kit, housing_kit/gutters.py: cast iron,
+        # black or white plastic, on a fascia or not; Build round 8): by the style's period,
+        # never over one the listed step chose.
+        if s.get("gutter") and "gutter" not in e:
+            e["gutter"] = s["gutter"]
+            n["gutter"] += 1
+        # SR5 (2026-11-17): the roof carried a little past the walls (timber frame, thatch:
+        # regional_uk.overhang_kit), never over what the listed step chose.
+        if s.get("eaves_overhang") and "eaves_overhang" not in e:
+            e["eaves_overhang"] = s["eaves_overhang"]
+            n["eaves_overhang"] += 1
+        # The style's soil stack (drains package, 2026-11-17: regional_uk.soil_kit, housing_kit/
+        # soil_stacks.py): cast iron to the 1950s, grey PVC in the 1960s-70s, black from the 1980s;
+        # one a house on a back or side wall (tbx._lay_soil_stack).
+        if s.get("soil_stack") and "soil_stack" not in e:
+            e["soil_stack"] = s["soil_stack"]
+            n["soil_stack"] += 1
+        # A hipped roof where the style has them (1930s semis, council houses:
+        # roof_plan's _gable hips a roof it can, steep styles excepted).
+        if s.get("hip") and "hip" not in e:
+            e["hip"] = True
+            n["hip"] += 1
+        # Wide windows in pairs on the main front where the period has them (1919-1980:
+        # wider than tall; Build's tbx.py lays a pair where two window squares fit).
+        if s.get("wide_windows") and "wide_windows" not in e:
+            e["wide_windows"] = s["wide_windows"]
+            n["wide_windows"] += 1
+        # Window heads, cills and climbers by the style's period (wall_details).
+        for k in wall_details(oid, e, s, setback, form):
+            n[k] += 1
         if s.get("bay") and setback.get(oid, 0) >= BAY_SETBACK_M:
             e["bay"] = s["bay"]
             n["bay"] += 1
+            # (SR7) the bay in the house's ground wall: the style's `bay_wall` (a wall set), else
+            # the set of its `wall` (regional_uk.BAY_WALL_SHEETS; bays_uk_01 for one it lacks)
+            wall = s.get("bay_wall") or (s.get("wall") or "").rsplit("_", 1)[0]
+            if wall:
+                e["bay_wall"] = wall
+        # KnoxMap UK detail batch B (2026-11-16): bargeboards, a wider porch in place of the style's
+        # (`porch_alt` {porch: share}, only PORCH_SETBACK_M or more back), the Edwardian pent roof from
+        # the bay to the door (`pent`: a share) and a conservatory (`conservatory` {kind: share}), each
+        # house drawn by a hash of its id, never over what the listed step chose.
+        _detail_b_parts(oid, e, s, setback, n)
+        # KnoxMap UK external details batch ED2 (2026-11-16): crested ridges and finials, chimney
+        # pots by period, eaves courses on brick fronts, gable panels apart from the upper floor
+        _ed2_parts(oid, e, s, row_of.get(oid, oid), n)
+        # KnoxMap UK ED34: quoins, a wall plaque and the front door's doorstep (steps, tiled path,
+        # boot scraper, carriage lamps, milk) by the style's shares, never over the listed step's
+        _ed34_parts(oid, e, s, n)
         g = s.get("garage")
         if g and (e.get("levels") or 1) <= 3:
             e["garage"] = {"kit": g["kit"], "integral": bool(g.get("integral")) and form.get(oid) == "detached"}
             n["garage"] += 1
+        # KnoxMap UK ED5: a burglar alarm box, meter boxes, a satellite dish, hanging baskets, window
+        # boxes and the garage's door by the style's shares, never over the listed step's
+        _ed5_parts(oid, e, s, setback, n)
+        # Moss and lichen on an old roof (2026-11-17): the style's `roof_moss` share of its rows (a
+        # terrace's houses together, by a hash of the row), never over what the listed step chose;
+        # regional_uk.roof_moss_style lays the covering's mossy sheets.
+        if s.get("roof_moss") and "roof_moss" not in e and _detail_b_draw(row_of.get(oid, oid), "moss") < s["roof_moss"]:
+            e["roof_moss"] = True
+            n["roof_moss"] += 1
+        # a block of flats' balconies or Juliet guards and its door-entry panel, by the style's
+        # period (its `flats` shares), a block by a hash of its row
+        if s.get("flats") and dwelling.get(oid) == "flats" and (e.get("levels") or 1) >= 2 and "flats" not in e:
+            e["flats"] = flats_parts(row_of.get(oid, oid), s["flats"])
+            n["flats_" + (e["flats"].get("deck") or e["flats"].get("balcony") or e["flats"].get("solid")
+                          or e["flats"].get("juliet") or "panel_only")] += 1
+            # a flat roof where the style has one and the LiDAR reads no pitch (roof_plan.py
+            # `flat_roof`; Build's own roof where there is no reading), its edge a white fascia
+            if e["flats"].get("roof") == "flat" and not flats_pitched(
+                    _roofs_csv(area).get(oid) or _roofs_csv(area).get(row_of.get(oid, oid))):
+                e["flat_roof"] = True
+                e.setdefault("wall_trim", {}).setdefault("cornice", FLATS_FASCIA)
+                n["flats_flat_roof"] += 1
+        # a flat-roofed block's style (1930s moderne, 1960s-70s system-built: `flat_roof`): one flat
+        # roof (roof_plan.py), only on what shops.py calls flats
+        if s.get("flat_roof") and dwelling.get(oid) == "flats" and "flat_roof" not in e:
+            e["flat_roof"] = True
+            n["flat_roof"] += 1
+    return dict(n)
+
+
+# An era's first year (types.csv `era`), for a row with no EPC year
+ERA_YEAR = {"pre1900": 1890, "1900_1929": 1900, "1930_1949": 1930, "1950_1966": 1950, "1967_1982": 1967,
+            "1983_1995": 1983, "1996_plus": 1996}
+
+
+def flats_period_style(r: dict, roof: dict | None, look: str, table: dict | None) -> str | None:
+    """A purpose-built block's style by the palette's `flats_by_period` rules: a lookup on its
+    sub-type, era band, EPC property type, build year (types.csv epc_year, else its era's first
+    year), landlord (epc_social),
+    homes (uprn_count), storeys and roof shape (roofs.csv, the LiDAR's); the first rule all of
+    whose keys match, else None (the sub-type's own pick stays)."""
+    rules = (table or {}).get("rules") or []
+    if look not in {x.get("subtype") for x in rules}:
+        return None
+
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return 0.0
+    year = int(num(r.get("epc_year"))) or ERA_YEAR.get(r.get("era") or "", 0)
+    soc = r.get("epc_social")
+    social = None if soc in (None, "") else num(soc) >= 0.5
+    homes = int(num(r.get("uprn_count")))
+    storeys = int(num((roof or {}).get("storeys_lidar")))
+    shape = (roof or {}).get("roof_shape") or ""
+    for x in rules:
+        if x.get("subtype") != look:
+            continue
+        if "era" in x and (r.get("era") or "") not in x["era"]:
+            continue
+        if "epc_type" in x and (r.get("epc_type") or "") not in x["epc_type"]:
+            continue
+        if "years" in x and not (year and x["years"][0] <= year <= x["years"][1]):
+            continue
+        if "social" in x and social is not x["social"]:
+            continue
+        if "homes" in x and not x["homes"][0] <= homes <= x["homes"][1]:
+            continue
+        if "storeys" in x and not (storeys and x["storeys"][0] <= storeys <= x["storeys"][1]):
+            continue
+        if "roof" in x and shape != x["roof"]:
+            continue
+        return x["style"]
+    return None
+
+
+# A block's period details, copied as its style's `flats` has them (regional_uk.flatart_kit):
+# "bay_tower" (canted / square, or {kind: share} drawn by a hash of the block), "turret", "corner"
+# (drum / wrap, or {kind: share}), "stair_window". A gallery is the "deck" key with a gallery kind
+# (vic_gallery, iw_gallery), drawn with the balconies.
+FLATART_KEYS = ("bay_tower", "turret", "corner", "stair_window")
+
+
+def flats_parts(oid: str, f: dict) -> dict:
+    """A block of flats' parts from its style's `flats` {"balcony": {kind: share}, "juliet": {kind:
+    share}, "panel": bool} (a lookup by period: the palette): one of the balconies or Juliet guards
+    by a stable hash of the block (the shares together at most 1; the rest none), the panel by the
+    communal door where the style has one (regional_uk.flats_kit; Build lays them on what it builds
+    as flats only). And, where the style has them:
+    - deck access ("deck") and solid-fronted balconies ("solid"), drawn with the balconies;
+    - "door", "entrance", "roof", "bands", "green" copied;
+    - the period details (FLATART_KEYS), each a value or {kind: share} drawn by the block's hash;
+    - "walkable" (walkable balconies: regional_uk WALK_*) copied;
+    - "stairs3" (real outside stairs and walkable walkways: the switch), the block's stair design
+      ("stairs") drawn by its hash from "stairs" {design: share} (the rest: "inner", reached from the
+      communal stair inside), the style's designs ("stairs_ok": what Build may fall back on where the
+      block's own does not fit) and "deck_levels";
+    - recessed balconies: "recess" (a share, or true for all) drawn by the block's hash
+      (regional_uk.slab_recess_kit: a block with them has no projecting balconies), "recess_faces"
+      (S, E or SE) and "canopy" (a slab's projecting roof canopy) copied, and with a recess its
+      front in the block's own material ("recess_front": regional_uk.RECESS_FRONTS)."""
+    u = _detail_b_draw(oid, "flats")
+    out = {"balcony": None, "juliet": None, "panel": bool(f.get("panel"))}
+    keys = [k for k in ("deck", "balcony", "solid", "juliet") if k in ("balcony", "juliet") or f.get(k)]
+    for key in keys:
+        out.setdefault(key, None)
+    acc = 0.0
+    for key in keys:
+        for kind, share in (f.get(key) or {}).items():
+            acc += share
+            if u < acc and not any(out[k] for k in keys):
+                out[key] = kind
+    if out.get("deck") and f.get("solid"):
+        out["solid"] = next(iter(f["solid"]))       # where Build finds no front for the deck
+    for key in ("door", "entrance", "roof", "bands", "green"):
+        if f.get(key):
+            out[key] = f[key]
+    for key in FLATART_KEYS:
+        v = f.get(key)
+        if isinstance(v, dict):                   # {kind: share}: one by the block's hash, or none
+            v = _detail_b_pick(v, _detail_b_draw(oid, "flatart_" + key))
+        if v:
+            out[key] = v
+    if f.get("walkable"):
+        out["walkable"] = True
+    if f.get("stairs3"):
+        shares = f.get("stairs") or {}
+        out["stairs3"] = True
+        out["stairs"] = _detail_b_pick(shares, _detail_b_draw(oid, "stairs3")) or "inner"
+        out["stairs_ok"] = list(shares)
+        if f.get("deck_levels"):
+            out["deck_levels"] = int(f["deck_levels"])
+    share = f.get("recess")
+    if share is True or (isinstance(share, (int, float)) and _detail_b_draw(oid, "flats_recess") < share):
+        out["recess"] = True
+    for key in ("recess_faces", "canopy"):
+        if f.get(key):
+            out[key] = f[key]
+    if out.get("recess") and f.get("recess_front"):
+        out["recess_front"] = f["recess_front"]
+    return out
+
+
+# A block's flat roof (the style's `flats` "roof": "flat"): wherever the
+# LiDAR (roofs.csv, the block's or its row's) reads no pitch - flat, no reading, or a "complex" one
+# under FLATS_COMPLEX_PITCH_DEG; a gable, hip or other pitched shape stays (Alton's real post-war
+# blocks are mostly pitched: 18-44 degrees). Its edge: a white fascia (reference flats 02-03).
+FLATS_PITCHED = {"gable", "hipped", "monopitch", "pyramidal", "gambrel", "mansard"}
+FLATS_COMPLEX_PITCH_DEG = 15.0
+FLATS_FASCIA = "cornice_white"
+_ROOFS: dict = {}
+
+
+def flats_pitched(roof: dict | None) -> bool:
+    shape = (roof or {}).get("roof_shape") or ""
+    if shape in FLATS_PITCHED:
+        return True
+    try:
+        return shape == "complex" and float((roof or {}).get("pitch_deg") or 0) >= FLATS_COMPLEX_PITCH_DEG
+    except ValueError:
+        return False
+
+
+def _roofs_csv(area: str) -> dict:
+    if area not in _ROOFS:
+        path = os.path.join(area, "roofs.csv")
+        _ROOFS[area] = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                _ROOFS[area] = {r["osm_id"]: r for r in csv.DictReader(f)}
+    return _ROOFS[area]
+
+
+def house_colours(out, pal, area, feats) -> dict:
+    """A colour for each house of a painted row (palette `colour_sets`: a family of
+    styles that differ only in the render's colour; Church Street, Alton, 2026-11-16).
+    Runs after every step that chooses a style (and would after one that gives a
+    joined row one style): a house whose style is in a set takes
+    set[(crc32(row) + i) % n], i its place in its row, so neighbours differ and a
+    rebuild gives the same. A row: a split building's units (by unit index, keyed by
+    the parent), else a buildings.csv party-wall group (by position along the row).
+    A joined row left as one building (blocks.join_rows `row_of`, no units) gets
+    `render`, a colour per home in row order (Build does not read it yet: it draws
+    the building in its `style`, the first). A piece takes its parent's style."""
+    family = {}
+    for name, members in (pal.get("colour_sets") or {}).items():
+        if name.startswith("_"):
+            continue
+        for s in members:
+            family[s] = list(members)
+    if not family:
+        return {}
+
+    def colour(row, i, members):
+        return members[(zlib.crc32(str(row).encode()) + i) % len(members)]
+
+    info = {}
+    path = os.path.join(area, "buildings.csv")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                if r.get("lat") and r.get("lon"):
+                    info[r["osm_id"]] = (r.get("group") or "", float(r["lat"]), float(r["lon"]))
+
+    def in_row(ids):
+        """ids in order along their row: by their centres on the row's long axis."""
+        import math
+        pts = [(i, info[i][1] * 111320, info[i][2] * 111320 * math.cos(math.radians(info[i][1])))
+               for i in ids if i in info]
+        if len(pts) < 2:
+            return sorted(ids)
+        my, mx = sum(p[1] for p in pts) / len(pts), sum(p[2] for p in pts) / len(pts)
+        syy = sum((p[1] - my) ** 2 for p in pts)
+        sxx = sum((p[2] - mx) ** 2 for p in pts)
+        sxy = sum((p[1] - my) * (p[2] - mx) for p in pts)
+        a = 0.5 * math.atan2(2 * sxy, sxx - syy)          # the long axis (x east, y north)
+        return [p[0] for p in sorted(pts, key=lambda p: ((p[2] - mx) * math.cos(a) + (p[1] - my) * math.sin(a), p[0]))]
+
+    n = Counter()
+    units, pieces, joined = {}, [], {}
+    for ft in feats:
+        p = ft["properties"]
+        oid, parent = str(p.get("osm_id")), str(p.get("parent_osm_id") or "")
+        if p.get("piece") and parent:
+            pieces.append((oid, parent))
+        elif parent and p.get("unit") is not None:
+            units.setdefault(parent, []).append((int(p["unit"]), oid))
+        elif len(p.get("row_of") or []) > 1:
+            joined[oid] = [str(i) for i in p["row_of"]]
+    skip = {oid for us in units.values() for _k, oid in us} | {oid for oid, _p in pieces} | set(joined)
+    # split buildings: their units in order
+    for parent, us in units.items():
+        for i, (_k, oid) in enumerate(sorted(us)):
+            members = family.get((out.get(oid) or {}).get("style"))
+            if members:
+                out[oid]["style"] = colour(parent, i, members)
+                n["unit"] += 1
+    # the rest: by party-wall group (buildings.csv), in order along the row
+    groups = {}
+    for oid, e in out.items():
+        if oid in skip or e.get("style") not in family:
+            continue
+        g = info.get(oid, ("",))[0]
+        groups.setdefault(g or f"own{oid}", []).append(oid)
+    for g, ids in groups.items():
+        for i, oid in enumerate(in_row(ids)):
+            out[oid]["style"] = colour(g, i, family[out[oid]["style"]])
+            n["house"] += 1
+    # a joined row still one building: a colour per home
+    for oid, row in joined.items():
+        members = family.get((out.get(oid) or {}).get("style"))
+        if members:
+            out[oid]["render"] = [colour(oid, i, members) for i in range(len(row))]
+            out[oid]["style"] = out[oid]["render"][0]
+            n["joined_row"] += 1
+    for oid, parent in pieces:
+        if oid in out and parent in out and out[parent].get("style") in family:
+            out[oid]["style"] = out[parent]["style"]
+            n["piece"] += 1
     return dict(n)
 
 
@@ -116,7 +679,10 @@ def house_rooms(out, area, feats) -> int:
         # shops.py's verdict: a house, flats, homes over a shop...; and its homes (UPRNs)
         dwelling, homes = p.get("knox_dwelling"), p.get("knox_homes")
         # (a shop with no homes too: the solver lays out its ground floor and store rooms)
-        if dwelling not in ("shop_flats", "flats", "shop") and (not r or r.get("form") in ("outbuilding", "non_residential")):
+        # a building found in the LiDAR has no row: what is known of it is its plan and its style
+        # (rooms_uk.choose_programme takes those); Build's kind decides whether it is a house
+        found = p.get("source") == "lidar" and not r
+        if dwelling not in ("shop_flats", "flats", "shop") and not found                 and (not r or r.get("form") in ("outbuilding", "non_residential")):
             continue
         r = r or {}
         rooms = {"look": r.get("look") or r.get("subtype") or "", "form": r.get("form") or ""}
@@ -292,6 +858,54 @@ def uk_farm(out, area, feats) -> dict:
     return dict(n)
 
 
+PUB_OLD_TYPES = OLD_TYPES | {"listed_cottage", "victorian_cottage", "victorian_terrace", "georgian_townhouse",
+                             "timber_framed", "flats_old"}
+PUB_ESTATE_ERAS = {"1950_1966", "1967_1982"}
+# the homes round a pub of no era: an estate of these types or looks dates it 1950-1982
+PUB_ESTATE_HOMES = ({"estate_60s70s", "postwar_council"}, ("e70_", "pw_"))
+
+
+def pub_kind(r: dict, roof: dict, homes: list) -> str:
+    """A pub's fit-out (knoxbuild/fitout_uk.py: pub_kind), by its types.csv row, its roofs.csv
+    row and the rows of the homes on its development (else its street): "inn" where listed,
+    built before 1930 or of an old type; "estate" where not listed, flat-roofed (the LiDAR)
+    and built 1950-1982 - with no era of its own, where most of those homes are an estate of
+    the 1960s-70s or post-war; else "inn"."""
+    if r.get("listed_grade") or r.get("era") in OLD_ERAS or r.get("type") in PUB_OLD_TYPES:
+        return "inn"
+    if (roof or {}).get("roof_shape") != "flat":
+        return "inn"
+    if r.get("era"):
+        return "estate" if r["era"] in PUB_ESTATE_ERAS else "inn"
+    types, looks = PUB_ESTATE_HOMES
+    estate = sum(1 for h in homes if h.get("type") in types or (h.get("look") or "").startswith(looks))
+    return "estate" if homes and estate * 2 > len(homes) else "inn"
+
+
+def uk_pub_kinds(out, rows, roofs, feats) -> dict:
+    """Every building with a pub's point (its own tags or its knox_uses) gets `pub_kind`
+    (pub_kind; Build's interior and the pub's front read it). {kind: buildings}."""
+    homes_of = {}
+    for r in rows.values():
+        if r.get("form") not in ("outbuilding", "non_residential") and r.get("type") != "non_residential":
+            for key in (("dev", r.get("dev")), ("street", r.get("street"))):
+                if key[1]:
+                    homes_of.setdefault(key, []).append(r)
+    n = Counter()
+    for ft in feats:
+        p = ft["properties"]
+        if not any(u.get("amenity") == "pub" for u in [p] + list(p.get("knox_uses") or [])):
+            continue
+        oid = str(p.get("osm_id"))
+        parent = str(p.get("parent_osm_id") or oid)
+        r = rows.get(parent) or rows.get(oid) or {}
+        homes = homes_of.get(("dev", r.get("dev"))) or homes_of.get(("street", r.get("street"))) or []
+        kind = pub_kind(r, roofs.get(parent) or roofs.get(oid), homes)
+        out.setdefault(oid, {})["pub_kind"] = kind
+        n[kind] += 1
+    return dict(n)
+
+
 def uk_pubs(out, feats) -> dict:
     """Pubs (asset_creator/commercial_kit, PLAN step 5): a building with a pub's point
     whose pub has its hanging sign (asset_creator/src/pubs.py PUBS, by its name's slug)
@@ -425,14 +1039,241 @@ def uk_garages(out, rows, feats) -> dict:
     return dict(n)
 
 
+# Domestic garages and lock-ups (flat-roofed garages, and now and then a long flat-roofed building
+# with several garage rooms): a
+# building=garage / garages that is no one's home, not a repair garage's (uk_garages) and not
+# listed is an English garage, not Knoxify's industrial shed (cream clapboard, a pitched roof,
+# chimney stacks, one door). A lookup:
+# - roof: flat (`lockup` roof "flat": felt or fibre cement, the style's) where its LiDAR height
+#   (roofs.csv) is LOCKUP_FLAT_M or less, its roof_shape flat, or there is no reading; pitched
+#   only where the height says so (a gable / hipped reading over LOCKUP_FLAT_M, a "complex" one
+#   over LOCKUP_COMPLEX_M on a single garage; a row of lock-ups never by a "complex" reading);
+# - a row of lock-ups (`row`: Build cuts it into bays, a door each, regional_uk.lockup_layout)
+#   where OSM tags it garages, or it is LOCKUP_ROW_LONG_M long or longer and LOCKUP_ROW_SHORT_M
+#   deep; else one garage, one door;
+# - walls by the homes round it (the nearest LOCKUP_NEAR, by their looks, LOCKUP_WALL_OF): precast
+#   concrete panels on the 1950s-70s council estates, buff brick on the 1960s-80s private ones,
+#   red brick elsewhere (LOCKUP_WALLS: the style, its garage-door kit, its doors' shares: mostly
+#   faded galvanised steel, a few painted);
+# - one storey (`levels`), no windows (`blank`), no chimney (the styles'), a white fascia under
+#   a brick garage's flat roof (LOCKUP_FASCIA, `wall_trim`).
+LOCKUP_TAGS = {"garage", "garages"}
+LOCKUP_FLAT_M = 3.3
+LOCKUP_PITCHED = {"gable", "hipped", "monopitch", "pyramidal", "gambrel", "mansard"}
+LOCKUP_COMPLEX_M = 4.5             # a "complex" reading (a small roof's usual, trees and the house beside
+                                   # it in the LiDAR): a single garage pitched only this tall
+LOCKUP_ROW_LONG_M = 7.5            # 2.5 bays of about 3 m
+LOCKUP_ROW_SHORT_M = (4.0, 7.0)
+LOCKUP_NEAR = (10, 150)            # the nearest this many homes within this many metres
+LOCKUP_WALL_OF = {"pw_council": "concrete", "e70_council": "concrete", "pw_system": "concrete",
+                  "flats_postwar": "concrete", "e70_": "buff", "e80_": "buff", "flats_modern": "buff"}
+# a flat roof's edge on a brick wall: a white fascia board (the concrete panels have their coping)
+LOCKUP_FASCIA = {"red": "cornice_white", "buff": "cornice_white"}
+LOCKUP_WALLS = {
+    "red": ("uk_lockup_red", "brick_red_50s", {"updown_galv": 0.65, "updown_faded_green": 0.2, "": 0.15}),
+    "buff": ("uk_lockup_buff", "brick_buff_70s",
+             {"updown_galv": 0.65, "updown_brown": 0.15, "updown_cathedral_blue": 0.05, "": 0.15}),
+    "concrete": ("uk_lockup_concrete", "concrete_panel_garage",
+                 {"updown_galv": 0.65, "updown_faded_green": 0.2, "updown_faded_blue": 0.15}),
+}
+
+
+def outline_dims_m(ft) -> tuple:
+    """A building's (long, short) sides in metres: its outline's smallest bounding rectangle."""
+    import math
+    ring = ft["geometry"]["coordinates"][0] if ft["geometry"]["type"] == "Polygon" else []
+    if len(ring) < 3:
+        return 0.0, 0.0
+    k = 111320 * math.cos(math.radians(ring[0][1]))
+    pts = [(x * k, y * 111320) for x, y in ring]
+    best = None
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        a = math.atan2(by - ay, bx - ax)
+        c, s = math.cos(a), math.sin(a)
+        us = [x * c + y * s for x, y in pts]
+        vs = [y * c - x * s for x, y in pts]
+        du, dv = max(us) - min(us), max(vs) - min(vs)
+        if best is None or du * dv < best[0]:
+            best = (du * dv, max(du, dv), min(du, dv))
+    return (best[1], best[2]) if best else (0.0, 0.0)
+
+
+def lockup_wall(looks: list) -> str:
+    """The garages' wall by the looks of the homes round them, nearest first (LOCKUP_WALL_OF:
+    a look or its prefix): the commonest; a tie goes to the nearest home's."""
+    def wall(look):
+        look = look or ""
+        return LOCKUP_WALL_OF.get(look) or next((v for k, v in LOCKUP_WALL_OF.items()
+                                                 if k.endswith("_") and look.startswith(k)), "red")
+    walls = [wall(lk) for lk in looks]
+    if not walls:
+        return "red"
+    n = Counter(walls)
+    top = max(n.values())
+    return next(w for w in walls if n[w] == top)
+
+
+def lockup_entry(btag: str, long_m: float, short_m: float, roof: dict | None, wall: str) -> dict:
+    """A garage's regional.json fields (the lookup above)."""
+    style, kit, doors = LOCKUP_WALLS[wall]
+    try:
+        height = float((roof or {}).get("height_m") or 0)
+    except ValueError:
+        height = 0.0
+    shape = (roof or {}).get("roof_shape") or ""
+    row = btag == "garages" or (long_m >= LOCKUP_ROW_LONG_M
+                                and LOCKUP_ROW_SHORT_M[0] <= short_m <= LOCKUP_ROW_SHORT_M[1])
+    # (a lock-up row is flat unless the LiDAR reads a pitched shape: Alton's 53 m row read "complex", 4.7 m)
+    pitched = (shape in LOCKUP_PITCHED and height > LOCKUP_FLAT_M) or (
+        shape == "complex" and height > LOCKUP_COMPLEX_M and not row)
+    # (no downpipes: `gutter` none - review: a black pipe at every corner)
+    out = {"style": style, "levels": 1, "blank": True, "gutter": "none",
+           "lockup": {"kit": kit, "doors": dict(doors), "row": row, "roof": "pitched" if pitched else "flat"}}
+    if not pitched and LOCKUP_FASCIA.get(wall):
+        out["wall_trim"] = {"cornice": LOCKUP_FASCIA[wall]}    # the flat roof's edge: a painted fascia
+    return out
+
+
+# ==== council tower blocks =========================================================================
+# A local-authority block of flats of TOWER_MIN_LEVELS storeys or more (the LiDAR's storeys) is a
+# 1960s-70s council tower (Hampshire's: Southampton, Portsmouth, Gosport, Basingstoke), not a tall
+# low-rise block: style TOWER_STYLE, its full height (regional_uk.levels_for: past the map's
+# max_levels, to the game's own ceiling), and `tower` (regional_uk.tower_roof: a flat roof and the
+# lift motor room on top). By the building's 1993 look (area/subtypes.py), as a lookup: post-war
+# flats, flats of no known era, and the council estates' looks; never a listed building.
+TOWER_STYLE = "uk_council_tower"
+TOWER_MIN_LEVELS = 5
+TOWER_LOOKS = {"flats_postwar", "unknown_flats"}
+TOWER_LOOK_PREFIXES = ("pw_", "e70_")
+
+
+def tower_entry(e: dict) -> dict:
+    """The entry made a council tower (its style, full height and roof-top plant room)."""
+    e["style"] = TOWER_STYLE
+    e["full_height"] = True
+    e["tower"] = {"plant": True}
+    return e
+
+
+def council_towers(out, rows, feats, pal) -> int:
+    """Each block of flats (shops.py's knox_dwelling "flats"; a unit by its parent's) of a council
+    look and TOWER_MIN_LEVELS storeys or more made a tower (tower_entry); how many."""
+    if not any(s.get("name") == TOWER_STYLE for s in pal["palette"].get("add", [])):
+        return 0
+    props = {str(ft["properties"].get("osm_id")): ft["properties"] for ft in feats}
+    n = 0
+    for oid, e in out.items():
+        p = props.get(oid, {})
+        parent = str(p.get("parent_osm_id") or oid)
+        dwelling = p.get("knox_dwelling") or props.get(parent, {}).get("knox_dwelling")
+        r = rows.get(oid) or rows.get(parent) or {}
+        look = r.get("look") or r.get("subtype") or ""
+        if (dwelling == "flats" and (e.get("levels") or 0) >= TOWER_MIN_LEVELS and not r.get("listed_grade")
+                and (look in TOWER_LOOKS or look.startswith(TOWER_LOOK_PREFIXES))):
+            tower_entry(e)
+            n += 1
+    return n
+
+
+# ==== council slab blocks ==========================================================================
+# A 1960s council slab block: a long rectangle of flats at full height, with recessed balconies (the
+# palette's `flats` "recess"). It is the point tower's machinery (tower_entry: full height, the flat
+# roof, the lift motor room, lifts and stairs) in a slab style (SLAB_STYLES). Showcase only, as the
+# tower: no rule gives it (the maps have no flats of TOWER_MIN_LEVELS storeys; a real slab would be
+# given by its id).
+SLAB_STYLES = ("uk_council_slab", "uk_council_slab_buff")
+# the roof's lift motor and tank range, squares along and across the slab: long enough (Build's
+# _pick_corridor: 60% of the length, on every storey) that the flats open off a corridor down the
+# middle, as a real slab's, not round a stair hall as a point tower's
+SLAB_PLANT = (22, 7)
+# ...and its wall, where the style's own would not do: the cream band wall's dark strip read as a glazed
+# penthouse on it (the art review); the photos' motor rooms are near-blank panels
+SLAB_PLANT_WALL = {"uk_council_slab": ["walls_house_uk_02_panel_dark_slab_000", "walls_house_uk_02_panel_dark_slab_016"]}
+
+
+def slab_entry(e: dict, style: str = SLAB_STYLES[0]) -> dict:
+    """The entry made a council slab block in `style` (one of SLAB_STYLES): tower_entry's full
+    height and roof-top plant room, the slab's style."""
+    tower_entry(e)
+    e["style"] = style if style in SLAB_STYLES else SLAB_STYLES[0]
+    e["tower"] = {"plant": list(SLAB_PLANT)}
+    if e["style"] in SLAB_PLANT_WALL:
+        e["tower"]["plant_wall"] = list(SLAB_PLANT_WALL[e["style"]])
+    return e
+
+
+def uk_lockups(out, area, feats) -> dict:
+    """Domestic garages and lock-ups (above): each building=garage / garages the lookup takes,
+    its entry (lockup_entry, in place of anything a step before gave it). The homes round it:
+    types.csv rows of homes (not outbuildings, not non-domestic) placed by buildings.csv; the
+    garage by its outline's corners. {"rows" / "garages" / wall / roof: buildings}."""
+    import math
+    import numpy as np
+    types, where, roofs = {}, {}, {}
+    for fn, into in (("types.csv", types), ("roofs.csv", roofs)):
+        path = os.path.join(area, fn)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                into.update({r["osm_id"]: r for r in csv.DictReader(f)})
+    path = os.path.join(area, "buildings.csv")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            where = {r["osm_id"]: (float(r["lat"]), float(r["lon"])) for r in csv.DictReader(f)
+                     if r.get("lat") and r.get("lon")}
+    homes = [(where[k], r.get("look") or r.get("subtype") or "") for k, r in types.items()
+             if k in where and r.get("form") not in ("outbuilding", "non_residential")
+             and r.get("type") not in ("outbuilding", "non_residential")]
+    if homes:
+        kx = 111320 * math.cos(math.radians(homes[0][0][0]))
+        pts = np.array([[ll[0] * 111320, ll[1] * kx] for ll, _lk in homes])
+    n = Counter()
+    for ft in feats:
+        p = ft["properties"]
+        btag = (p.get("building") or "").strip().lower()
+        if btag not in LOCKUP_TAGS or ft["geometry"]["type"] != "Polygon":
+            continue
+        if p.get("knox_dwelling") in ("house", "flats", "shop", "shop_flats"):
+            continue
+        oid = str(p.get("osm_id"))
+        parent = str(p.get("parent_osm_id") or oid)
+        e = out.get(oid) or {}
+        if e.get("style") == "uk_garage_brick" or e.get("loading"):
+            continue                    # a repair garage (uk_garages)
+        if (types.get(parent) or types.get(oid) or {}).get("listed_grade"):
+            continue
+        looks = []
+        if homes:
+            ring = ft["geometry"]["coordinates"][0]
+            lat = sum(c[1] for c in ring) / len(ring)
+            lon = sum(c[0] for c in ring) / len(ring)
+            d = np.hypot(pts[:, 0] - lat * 111320, pts[:, 1] - lon * kx)
+            looks = [homes[i][1] for i in np.argsort(d)[:LOCKUP_NEAR[0]] if d[i] <= LOCKUP_NEAR[1]]
+        wall = lockup_wall(looks)
+        long_m, short_m = outline_dims_m(ft)
+        entry = lockup_entry(btag, long_m, short_m, roofs.get(oid) or roofs.get(parent), wall)
+        out[oid] = entry
+        n["rows" if entry["lockup"]["row"] else "garages"] += 1
+        n[wall] += 1
+        n[entry["lockup"]["roof"]] += 1
+    return dict(n)
+
+
 CAR_PARK_REACH_M = 80      # a superstore faces the car parks within this of it
 
 
 def car_park_side(ft, parks, proj) -> str | None:
     """The side of a building (game N/E/S/W) the car parks near it lie on: each park
-    within CAR_PARK_REACH_M, weighted by its size over its distance, summed as a
-    direction from the building's middle (in the game's turned frame)."""
+    within CAR_PARK_REACH_M of its outline, weighted by its size over that distance, summed
+    per side (the side its middle lies on from the building's, in the game's turned frame); the
+    side with most.
+
+    Outline to outline (LOG 2026-11-13): measured middle to middle, a superstore of 85 x 63 m
+    had no car park within reach - Waitrose's, across the road from its door, was 90 m from its
+    middle - so no front, and car_parks.py gave it no car park of its own. Per side, not one
+    vector: car parks on opposite sides cancelled and left their small sideways parts to decide
+    (Waitrose came out E, the railway)."""
     import math
+    from shapely.geometry import Polygon
     ring = ft["geometry"]["coordinates"][0] if ft["geometry"]["type"] == "Polygon" else []
     if not ring:
         return None
@@ -440,22 +1281,24 @@ def car_park_side(ft, parks, proj) -> str | None:
     lon = sum(c[0] for c in ring) / len(ring)
     bx, by = proj.to_px(lat, lon)
     k = 111320 * math.cos(math.radians(lat))
-    vx = vy = 0.0
-    for plat, plon, m2 in parks:
-        d = math.hypot((plat - lat) * 111320, (plon - lon) * k)
-        if d > CAR_PARK_REACH_M or d < 1:
+    metres = lambda r: Polygon([((c[0] - lon) * k, (c[1] - lat) * 111320) for c in r]).buffer(0)
+    me = metres(ring)
+    score = {}
+    for plat, plon, m2, pring in parks:
+        d = me.distance(metres(pring))
+        if d > CAR_PARK_REACH_M:
             continue
         px, py = proj.to_px(plat, plon)
-        n = math.hypot(px - bx, py - by) or 1
-        vx += (px - bx) / n * m2 / d
-        vy += (py - by) / n * m2 / d
-    if not vx and not vy:
+        dx, dy = px - bx, py - by
+        side = ("E" if dx > 0 else "W") if abs(dx) >= abs(dy) else ("S" if dy > 0 else "N")
+        score[side] = score.get(side, 0.0) + m2 / max(d, 1.0)
+    if not score:
         return None
-    return ("E" if vx > 0 else "W") if abs(vx) >= abs(vy) else ("S" if vy > 0 else "N")
+    return max(score, key=lambda s: (score[s], s))
 
 
 def _parks(map_dir):
-    """Car parks of the map's areas (amenity=parking): (lat, lon, m2) of each."""
+    """Car parks of the map's areas (amenity=parking): (lat, lon, m2, ring) of each."""
     path = os.path.join(map_dir, f"{os.path.basename(os.path.normpath(map_dir))}_areas.geojson")
     if not os.path.exists(path):
         return []
@@ -467,7 +1310,14 @@ def _parks(map_dir):
         for poly in polys:
             ring = poly[0]
             g = {"geometry": {"type": "Polygon", "coordinates": [ring]}}
-            out.append((sum(c[1] for c in ring) / len(ring), sum(c[0] for c in ring) / len(ring), outline_m2(g)))
+            out.append((sum(c[1] for c in ring) / len(ring), sum(c[0] for c in ring) / len(ring), outline_m2(g), ring))
+    # a superstore's car park deck cut out of its OSM outline (buildings/decks.py)
+    bpath = os.path.join(map_dir, f"{os.path.basename(os.path.normpath(map_dir))}_buildings.geojson")
+    if os.path.exists(bpath):
+        for f in json.load(open(bpath, encoding="utf-8"))["features"]:
+            for ring in f["properties"].get("knox_deck") or []:
+                g = {"geometry": {"type": "Polygon", "coordinates": [ring]}}
+                out.append((sum(c[1] for c in ring) / len(ring), sum(c[0] for c in ring) / len(ring), outline_m2(g), ring))
     return out
 
 
@@ -478,7 +1328,7 @@ def _projector(map_dir):
         info = json.load(f)
     bb = info["bbox"]
     return B.Projector.build(bb["south"], bb["west"], bb["north"], bb["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
 
 
 def uk_shopfronts(out, rows, feats, map_dir=None) -> dict:
@@ -598,12 +1448,21 @@ def main() -> int:
                       if word in (r["list_name"] or "").upper()), None)
         if named:
             return [named], "name"
+        # The sub-type as it stood in 1993 (area/subtypes.py), else the older type.
+        look = r.get("look") or r.get("subtype")
+        # A listed building's own look (flint, thatch, Georgian: from its listing)
+        # is more telling than the generic listed styles (2026-11-16: uk_vern_flint,
+        # _thatch and uk_georgian_grey were never reached). The listed step
+        # (listed_building_maker/apply.py) still restyles those with a description.
+        if r["listed_grade"] and look in LISTED_LOOKS and look in pal.get("subtype_styles", {}):
+            return pal["subtype_styles"][look], look
         if r["listed_grade"]:
             return pal["listed_styles"], "listed"
         if r["street"] == "High Street":
             return pal["high_street_unlisted"], "high_street"
-        # The sub-type as it stood in 1993 (area/subtypes.py), else the older type.
-        look = r.get("look") or r.get("subtype")
+        ruled = look_rule(pal.get("look_rules"), r)        # (flats2) a lookup on the row's own evidence
+        if ruled:
+            return ruled, "rule:" + (look or "")
         if look and look in pal.get("subtype_styles", {}):
             return pal["subtype_styles"][look], look
         if r["type"] in pal["type_styles"]:
@@ -621,6 +1480,9 @@ def main() -> int:
             if options:
                 # an era-unknown look: one style for its whole development (a street of them alike)
                 entry["style"] = pick(options, r["dev"] if reason.startswith("unknown_") and r.get("dev") else r["osm_id"])
+                # (flatstyles package) a purpose-built block's style by its period (palette flats_by_period)
+                entry["style"] = flats_period_style(r, roofs.get(r["osm_id"]), reason,
+                                                    pal.get("flats_by_period")) or entry["style"]
             roof = roofs.get(r["osm_id"])
             if roof and roof.get("roof_shape") not in NO_LIDAR and roof.get("storeys_lidar"):
                 entry["levels"] = int(roof["storeys_lidar"])
@@ -658,10 +1520,35 @@ def main() -> int:
             entry = {k: v for k, v in out.get(parent, {}).items() if k != "style"}
             if options:
                 entry["style"] = options[(int(parent) + int(p.get("unit", 0))) % len(options)]
+                # (flatstyles package) a unit of a purpose-built block: its parent's period style
+                entry["style"] = flats_period_style(rows[parent], roofs.get(parent), reason,
+                                                    pal.get("flats_by_period")) or entry["style"]
             out[str(p["osm_id"])] = entry
             units += 1
         if units:
             why["unit"] = units
+        # A row joined into one building (blocks.join_rows) carries its first
+        # home's id, so it took that home's look; it takes the look most of its
+        # homes share instead (2026-11-16: three Kingsmead town cottages lost
+        # theirs to a first house of another kind).
+        joined_rows = 0
+        for ft in feats:
+            p = ft["properties"]
+            ids = [str(i) for i in p.get("row_of") or [] if str(i) in rows]
+            oid = str(p.get("osm_id"))
+            if len(ids) < 2 or oid not in rows or p.get("unit") is not None:
+                continue
+            looks = [rows[i].get("look") or rows[i].get("subtype") or "" for i in ids]
+            top = max(set(looks), key=lambda k: (looks.count(k), -looks.index(k)))
+            mine = rows[oid].get("look") or rows[oid].get("subtype") or ""
+            if top == mine or looks.count(top) * 2 <= len(looks):
+                continue
+            options, reason = options_for(rows[ids[looks.index(top)]])
+            if options:
+                out.setdefault(oid, {})["style"] = pick(options, oid)
+                joined_rows += 1
+        if joined_rows:
+            why["joined_row_majority"] = joined_rows
     # Buildings OSM lacks, drawn from the LiDAR (blocks.py): no type of their
     # own, so the style most of the typed buildings around them have - an
     # estate is built at one time, in one look.
@@ -672,11 +1559,14 @@ def main() -> int:
             where = {r["osm_id"]: (float(r["lat"]), float(r["lon"])) for r in csv.DictReader(f)
                      if r.get("lat") and r.get("lon")}
         typed = [(where[k], v["style"]) for k, v in out.items() if k in where and v.get("style")]
-        for ft in feats:
+        found = [ft for ft in feats if ft["properties"].get("source") == "lidar"]
+        rows_of: dict = {}                  # a row cut into homes takes one style: it was built as one
+        for ft in found:
+            rows_of.setdefault(str(ft["properties"].get("parent_osm_id") or ft["properties"]["osm_id"]), []).append(ft)
+        for ft in found:
             p = ft["properties"]
-            if p.get("source") != "lidar":
-                continue
-            ring = ft["geometry"]["coordinates"][0]
+            ring = [c for f in rows_of[str(p.get("parent_osm_id") or p["osm_id"])]
+                    for c in f["geometry"]["coordinates"][0]]
             lat = sum(c[1] for c in ring) / len(ring)
             lon = sum(c[0] for c in ring) / len(ring)
 
@@ -710,7 +1600,9 @@ def main() -> int:
     units_made = uk_units(out, rows, feats) if os.path.exists(gj_path) else {}
     farm_made = uk_farm(out, area, feats) if os.path.exists(gj_path) else {}
     garages_made = uk_garages(out, rows, feats) if os.path.exists(gj_path) else {}
+    lockups_made = uk_lockups(out, area, feats) if os.path.exists(gj_path) else {}     # (garages package)
     pubs_made = uk_pubs(out, feats) if os.path.exists(gj_path) else {}
+    pub_kinds = uk_pub_kinds(out, rows, roofs, feats) if os.path.exists(gj_path) else {}
     exchanges_made = uk_exchanges(out, rows, feats) if os.path.exists(gj_path) else {}
     trades_made = shop_trades(out)
     # A building the LiDAR did not see (built since 2019, or outside the
@@ -761,10 +1653,12 @@ def main() -> int:
         info = json.load(f)
     bb = info["bbox"]
     proj = B.Projector.build(bb["south"], bb["west"], bb["north"], bb["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
     arches = P.passages(map_dir, info, proj)
     for oid, cells in arches.items():
         out.setdefault(oid, {})["passage"] = cells
+    why["council_tower"] = council_towers(out, rows, feats if os.path.exists(gj_path) else [], pal)   # (tower package)
+    colours = house_colours(out, pal, area, feats if os.path.exists(gj_path) else [])
     parts = house_parts(out, pal, area, feats if os.path.exists(gj_path) else [])
     parts["rooms"] = house_rooms(out, area, feats if os.path.exists(gj_path) else [])
     regional = {"palette": pal["palette"], "buildings": out}
@@ -781,6 +1675,7 @@ def main() -> int:
     print(f"  passages through buildings (arches): {len(arches)} buildings, "
           f"{sum(len(c) for c in arches.values())} squares")
     print("  style chosen by:", why)
+    print("  house colours (palette colour_sets):", colours)
     print("  house parts (upper floor walls, porches, bays):", parts)
     print("  styles:", dict(Counter(e.get("style") for e in out.values())))
     print(f"  shop fronts: {shopfronts}", dict(Counter(e["shopfront"] for e in out.values() if "shopfront" in e)))
@@ -788,6 +1683,8 @@ def main() -> int:
     print("  industrial units (commercial_kit):", units_made)
     print("  farm buildings (commercial_kit):", farm_made)
     print("  repair garages (commercial_kit):", garages_made)
+    print("  garages and lock-ups (garages package):", lockups_made)
+    print("  pubs' kinds (fitout_uk):", pub_kinds)
     print("  pubs (commercial_kit):", pubs_made)
     print("  telephone exchanges (commercial_kit):", exchanges_made)
     print("  shop trades for Build's rooms (names.py):", trades_made)

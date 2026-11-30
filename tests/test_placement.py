@@ -9,11 +9,30 @@ another.
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from knoxbuild import placement as P
 from knoxbuild.world import CELL_SIZE, choose_origin
+
+_EMPTY_HOME = None
+
+
+def setUpModule():
+    """An empty Zomboid folder for these tests: with installed maps seen (both namings,
+    2026-10-29) the maps on the PC running them moved where a test map is packed in."""
+    global _EMPTY_HOME
+    import pathlib
+    from unittest import mock
+    import knoxpaths
+    _EMPTY_HOME = tempfile.TemporaryDirectory()
+    patch = mock.patch.object(knoxpaths, "zomboid_user_dir", lambda: pathlib.Path(_EMPTY_HOME.name))
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+    unittest.addModuleCleanup(_EMPTY_HOME.cleanup)
 
 PZW = """<?xml version="1.0" encoding="UTF-8"?>
 <world version="1.0" width="4" height="3">
@@ -133,6 +152,63 @@ class ChoosingAPlace(AMapOnDisk):
         self.assertIsNone(P.saved(self.dir))
 
 
+class Standalone(AMapOnDisk):
+    def test_a_map_is_not_standalone_until_it_is_made_so(self):
+        self.assertFalse(P.standalone(self.dir))
+        self.assertFalse(P.layout(self.dir, "town")["standalone"])
+
+    def test_standalone_goes_to_the_corner_and_is_remembered(self):
+        P.set_standalone(self.dir, "town", True)
+        self.assertTrue(P.standalone(self.dir))
+        self.assertEqual(P.saved(self.dir), (0, 0))
+        self.assertEqual(P.project_origin(self.dir, "town"), (0, 0))
+        self.assertTrue(P.layout(self.dir, "town")["standalone"])
+
+    def test_moving_a_standalone_map_keeps_it_standalone(self):
+        P.set_standalone(self.dir, "town", True)
+        P.save(self.dir, (3, 4))
+        self.assertTrue(P.standalone(self.dir))
+
+    def test_taking_standalone_off_leaves_the_map_where_it_is(self):
+        P.set_standalone(self.dir, "town", True)
+        P.set_standalone(self.dir, "town", False)
+        self.assertFalse(P.standalone(self.dir))
+        self.assertEqual(P.saved(self.dir), (0, 0))
+
+    def test_taking_standalone_off_says_a_compile_is_needed(self):
+        # The map was compiled where it stood (cell 82,0) and standalone parked
+        # it at the corner. Standing it back down leaves it at the corner, and
+        # the lots in lots/ still name 82,0 - a "no" written down here is what
+        # let install refuse the map as moved since it was compiled.
+        self.compiled()
+        P.set_standalone(self.dir, "town", True)
+        done = P.set_standalone(self.dir, "town", False)
+        self.assertEqual(done["origin"], [0, 0])
+        self.assertTrue(done["needsCompile"])
+
+    def test_standalone_off_is_no_compile_when_the_lots_are_already_there(self):
+        self.compiled(cell_x=0, cell_y=0)
+        P.set_standalone(self.dir, "town", True)
+        self.assertFalse(P.set_standalone(self.dir, "town", False)["needsCompile"])
+
+    def test_forgetting_the_place_forgets_standalone_too(self):
+        P.set_standalone(self.dir, "town", True)
+        P.forget(self.dir)
+        self.assertFalse(P.standalone(self.dir))
+
+    def test_the_server_setup_drops_knox_county_for_a_standalone_map(self):
+        from tools import make_map_mod as m
+        for flag in (False, True):
+            with self.subTest(standalone=flag), tempfile.TemporaryDirectory() as root:
+                m.write_server_setup(root, "Town", "Town", "Town", standalone=flag)
+                text = open(os.path.join(root, "SERVER SETUP.txt"), encoding="utf-8").read()
+                regions = open(os.path.join(root, "server", "Town_spawnregions.lua"),
+                               encoding="utf-8").read()
+                self.assertEqual("\n      Map=Town;Muldraugh, KY\n" in text, not flag)
+                self.assertEqual("\n      Map=Town\n" in text, flag)
+                self.assertEqual("Muldraugh" in regions, not flag)
+
+
 class WhatTheWindowShows(AMapOnDisk):
     def test_knox_county_and_this_map_are_both_on_it(self):
         world = P.layout(self.dir, "town")
@@ -145,6 +221,10 @@ class WhatTheWindowShows(AMapOnDisk):
         P.save(self.dir, (10, 10))
         world = P.layout(self.dir, "town")
         self.assertIn(P.VANILLA_NAME, world["clash"])
+
+    def test_a_standalone_map_has_nothing_to_clash_with(self):
+        P.save(self.dir, (10, 10), standalone_flag=True)
+        self.assertEqual(P.layout(self.dir, "town")["clash"], [])
 
     def test_it_says_whether_the_map_is_compiled_where_it_now_sits(self):
         self.assertFalse(P.layout(self.dir, "town")["compiled"])
@@ -212,6 +292,14 @@ class MovingOne(AMapOnDisk):
         self.assertTrue(P.lots_match(self.dir, (70, 0)))
         self.assertFalse(P.lots_match(self.dir, (71, 0)))
 
+    def test_a_build_keeps_the_place_chosen_for_the_map(self):
+        P.save(self.dir, (12, 34))
+        self.assertEqual(P.settled_origin(self.dir, "town", 5, 5), (12, 34))
+
+    def test_a_build_keeps_where_the_map_already_stands(self):
+        self.compiled(cell_x=82, cell_y=0)
+        self.assertEqual(P.settled_origin(self.dir, "town", 70, 1), (70, 0))
+
     def test_handing_the_choice_back_puts_the_map_where_it_would_have_gone(self):
         # Forgetting the choice is not enough: the project itself says where
         # the map is, so a map that was moved would stay moved.
@@ -228,6 +316,123 @@ class MovingOne(AMapOnDisk):
         self.assertTrue(P.lots_match(self.dir, (500, 500)))
 
 
+class LeftoversFromWhereTheMapUsedToBe(unittest.TestCase):
+    """Compiling after a move writes the new lots beside the old ones.
+
+    The old ones are newer than everything they were compiled from, so nothing
+    called them stale: the corner they named stayed the place the map had
+    left, and install went on refusing it as "moved since it was last
+    compiled" however often it was compiled. Ticking Standalone parks a map at
+    cell 0,0, so putting it back somewhere real is exactly that.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        os.makedirs(os.path.join(self.dir, "lots"))
+        # A project's .pzw is named after its folder, everywhere in KnoxMap.
+        self.pzw = os.path.join(self.dir, os.path.basename(self.dir) + ".pzw")
+        self.write_pzw("90,0")
+
+    def write_pzw(self, origin, width=4, height=3):
+        with open(self.pzw, "w", encoding="utf-8") as f:
+            f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
+                    f'<world version="1.0" width="{width}" height="{height}">\n'
+                    f' <GenerateLots>\n  <worldOrigin origin="{origin}"/>\n'
+                    ' </GenerateLots>\n</world>\n')
+
+    def lots(self, x, y):
+        for name in (f"{x}_{y}.lotheader", f"chunkdata_{x}_{y}.bin",
+                     f"world_{x}_{y}.lotpack"):
+            open(os.path.join(self.dir, "lots", name), "w").close()
+
+    def left(self):
+        return sorted(os.listdir(os.path.join(self.dir, "lots")))
+
+    def test_lots_from_a_place_the_map_has_left_go(self):
+        from tools.compile_map import clear_outside_world
+        self.lots(0, 0)
+        self.lots(1, 0)      # where Standalone had parked the map
+        self.lots(105, 0)    # 90 cells = 27000 tiles, over 256
+        self.assertEqual(clear_outside_world(Path(self.dir)), 6)
+        self.assertEqual(self.left(), ["105_0.lotheader", "chunkdata_105_0.bin",
+                                       "world_105_0.lotpack"])
+
+    def test_the_lots_where_the_map_stands_now_stay(self):
+        from tools.compile_map import clear_outside_world
+        self.lots(105, 0)
+        self.lots(109, 0)    # the last of four cells across: 27000..28199 tiles
+        self.assertEqual(clear_outside_world(Path(self.dir)), 0)
+        self.assertEqual(len(self.left()), 6)
+
+    def test_a_map_at_the_corner_keeps_the_lots_at_the_corner(self):
+        from tools.compile_map import clear_outside_world
+        self.write_pzw("0,0")
+        self.lots(0, 0)
+        self.lots(105, 0)    # from before it was put at the corner
+        self.assertEqual(clear_outside_world(Path(self.dir)), 3)
+        self.assertEqual(self.left(), ["0_0.lotheader", "chunkdata_0_0.bin",
+                                       "world_0_0.lotpack"])
+
+    def test_a_project_that_says_nothing_is_left_alone(self):
+        from tools.compile_map import clear_outside_world
+        self.lots(0, 0)
+        os.remove(self.pzw)
+        self.assertEqual(clear_outside_world(Path(self.dir)), 0)
+        self.assertEqual(len(self.left()), 3)
+
+
+class WhereAMapReallyIs(AMapOnDisk):
+    """The choice, the build and the lots, answered in one place.
+
+    Each caller used to read those three records itself, in its own order, which
+    is how one could believe a map was at 70,0 while another read 0,0 - and why
+    install refused a map as "moved since it was last compiled" while the panel
+    above the button said it was ready.
+    """
+
+    def test_where_its_own_files_say_it_is(self):
+        here = P.where_is(self.dir, "town")
+        self.assertEqual(here["cell"], P.project_origin(self.dir, "town"))
+        self.assertEqual(here["source"], "built")
+        self.assertIsNone(here["chosen"])
+
+    def test_the_place_chosen_wins_over_where_it_was_built(self):
+        P.save(self.dir, (12, 34))
+        here = P.where_is(self.dir, "town")
+        self.assertEqual(here["cell"], (12, 34))
+        self.assertEqual(here["built"], P.project_origin(self.dir, "town"))
+        self.assertEqual(here["chosen"], (12, 34))
+        self.assertEqual(here["source"], "chosen")
+
+    def test_the_lots_are_reported_separately_from_where_the_map_is_going(self):
+        # Compiled at the corner, which is where Standalone parks a map; the
+        # project itself says 70,0, whose lots belong at 82,0.
+        self.compiled(cell_x=0, cell_y=0)
+        here = P.where_is(self.dir, "town")
+        self.assertEqual(here["cell"], (70, 0))
+        self.assertEqual(here["compiled"], (0, 0))
+        self.assertFalse(here["matches"])
+
+    def test_lots_where_the_map_is_going_do_match(self):
+        self.compiled(cell_x=82, cell_y=0)  # 70 cells of 300 tiles is lot 82
+        self.assertTrue(P.where_is(self.dir, "town")["matches"])
+
+    def test_moving_it_is_what_changes_the_answer(self):
+        self.compiled()
+        before = P.where_is(self.dir, "town")["cell"]
+        P.move(self.dir, "town", (120, 40))
+        after = P.where_is(self.dir, "town")
+        self.assertNotEqual(before, after["cell"])
+        self.assertFalse(after["matches"])
+
+    def test_the_window_is_told_which_record_decided(self):
+        P.set_standalone(self.dir, "town", True)
+        world = P.layout(self.dir, "town")
+        self.assertEqual(world["source"], "chosen")
+        self.assertEqual(world["map"]["x"], 0)
+
+
 class TheWorldAsItReallyIs(unittest.TestCase):
     """Maps are drawn cell by cell: Knox County is 4,065 cells with bites out
     of it, and a box says nothing about what is free next to it."""
@@ -238,6 +443,19 @@ class TheWorldAsItReallyIs(unittest.TestCase):
     def cells(self, pairs):
         for x, y in pairs:
             open(os.path.join(self.dir, f"{x}_{y}.lotheader"), "w").close()
+
+    def test_its_own_installed_copy_is_not_another_map(self):
+        mods = os.path.join(self.dir, "mods")
+        mine = os.path.join(mods, "town", "common", "media", "maps", "town")
+        other = os.path.join(mods, "village", "common", "media", "maps", "village")
+        for folder in (mine, other):
+            os.makedirs(folder)
+            open(os.path.join(folder, "0_0.lotheader"), "w").close()
+        found = [(mine, "installed", "town"), (other, "installed", "village")]
+        with mock.patch.object(P, "_map_folders", return_value=found):
+            self.assertEqual([m["name"] for m in P.world_maps()], ["town", "village"])
+            self.assertEqual([m["name"] for m in P.world_maps(os.path.join(mods, "town"))],
+                             ["village"])
 
     def test_a_row_of_cells_is_one_run(self):
         self.assertEqual(P._runs([(3, 0), (4, 0), (5, 0)]), [[0, 3, 5]])
@@ -344,6 +562,33 @@ class ThePictureOfAMap(unittest.TestCase):
         # world is drawn as the shape of its cells.
         maps = [{"name": "Muldraugh, KY", "picture": True}]
         self.assertEqual(P._with_pictures(maps, None)[0]["picture"], False)
+
+
+class InstalledMapsAreSeen(unittest.TestCase):
+    """An installed map is found whatever its compiled cells are called: the Rust
+    compiler's <x>_<y>.lotheader as well as <base>_<x>_<y>.lotheader. With only the
+    second seen, every new map was packed onto the same cells east of the vanilla map
+    (KnoxMap UK, 2026-10-29: Alton rebuilt onto Odiham)."""
+
+    def test_both_namings_are_read(self):
+        import pathlib
+        from unittest import mock
+        import knoxpaths
+        from knoxbuild import world
+        with tempfile.TemporaryDirectory() as home:
+            for mod, names in (("plain", ["82_0.lotheader", "86_8.lotheader"]),
+                               ("prefixed", ["world_93_0.lotheader", "world_100_7.lotheader"])):
+                d = pathlib.Path(home, "mods", mod, "common", "media", "maps", mod)
+                d.mkdir(parents=True)
+                for n in names:
+                    (d / n).write_bytes(b"")
+            # (no Steam library of this PC's: upstream 1.8.7 reads those too)
+            with mock.patch.object(knoxpaths, "zomboid_user_dir", lambda: pathlib.Path(home)), \
+                    mock.patch.object(knoxpaths, "_steam_libraries", lambda: []):
+                boxes = sorted(world._installed_boxes())
+        self.assertEqual(len(boxes), 2)
+        self.assertEqual(boxes[0][:2], (82 * 256 // CELL_SIZE, 0))
+        self.assertEqual(boxes[1][:2], (93 * 256 // CELL_SIZE, 0))
 
 
 if __name__ == "__main__":

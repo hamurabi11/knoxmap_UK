@@ -206,7 +206,7 @@ ADDED: dict = {}
 # a change moves the pub signs' tile ids (fascias_uk_28 on)
 BREWERIES = [("gayles", "GAYLE'S", (28, 66, 46), GOLD, 35, "pub_green"),
              ("kourage", "KOURAGE", (26, 40, 92), CREAM, 35, "pub_navy"),
-             ("whitebread", "WHITEBREAD", (96, 30, 36), GOLD, 30, "pub_maroon")]
+             ("whitebread", "WHITBRIDGE", (96, 30, 36), GOLD, 30, "pub_maroon")]
 
 
 def brewery_of(pub_key: str) -> tuple:

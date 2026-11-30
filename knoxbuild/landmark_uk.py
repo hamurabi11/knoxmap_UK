@@ -195,7 +195,7 @@ def dress(building, roof: dict | None, style: dict) -> tuple:
     # range and tower): the first a storey names replaces Build's own, the rest
     # stand beside it (`extra_stairs`, written by tbx.py; the game cuts each one's
     # opening in the floor above itself).
-    building.extra_stairs = []
+    building.extra_stairs = {}              # level -> flights (upstream's field since 1.8.7)
     if d.get("stairs"):
         stairs = list(building.stairs) + [None] * max(0, n - 1 - len(building.stairs))
         named = set()
@@ -203,7 +203,7 @@ def dress(building, roof: dict | None, style: dict) -> tuple:
             if lvl >= n - 1:
                 continue
             if lvl in named:
-                building.extra_stairs.append((lvl, x + dx, y + dy, sdir))
+                building.extra_stairs.setdefault(lvl, []).append((x + dx, y + dy, sdir))
             else:
                 stairs[lvl] = (x + dx, y + dy, sdir)
                 named.add(lvl)
@@ -219,7 +219,7 @@ def dress(building, roof: dict | None, style: dict) -> tuple:
     # above (the description may have moved them), and `keep_clear`
     # [[level, x0, y0, x1, y1]] (a fireplace's hearth)
     clear: dict[int, set] = {}
-    for lvl, st in list(enumerate(building.stairs)) + [(e[0], e[1:]) for e in building.extra_stairs]:
+    for lvl, st in list(enumerate(building.stairs)) + [(lv_, e) for lv_, es in building.extra_stairs.items() for e in es]:
         if st is None:
             continue
         sx, sy, sdir = st

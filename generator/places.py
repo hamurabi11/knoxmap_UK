@@ -148,18 +148,28 @@ def landmarks(south: float, west: float, north: float, east: float,
     query = _build_query(south, west, north, east)
     last_err: Exception | None = None
     for endpoint in OVERPASS_ENDPOINTS:
-        try:
-            r = requests.post(endpoint, data={"data": query},
-                              headers=HEADERS,
-                              timeout=(osm.CONNECT_TIMEOUT_S, 60))
-            if r.status_code == 429 or r.status_code >= 500:
-                last_err = RuntimeError(f"{endpoint} -> {r.status_code}")
-                continue
-            r.raise_for_status()
-            return _parse(r.json(), limit)
-        except (requests.RequestException, ValueError) as exc:
-            last_err = exc
+        # The same manners as the map download: a server that is resting or
+        # has refused us is not asked, and one request at a time to a host.
+        if not osm.endpoint_ready(endpoint):
+            last_err = RuntimeError(f"{endpoint} is resting")
             continue
+        try:
+            with osm._one_at_a_time(endpoint):
+                r = requests.post(endpoint, data={"data": query},
+                                  headers=HEADERS,
+                                  timeout=(osm.CONNECT_TIMEOUT_S, 60))
+            payload = osm.response_payload(r)
+            osm._note_up(endpoint)
+            return _parse(payload, limit)
+        except osm.OverpassError as exc:
+            if exc.refused:
+                osm._refuse(endpoint)
+            elif exc.busy:
+                osm._note_down(endpoint, exc.retry_after)
+            last_err = RuntimeError(f"{endpoint}: {exc}")
+        except (requests.RequestException, ValueError) as exc:
+            osm._note_down(endpoint)
+            last_err = RuntimeError(f"{endpoint}: {exc}")
     raise RuntimeError(f"All Overpass endpoints failed: {last_err}")
 
 

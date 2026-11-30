@@ -109,18 +109,45 @@ STRIP_TILES = 4            # tiles: a part of a plot (or land no plot got) thinn
 # Boundaries by group (see the plots' step 4): the weight on each kind's
 # evidence when a group's kind is voted, fronts and sides/backs apart - raise
 # one to see more of it (FRONT_BIAS["fence"] 1.5: more low fences along the
-# street) - and each (footing, kind, setting) its style.
+# street) - and each (footing, kind, setting) its style. Fences are the UK pack's
+# (uk_fences.py, 2026-10-28): a picket at the front (in town a low close-board), close-board
+# or waney-lap behind; with
+# no English fence to use, town fronts were low brick walls and town backs tall hedges.
 FRONT_JOIN = 2.5          # tiles: a front run carries on across a gap this wide (a drive's mouth)
 BLOCK_PLOTS = 12          # plots at most in a block whose sides and backs share a kind
 FRONT_BIAS = {"hedge": 1.0, "wall": 1.0, "fence": 1.0}
 BACK_BIAS = {"hedge": 1.0, "wall": 1.0, "fence": 1.0}
+# A front the LiDAR reads as neither hedge nor wall (a low wall is a fence's height to it): mostly
+# a low brick wall, as English fronts are (user, 2026-11-10: low brick walls far more common than
+# white fences), by a group's setting; one style a group (a street's run, a block), chosen by its key.
+FRONT_FENCE_MIX = {
+    "old": (("uk_brick_low", 75), ("uk_picket", 15), ("uk_closeboard_low", 10)),
+    "town": (("uk_brick_low", 75), ("uk_closeboard_low", 15), ("uk_picket", 10)),
+    "country": (("uk_brick_low", 55), ("uk_picket", 30), ("uk_closeboard_low", 15)),
+}
+
+
+def front_fence_style(group, setting: str) -> str:
+    """The style of a front group the LiDAR calls fence: FRONT_FENCE_MIX by a hash of the group's key."""
+    import zlib
+    mix = FRONT_FENCE_MIX[setting]
+    r = zlib.crc32(repr(group).encode()) % sum(w for _s, w in mix)
+    for st, w in mix:
+        if r < w:
+            return st
+        r -= w
+    return mix[0][0]
+
+
+PATH_STRIP = 3           # tiles: land in no plot this near a footpath goes to the garden beside it (its fence on the path's edge)
+FRONT_SIDE_MARGIN = 0.5   # a side this much nearer the street than both houses divides front gardens: low
 BOUNDARY_STYLE = {
     ("front", "hedge", "old"): "hedge_low", ("front", "hedge", "town"): "hedge_low", ("front", "hedge", "country"): "hedge_low",
     ("front", "wall", "old"): "uk_brick_low", ("front", "wall", "town"): "uk_brick_low", ("front", "wall", "country"): "uk_brick_low",
-    ("front", "fence", "old"): "uk_brick_low", ("front", "fence", "town"): "uk_brick_low", ("front", "fence", "country"): "short_wooden",
+    ("front", "fence", "old"): "uk_picket", ("front", "fence", "town"): "uk_closeboard_low", ("front", "fence", "country"): "uk_picket",
     ("back", "hedge", "old"): "hedge_tall", ("back", "hedge", "town"): "hedge_tall", ("back", "hedge", "country"): "hedge_tall",
     ("back", "wall", "old"): "uk_brick_tall", ("back", "wall", "town"): "uk_brick_tall", ("back", "wall", "country"): "uk_brick_tall",
-    ("back", "fence", "old"): "tall_wooden", ("back", "fence", "town"): "hedge_tall", ("back", "fence", "country"): "tall_wooden",
+    ("back", "fence", "old"): "uk_closeboard", ("back", "fence", "town"): "uk_lap", ("back", "fence", "country"): "uk_closeboard",
 }
 
 def mask_shape(mask: np.ndarray):
@@ -305,8 +332,8 @@ def frontage(shapes, plots, blds, street, buildings_shape, land) -> int:
             continue
         x0, y0, x1, y1 = bd["bbox"]
         fp = (shapes[k] if count[j] > 1 else box(x0, y0, x1, y1)).intersection(buildings_shape)
-        if fp.is_empty or fp.distance(street) > FRONT_REACH:
-            continue
+        if fp.is_empty or fp.area == 0 or fp.distance(street) > FRONT_REACH:
+            continue                                 # (area 0: the box only touches a building)
         near = [int(i) for i in seg_tree.query(fp.buffer(FRONT_REACH))]
         if not near:
             continue
@@ -536,10 +563,11 @@ def _inner(street):
     return _INNER[id(street)][1]
 
 
-def on_lattice_line(coords, front: bool, street) -> list:
+def on_lattice_line(coords, front: bool, street, keep=None) -> list:
     """A line with each stretch whose trend runs off the lattice (between
     OFF_LATTICE slopes, at least 3 tiles; not within LATTICE_TOL of a lattice
-    slope) laid as lattice runs - never where they would cross the street;
+    slope) laid as lattice runs - never where they would cross the street, nor
+    along `keep` (a footpath's squares' edge: the fence stays on it);
     the rest exactly as it was."""
     ln = LineString(coords)
     trend = list(shapely.simplify(ln, TREND).coords)
@@ -566,6 +594,8 @@ def on_lattice_line(coords, front: bool, street) -> list:
             runs = lattice_runs(p_, q_, side)
             if inner is not None and LineString(runs).intersects(inner):
                 runs = None                          # across the street: as it was
+            elif keep is not None and original and                     shapely.contains_xy(keep, *zip(*([tuple(p_)] + original))).all():
+                runs = None                          # along a footpath's squares: as it was
         if runs:
             out += [r_ for r_ in runs if math.dist(r_, out[-1]) > 1e-9][:1] + runs[1:]   # the corner it starts from too
         else:
@@ -685,15 +715,19 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     b = info["bbox"]
     mpt = info["meters_per_tile"]
-    proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], mpt, info.get("rotation") or 0.0)
+    proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], mpt, info.get("rotation") or 0.0, warp=info.get("warp"))
     W, H = proj.width, proj.height
 
     # --- buildings ------------------------------------------------------------------------------
     areas = AreaIndex.load(map_dir, name, proj)
     types, homes_in = {}, {}
+    railing_old = set()      # old town houses (P.RAILING_LOOKS, listed or pre-1900 terraces): railed fronts in town
     if os.path.exists(os.path.join(area, "types.csv")):
-        types = {r["osm_id"]: (r.get("type") or "", r.get("era") or "")
-                 for r in csv.DictReader(open(os.path.join(area, "types.csv"), encoding="utf-8"))}
+        types = {}
+        for r in csv.DictReader(open(os.path.join(area, "types.csv"), encoding="utf-8")):
+            types[r["osm_id"]] = (r.get("type") or "", r.get("era") or "")
+            if (r.get("look") or r.get("subtype") or "") in P.RAILING_LOOKS or                     (r.get("form") in P.RAILING_FORMS and (r.get("listed_grade") or r.get("era") == "pre1900")):
+                railing_old.add(r["osm_id"])
     if os.path.exists(os.path.join(area, "buildings.csv")):
         homes_in = {r["osm_id"]: (int(r.get("uprn_count") or 0), r.get("form") or "")
                     for r in csv.DictReader(open(os.path.join(area, "buildings.csv"), encoding="utf-8"))}
@@ -724,6 +758,7 @@ def main() -> int:
             "home": not (btag in P.NOT_HOME_TAGS or (p.get("amenity") or "") in P.NOT_HOME_AMENITY
                          or cat in P.NOT_HOME_AREAS or typ == "non_residential"),
             "old": any(w in f"{typ} {era}" for w in P.OLD_TYPES),
+            "railing_old": pid in railing_old,
             "shop": p.get("knox_dwelling") in ("shop", "shop_flats"),
             "front_side": p.get("knox_front"), "poly": poly,
             "dwelling": (p.get("knox_homes") or 0) > 0, "tag": btag})
@@ -796,6 +831,11 @@ def main() -> int:
         water_t[rr, cc] = True
         rail_t[rr, cc] = True
     sites = [p_ for p_ in P.tagged_polygons(map_dir, info, proj, P.SITE_TAGS) if p_.area >= P.SITE_MIN_TILES]
+    # a superstore's car park deck cut out of its outline (buildings/decks.py): car park, no garden
+    # (Waitrose's in Alton went to the house beside it: LOG 2026-11-13 #4)
+    for ft_ in json.load(open(os.path.join(map_dir, f"{name}_buildings.geojson"), encoding="utf-8"))["features"]:
+        for ring_ in (ft_["properties"].get("knox_deck") or []):
+            sites.append(Polygon([proj.to_px(la_, lo_) for lo_, la_ in ring_]).buffer(0))
     fields_t = car_park | colour(C.LIGHT_GRASS, C.SAND) | P.field_mask(map_dir, info, proj, W, H)
     for p_ in sites:                                 # a building site: no gardens on it
         rr, cc = raster(p_, W, H)
@@ -847,7 +887,14 @@ def main() -> int:
         rr, cc = raster(path_shapes[True], W, H)
         path_paved[rr, cc] = True
     path_paved &= path_t
-    blocked = unary_union([mask_shape(water_t), mask_shape(fields_t & ~(bid > 0)), paths])
+    # The gardens are cut against the path's squares as painted, not its exact sides (at an angle
+    # those run between tile corners: the fence was laid on its own staircase, a square off the
+    # painted path in places - user, 2026-11-10): the boundary is the path squares' own edge.
+    paths_sq = mask_shape(path_t) if path_t.any() else Polygon()
+    path_edge = paths_sq.boundary.buffer(0.05) if not paths_sq.is_empty else None
+    if path_edge is not None:
+        shapely.prepare(path_edge)
+    blocked = unary_union([mask_shape(water_t), mask_shape(fields_t & ~(bid > 0)), paths_sq])
     land = box(0, 0, W, H).difference(unary_union([street, blocked])).union(buildings_shape)
     land = shapely.set_precision(land.buffer(0), GRID)
 
@@ -1055,6 +1102,33 @@ def main() -> int:
             continue                                 # wider than a gap: open ground
         if give_away(q, shapes, boxes=late) >= 0:
             filled += int(round(q.area))
+    # The strip a footpath's sides leave between it and the gardens beside it (its edges at an
+    # angle run off the tile corners: land in no plot and no path, its fence a square or more off
+    # the path - user, 2026-11-10): each square to the nearest garden within PATH_STRIP, so the
+    # fence stands on the path's own edge. Wider open ground (a green) stays open.
+    path_strips = 0
+    if path_t.any():
+        left_t = np.zeros((H, W), bool)
+        lo = land.difference(unary_union(shapes + [buildings_shape]))
+        if not lo.is_empty:
+            rr, cc = raster(lo, W, H)
+            left_t[rr, cc] = True
+        cand = left_t & ~path_t & ndimage.binary_dilation(path_t, iterations=PATH_STRIP)
+        if cand.any():
+            lab_t = np.zeros((H, W), np.int32)
+            for k, s_ in enumerate(shapes, 1):
+                if not s_.is_empty:
+                    rr, cc = raster(s_, W, H)
+                    lab_t[rr, cc] = k
+            dist, (iy, ix) = ndimage.distance_transform_edt(lab_t == 0, return_indices=True)
+            ys, xs = np.nonzero(cand & (dist <= PATH_STRIP))
+            to = lab_t[iy[ys, xs], ix[ys, xs]]
+            for k in np.unique(to):
+                sel = to == k
+                sq = shapely.union_all([box(x, y, x + 1, y + 1) for x, y in zip(xs[sel], ys[sel])])
+                shapes[k - 1] = areal(shapely.union(shapes[k - 1], sq, grid_size=GRID))
+                late.update(k - 1, shapes[k - 1])
+                path_strips += int(sel.sum())
     slivers = 0
     for o in range(len(shapes)):
         s_ = shapes[o]
@@ -1100,7 +1174,7 @@ def main() -> int:
         town.append(float(np.clip((c - P.DENSE_LO) / (P.DENSE_HI - P.DENSE_LO), 0.0, 1.0)))
 
     # --- 4: boundaries: every plot's outline, piece by piece ----------------------------------
-    corners = [proj.to_latlon(x, y) for x, y in ((0, 0), (W, 0), (0, H), (W, H))]
+    corners = [proj.to_latlon(x, y) for x, y in proj.border_px()]   # a warped map's edges bend
     es, ns = zip(*[B.TO_BNG(lon, lat) for lat, lon in corners])
     heights = Heights(area, (int(min(es)) - 2, int(min(ns)) - 2, int(max(es)) + 2, int(max(ns)) + 2))
     lane = colour(C.DARKEST_ASPHALT) | drive_t
@@ -1276,7 +1350,7 @@ def main() -> int:
             return ("front", hit[0] if hit else -1 - n)
         return ("back", root(k))
 
-    kinds, olds, towns = {}, {}, {}
+    kinds, olds, towns, railed = {}, {}, {}, {}
     for n, ((p0, p1), k, o_k, front, kind) in enumerate(pieces_):
         g = group_of(n)
         length = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
@@ -1285,19 +1359,50 @@ def main() -> int:
         owner = min(x_ for x_ in (k, o_k) if x_ >= 0 and blds[plots[x_]]["home"])
         olds.setdefault(g, Counter())[bool(blds[plots[owner]]["old"])] += length
         towns.setdefault(g, Counter())[bool(town[owner] >= 0.5)] += length
+        railed.setdefault(g, Counter())[bool(blds[plots[owner]]["railing_old"])] += length
+    # A side between two front gardens (its middle nearer the street than both houses) is a front
+    # boundary to look at: low, in its block's kind (user, 2026-11-10: tall closeboard between
+    # front gardens; LOG 2026-11-10 #6).
+    to_street = ndimage.distance_transform_edt(~street_t)
+    house_d = {}
+
+    def street_d(x, y):
+        return float(to_street[min(H - 1, max(0, int(y))), min(W - 1, max(0, int(x)))])
+
+    def house_dist(j):
+        if j not in house_d:
+            poly = blds[j]["poly"]
+            house_d[j] = min(street_d(x, y) for part in getattr(poly, "geoms", [poly])
+                             for x, y in shapely.segmentize(part.exterior, 1.0).coords)
+        return house_d[j]
+
+    def front_garden_side(p0, p1, k, o_k):
+        if o_k < 0:
+            return False
+        dm = street_d((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+        return dm < house_dist(plots[k]) - FRONT_SIDE_MARGIN and dm < house_dist(plots[o_k]) - FRONT_SIDE_MARGIN
+
     by_style = {}
     for n, ((p0, p1), k, o_k, front, _kind) in enumerate(pieces_):
         g = group_of(n)
         kind = kinds[g].most_common(1)[0][0]
         old, in_town = olds[g].most_common(1)[0][0], towns[g].most_common(1)[0][0]
-        st = BOUNDARY_STYLE[("front" if front else "back", kind, "town" if in_town else "old" if old else "country")]
+        looks = "front" if front or front_garden_side(p0, p1, k, o_k) else "back"
+        setting = "town" if in_town else "old" if old else "country"
+        if looks == "front" and kind in ("wall", "fence") and in_town and railed[g].most_common(1)[0][0]:
+            st = "uk_brick_railing"          # an old town house's railings on a dwarf wall (Church Street, Alton)
+        elif looks == "front" and kind == "fence":
+            st = front_fence_style(g, setting)
+        else:
+            st = BOUNDARY_STYLE[(looks, kind, setting)]
         by_style.setdefault(st, []).append(LineString([p0, p1]))
     lines = []
     for st, ls in by_style.items():
         merged = shapely.line_merge(unary_union(ls))
         for ln in getattr(merged, "geoms", [merged]):
             if ln.length >= MIN_LINE:
-                lines.append((on_lattice_line(list(shapely.simplify(ln, NUB).coords), st in FRONT_STYLES, street), st))
+                lines.append((on_lattice_line(list(shapely.simplify(ln, NUB).coords), st in FRONT_STYLES, street,
+                                              path_edge), st))
 
     # A boundary under STUB_TILES with one end on a building is a stub against
     # a wall (between a house's corner and its front wall): it goes. With both
@@ -1385,7 +1490,7 @@ def main() -> int:
         print(f"  inspire-attrs: buildings with a title {len(attrs)}; outbuildings joined to their home {joined}; "
               f"plots trimmed to their title's reach {trimmed} ({trim_tiles} tiles); no drive made (title reaches no road) "
               f"{no_road}; drives from OSM roads into a title {osm_drives}")
-    print(f"  front strips moved {fronts_moved} tiles; gaps filled {filled}; slivers moved {slivers}; strips along the street to the plot behind {street_strips}; "
+    print(f"  front strips moved {fronts_moved} tiles; gaps filled {filled}; slivers moved {slivers}; squares beside footpaths to the gardens {path_strips}; strips along the street to the plot behind {street_strips}; "
           f"bits given to a neighbour {given} tiles, to none {lost}")
     print(f"  boundary lines {len(lines)} ({angled} angled pieces); total length {int(sum(LineString(p_).length for p_, _ in lines))} tiles; "
           f"OSM walls/fences on plot land left out: {dropped_osm}, fences under {OSM_MIN_TILES:.0f} tiles left out: {dropped_short}; "

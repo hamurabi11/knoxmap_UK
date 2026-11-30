@@ -1,5 +1,5 @@
 {
-  "about": "English palette from vanilla tiles only (stand-ins until the UK tile pack). Wall sets: Tile_creator findings, LOG 2026-10-05. Gable caps per style to match its wall and chimney stacks (fixtures_fireplaces_01, as Riverside's) (LOG 2026-10-07). Shop fronts (with Erika's Tiles): painted timber storefronts in heritage colours - black, bottle green, oxblood, cream, brown - picked per shop by its OSM id like the wall styles; no shop signs (Erika's are American names) (LOG 2026-10-10). The 1960s-70s estate house's style uk_estate_70s is asset_creator/housing_kit's (LOG 2026-10-19 #6/#7). Upper floors, porches and bays per style (upper_wall, porch, bay: export_regional; LOG 2026-10-19 #9). The 1990s superstores' styles uk_superstore_brick / uk_superstore_buff are asset_creator/commercial_kit's (supermarket.py; LOG 2026-10-20 #6): brick to the eaves (user, 2026-10-20: no cladding on the supermarkets), set by export_regional.uk_shopfronts. The industrial units' styles uk_unit_juniper / uk_unit_grey (commercial_kit/industrial.py; LOG 2026-10-20 #9): profiled cladding over a brick dado, a flat roof, a roller shutter (export_regional.uk_units). The farm buildings' styles uk_barn_black_iron / _tile, uk_shed_yorkshire (commercial_kit/farm.py; LOG 2026-10-20 #12): tarred weatherboarding on a brick plinth under corrugated iron or clay tile, Yorkshire boarding over block under fibre cement; no windows, cart or sliding doors (export_regional.uk_farm). granary_staddle (commercial_kit/farm.py; LOG 2026-10-20 #15): a listed granary on staddle stones, the listed maker's wall for a barn whose listing names staddles. uk_garage_brick (commercial_kit; LOG 2026-10-20 #16): a repair garage's workshop in plain red brick, a cream roller shutter, an MOT board (export_regional.uk_garages). uk_exchange_buff (commercial_kit; LOG 2026-10-20 #18): a 1960s telephone exchange, buff brick to a flat roof, a van door, TELEPHONE EXCHANGE in cast letters (export_regional.uk_exchanges).",
+  "about": "English palette from vanilla tiles only (stand-ins until the UK tile pack). Wall sets: Tile_creator findings, LOG 2026-10-05. Gable caps per style to match its wall and chimney stacks (fixtures_fireplaces_01, as Riverside's) (LOG 2026-10-07). Shop fronts (with Erika's Tiles): painted timber storefronts in heritage colours - black, bottle green, oxblood, cream, brown - picked per shop by its OSM id like the wall styles; no shop signs (Erika's are American names) (LOG 2026-10-10). The 1960s-70s estate house's style uk_estate_70s is asset_creator/housing_kit's (LOG 2026-10-19 #6/#7). Upper floors, porches and bays per style (upper_wall, porch, bay: export_regional; LOG 2026-10-19 #9). The 1990s superstores' styles uk_superstore_brick / uk_superstore_buff are asset_creator/commercial_kit's (supermarket.py; LOG 2026-10-20 #6): brick to the eaves (user, 2026-10-20: no cladding on the supermarkets), set by export_regional.uk_shopfronts. The industrial units' styles uk_unit_juniper / uk_unit_grey (commercial_kit/industrial.py; LOG 2026-10-20 #9): profiled cladding over a brick dado, a flat roof, a roller shutter (export_regional.uk_units). The farm buildings' styles uk_barn_black_iron / _tile, uk_shed_yorkshire (commercial_kit/farm.py; LOG 2026-10-20 #12): tarred weatherboarding on a brick plinth under corrugated iron or clay tile, Yorkshire boarding over block under fibre cement; no windows, cart or sliding doors (export_regional.uk_farm). granary_staddle (commercial_kit/farm.py; LOG 2026-10-20 #15): a listed granary on staddle stones, the listed maker's wall for a barn whose listing names staddles. uk_garage_brick (commercial_kit; LOG 2026-10-20 #16): a repair garage's workshop in plain red brick, a cream roller shutter, an MOT board (export_regional.uk_garages). uk_exchange_buff (commercial_kit; LOG 2026-10-20 #18): a 1960s telephone exchange, buff brick to a flat roof, a van door, TELEPHONE EXCHANGE in cast letters (export_regional.uk_exchanges). Two more house styles an era (2026-11-15, after the showcase review): uk_vern_flint / _thatch, uk_georgian_grey / _stucco, uk_victorian_poly / _flint, uk_edwardian_tilehung / _roughcast, uk_interwar_rustic / _dash, uk_postwar_airey / _render, uk_estate_70s_tilehung, uk_terrace_70s, uk_estate_80s_georgian / _render; new housing_kit walls brick_red_poly, brick_rustic_30s, concrete_airey, tilehung_concrete_70s, tilehung_clay_edw (club-tile bands), brick_red_80s_string and window upvc_georgian_80s. Style review (2026-11-16, after the showcase critique): every house style names its front door(s) (`front_door`, doors_uk_01; export_regional gives each house one as its `door`, by OSM id); no vanilla stand-in (victorian's siding, cream's painted panel) in type_styles, subtype_styles, unit_styles, listed_styles or high_street_unlisted, both kept by_id_only for vanilla mode, and vanilla render and painted dropped from Build's pool; new uk_vern_brick (vern_brick); mock-Tudor caps at every pitch on the Tudor styles, stained boards in uk_estate_80s_timber's gables, a bay on uk_terrace_80s_upvc, interlocking brown concrete on the 1980s estates (pantiles only on _render); no stack on the 1970s-80s terraces, flats and panel or tile-hung houses; 069 stacks now 070. Town cottages (2026-11-16, Church Street, Alton): six uk_town_cottage_* painted-render styles (black plinth, steep plain tile, casements, tiled door hood) for the town_cottage sub-type, and colour_sets, from which export_regional's house_colours gives each house of a row its own render colour (ordered so no two whites stand side by side). Photo review (2026-11-16, housing_periods photos): inter-war council roughcast painted white, post-war council roofs red-brown plain tile (flats brown concrete), the polychrome Victorian under plain tile, steep roofs on the Georgian and vernacular styles, a black plinth on the painted-brick thatched cottage, and five uk_georgian_painted_* render colours (colour_sets uk_georgian_painted, one in each Georgian sub-type list) for Alresford- and Odiham-like painted fronts. Hipped roofs (hip) on 1930s semis, bungalows and council houses; white string courses and Georgian cornices as style wall_trim (2026-11-16). Build round 6 (2026-11-16): wide windows in pairs on the main front (wide_windows, fixtures_windows_uk_03 shape 14) on inter-war, post-war and 1970s-80s styles, a 30-degree low pitch on the 1960s-70s styles (low_pitch), and chimney stacks by style (stacks: gable_ends on Georgian and vernacular brick, party_walls on Victorian and Edwardian terraces). Gutters (Build round 8, 2026-11-16): each house style's `gutter` (housing_kit/gutters.py, trims_gutter_uk_01; export_regional.house_parts, regional_uk.gutter_kit): black cast iron on Georgian, Victorian, Edwardian and vernacular styles, black on a white fascia on inter-war and post-war ones, bare black on the 1970s ones, white uPVC on a white fascia on the 1980s ones, none on thatch; the downpipes go with it (cast iron with hoppers, or plastic) at the gutters' ends and party lines. External details (2026-11-16, BACKLOG ED1): window_heads/cills/climbers (wall details) and bargeboards/porch_alt/pent/conservatory (roof and porch details) per style. External details ED2-ED4 (2026-11-16): ridge_crest, chimney_pots, eaves_course, gable_panel; quoins, plaques, door_steps, tiled_path, boot_scraper, carriage_lamps, milk_bottles per style. Style review SR2/SR4/SR6 (2026-11-16, the user's showcase review): tile-hung Edwardian on a white roughcast ground floor, and uk_edwardian_tilehung_brick in Bedford Park's orange-red brick (its bay in the same brick since SR7); the inter-war rustic on a red-brown multi brick (brick_red_50s) under the listed kit's redder clay tile-hanging, and the tile-hung town cottage hung with it too, upper floor and gables alike; the 1930s bungalow under dark brown concrete plain tiles on a red plinth like its bay's brick; white boards over the 1970s estate house, white panels over the 1970s terrace; the 1970s panel house's windows all the short wide kind; a fully half-timbered upper floor on the Edwardian mock-Tudor; Georgian stucco with a white string course, eaves cornice and black plinth, and a columned porch where it stands back from the street (porch_alt). Style review SR7 (2026-11-17): bays in the house's ground wall (house_parts `bay_wall`: the style's, else its `wall`'s set; housing_kit/parts.py bays_uk_02_<wall> for white roughcast, pebbledash, the Bedford Park / 1980s orange, the 1980s buff, the 1950s red-brown, the Victorian polychrome and the 1980s banded red, bays_uk_01 for the rest), so uk_edwardian_tilehung_brick has its bay again; the Edwardian red brick toned towards the photos' orange-brown. Listed white weatherboard on the game's own walls (SR8, 2026-11-17, the user: \"better with in game timber assets\"): listed_wall_weatherboard_white (by_id_only, never in Build's pool) is vanilla's white clapboard wall set (walls_exterior_house_01_032, its window-shaped pieces on walls_exterior_house_06, its gable caps on walls_exterior_roofs_03), which design.style_spec puts in place of the listed maker's drawn walls_house_uk_01_weatherboard_white while its wall_set is \"vanilla\" (\"kit\": the drawn sheet). `soil_stack` (drains package, 2026-11-17): a house's soil stack, cast_iron / grey / black, or {kind, prefer: extension}. Roof overhang SR5 (2026-11-17, the user: \"a small roof overhang as in the pictures\"): `eaves_overhang` on the timber-frame and thatched styles (uk_vernacular_timber: tile; uk_vern_thatch: thatch; the listed kit's timber frames under plain tile and every listed thatch by design.style_spec): the roof's covering carried a little past the walls at the eaves and the gables the camera sees (housing_kit/overhangs.py, trims_overhang_uk_01; tbx._lay_overhangs), a gutter hung at the overhang's lip. Garages and lock-ups (garages package, 2026-11-17): uk_lockup_red / _buff / _concrete, chosen by export_regional.uk_lockups for building=garage / garages (red brick, buff brick on the 1960s-80s estates, precast concrete panels on council estates; felt or fibre-cement flat roofs, no windows, no chimney); Build cuts a lock-up row into bays, an up-and-over door each. Flats package (2026-11-17): a block of flats' style may carry `flats` {balcony: {kind: share}, juliet: {kind: share}, panel} (export_regional.flats_parts; balconies at the living rooms' windows on the camera-facing fronts, never over the street); uk_flats_edwardian is a purpose-built Edwardian block, shown on the showcase only. Blocks of flats, part 2 (flats2, 2026-11-17): a flats style's `flats` may also take `solid` (solid-fronted balconies), `deck` (deck access), `door` (a French or balcony door at each balcony and Juliet guard), `entrance` (the communal door), `roof` \"flat\" (where the LiDAR reads no pitch), `bands` \"every\" (the band course at every floor) and `green` (the block's garden type); `look_rules` give styles by a building's own evidence (look, era, certificate type, homes) before subtype_styles. Flatstyles package (2026-11-17): eight purpose-built flats styles by period (uk_flats_vic_mansion, _vic_model, _edw_cottage, _iw_council, _iw_moderne, _50s, _60s_system, _70s_vernacular), given to real blocks by `flats_by_period` (export_regional.flats_period_style); a style's `flat_roof` makes a block's roof flat (roof_plan). Tower package (2026-11-17): uk_council_tower is a 1960s-70s local-authority tower block (export_regional.council_towers: post-war and council-estate flats of 5 storeys or more, at their full height; a flat roof with the lift motor room on top, regional_uk.tower_roof). Flatart package (2026-11-17): a flats style's `flats` may also take `bay_tower` (canted / square bay towers on every storey of the street front), `turret` (a corner turret under a spire), `corner` (drum: a curved corner; wrap: Crittall corner windows), `stair_window` (a tall stair window over the communal entrance), and `deck` vic_gallery / iw_gallery (gallery access with iron railings / a brick parapet; regional_uk.flatart_kit, tbx._lay_flatart). Walkable balconies (walkbal, 2026-11-17): a style's flats \"walkable\": true lets people step out onto its balconies (Build pads the block's tbx one square S / E for the outer rail); merge_walkbal_palette.py --off turns it off on every style. Council slab blocks (slabtower package, 2026-11-18): uk_council_slab (cream precast bands, a near-black panel flank) and uk_council_slab_buff (buff brick, white floor bands), showcase only (by_id_only; export_regional.slab_entry); their `flats` \"recess\" sets balconies into the block (regional_uk.slab_recess_kit, tbx._slab_recess), \"recess_faces\" the fronts (S, E), \"canopy\" the roof edge's canopy. \"recess\" is offered on uk_council_tower and uk_flats_60s_system as a share of blocks (0 = off). Real outside stairs (stairs3, 2026-11-18): a deck or gallery style's flats \"stairs3\": true makes its walkways walkable and gives them a real stair (front_flight, central_iron, out_flight, tower_open, tower_brick by its \"stairs\" shares, else a door from the communal stair inside); merge_stairs3_palette.py --off turns it off on every style. The recessed balconies (recessbal package, 2026-11-19) are on the point tower (uk_council_tower, half its blocks, fronts in its precast panel) and the 1960s-70s system-built low-rise (uk_flats_60s_system, 4 blocks in 10, fronts in its sage spandrel panel): `flats` \"recess\" a share drawn by a hash of the block, \"recess_front\" the front's material, \"recess_faces\" SENW (a flat with its living room on the far side has its balcony there). The point tower's and the council slabs' balcony door is the lighter balcony_60s (recessart package, 2026-11-19: white frame, pale glass, sheet doors_balcony_uk_02); a recessed balcony whose style names no door has it too.",
   "palette": {
     "drop": [
       "clapboard",
@@ -12,7 +12,9 @@
       "trailer",
       "timber",
       "stucco",
-      "panel"
+      "panel",
+      "render",
+      "painted"
     ],
     "add": [
       {
@@ -46,7 +48,8 @@
         "caps": "walls_exterior_roofs_09_080",
         "caps_shallow": "walls_exterior_roofs_09_176",
         "caps_30": "walls_exterior_roofs_30_08_048",
-        "chimney": "fixtures_fireplaces_01_066"
+        "chimney": "fixtures_fireplaces_01_066",
+        "by_id_only": true
       },
       {
         "name": "buff_brick",
@@ -58,7 +61,7 @@
         "caps": "walls_exterior_roofs_07_024",
         "caps_shallow": "walls_exterior_roofs_07_072",
         "caps_30": "walls_exterior_roofs_30_07_000",
-        "chimney": "fixtures_fireplaces_01_069"
+        "chimney": "fixtures_fireplaces_01_070"
       },
       {
         "name": "cream",
@@ -70,7 +73,19 @@
         "caps": "walls_exterior_roofs_08_000",
         "caps_shallow": "walls_exterior_roofs_08_048",
         "caps_30": "walls_exterior_roofs_30_14_000",
-        "chimney": "fixtures_fireplaces_01_064"
+        "chimney": "fixtures_fireplaces_01_064",
+        "by_id_only": true
+      },
+      {
+        "name": "listed_wall_weatherboard_white",
+        "wall_set": "kit",
+        "like": "clapboard",
+        "wall": "walls_exterior_house_01_032",
+        "shaped": "walls_exterior_house_06_000",
+        "caps": "walls_exterior_roofs_03_024",
+        "caps_shallow": "walls_exterior_roofs_03_064",
+        "caps_30": "walls_exterior_roofs_30_03_000",
+        "by_id_only": true
       },
       {
         "name": "stone",
@@ -98,16 +113,69 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_069",
+        "chimney": "fixtures_fireplaces_01_070",
         "by_id_only": true,
-        "upper_wall": "walls_house_uk_02_boards_stained_70s",
+        "upper_wall": "walls_house_uk_02_weatherboard_white_70s",
         "porch": "canopy_flat",
         "plinth": "dpc_buff70",
         "upper_sides": "long",
         "garage": {
           "kit": "brick_buff_70s",
           "integral": true
-        }
+        },
+        "front_door": [
+          "hardwood_fanlight",
+          "white_upvc"
+        ],
+        "wide_windows": "stained_wide_70s",
+        "low_pitch": true,
+        "gutter": "black",
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "flat_60s": 0.2,
+          "upvc": 0.3
+        },
+        "conservatory": {
+          "upvc": 0.15
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            1
+          ],
+          "cowl": 0.4
+        },
+        "carriage_lamps": 0.45,
+        "alarm_box": {
+          "red": 0.08,
+          "yellow": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "meter_box": {
+          "elec": 0.25,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "mixed": 0.03
+        },
+        "garage_doors": {
+          "updown_brown": 0.25,
+          "updown_cathedral_blue": 0.15,
+          "updown_chevron": 0.15
+        },
+        "soil_stack": "grey"
       },
       {
         "name": "uk_estate_80s",
@@ -118,13 +186,13 @@
         "caps_shallow": "walls_house_uk_02_brick_orange_80s_066",
         "caps_30": "walls_house_uk_02_brick_orange_80s_074",
         "roof_from": "brick",
-        "roof_sheet": "roofs_uk_02_pantile_brown",
-        "roof_sheet_30": "roofs_30_uk_02_pantile_brown",
+        "roof_sheet": "roofs_uk_02_concrete_brown",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
         "window": "fixtures_windows_uk_02_008",
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_003",
         "by_id_only": true,
         "porch": "canopy_tiled",
         "bay": "e80",
@@ -132,7 +200,60 @@
         "garage": {
           "kit": "brick_orange_80s",
           "integral": true
-        }
+        },
+        "front_door": [
+          "white_upvc",
+          "hardwood_fanlight"
+        ],
+        "wide_windows": "upvc_wide_70s",
+        "gutter": "white_fascia",
+        "window_heads": "soldier_brown",
+        "cills": "brick_on_edge",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.25
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.5,
+            "red": 0.3,
+            "buff": 0.2
+          },
+          "n": [
+            1,
+            1
+          ],
+          "cowl": 0.3
+        },
+        "gable_panel": {
+          "tilehung_concrete": 0.35,
+          "mocktudor": 0.15
+        },
+        "carriage_lamps": 0.6,
+        "alarm_box": {
+          "white": 0.14,
+          "yellow": 0.1,
+          "red": 0.07,
+          "blue": 0.05
+        },
+        "meter_box": {
+          "pair": 0.6,
+          "elec": 0.15,
+          "gas_low": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.07,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "mixed": 0.04
+        },
+        "soil_stack": "black"
       },
       {
         "name": "uk_postwar_50s",
@@ -149,14 +270,68 @@
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_004",
         "by_id_only": true,
         "porch": "canopy_flat",
         "plinth": "dpc_red50",
         "garage": {
           "kit": "brick_red_50s",
           "integral": false
-        }
+        },
+        "front_door": [
+          "blue_edwardian",
+          "cream_victorian"
+        ],
+        "wide_windows": "crittall_wide",
+        "gutter": "black_fascia",
+        "window_heads": "lintel_concrete",
+        "cills": "concrete",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "flat_60s": 0.3,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.6,
+            "red": 0.3,
+            "buff": 0.1
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.3
+        },
+        "door_steps": "concrete1",
+        "carriage_lamps": 0.08,
+        "alarm_box": {
+          "bell": 0.04,
+          "red": 0.04,
+          "yellow": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.15,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.04,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "geranium": 0.04
+        },
+        "garage_doors": {
+          "sidehung_green": 0.25,
+          "sidehung_stained": 0.2,
+          "sidehung_cream": 0.12
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_interwar_30s",
@@ -173,12 +348,78 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_002",
         "by_id_only": true,
         "upper_wall": "walls_house_uk_02_pebbledash_cream",
         "porch": "porch_30s",
         "bay": "iw",
-        "plinth": "dpc_rededw"
+        "plinth": "dpc_rededw",
+        "front_door": [
+          "hardwood_fanlight",
+          "blue_edwardian"
+        ],
+        "hip": true,
+        "wall_trim": {
+          "band": "band_white"
+        },
+        "wide_windows": "casement_wide_30s",
+        "gutter": "black_fascia",
+        "window_heads": "tile_creasing",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.07,
+          "kinds": [
+            "rose",
+            "virginia"
+          ]
+        },
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "hood_curved": 0.2,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.25
+        },
+        "gable_panel": {
+          "tilehung_30s": 0.3,
+          "mocktudor": 0.2
+        },
+        "door_steps": "quarry1",
+        "carriage_lamps": 0.12,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.06,
+          "yellow": 0.05,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.06
+        },
+        "meter_side": 0.6,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.1,
+          "pastel": 0.08
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.04
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_edwardian",
@@ -195,12 +436,95 @@
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_002",
         "by_id_only": true,
         "upper_wall": "walls_house_uk_02_roughcast_white",
         "porch": "canopy_bracket",
         "bay": "edw",
-        "plinth": "plinth_rededw"
+        "plinth": "plinth_rededw",
+        "front_door": [
+          "blue_edwardian",
+          "green_victorian",
+          "cream_victorian"
+        ],
+        "wall_trim": {
+          "band": "band_white"
+        },
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "window_heads": "lintel_stone",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "scallop_white",
+        "porch_alt": {
+          "timber_gable": 0.3,
+          "upvc": 0.12
+        },
+        "pent": 0.45,
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.2
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.3,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.15
+        },
+        "gable_panel": {
+          "tilehung_edw": 0.3,
+          "mocktudor": 0.15
+        },
+        "door_steps": "quarry1",
+        "tiled_path": {
+          "rb": 0.35,
+          "rbc": 0.3
+        },
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.06,
+          "yellow": 0.06,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.06
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.03
+        },
+        "roof_moss": 0.25,
+        "soil_stack": {
+          "kind": "cast_iron",
+          "prefer": "extension"
+        },
+        "flats": {
+          "panel": true
+        }
       },
       {
         "like": "brick",
@@ -213,7 +537,7 @@
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_001",
         "name": "uk_victorian_terrace",
         "roof_sheet": "roofs_uk_01_slate",
         "roof_sheet_30": "roofs_30_uk_01_slate",
@@ -221,7 +545,95 @@
         "by_id_only": true,
         "porch": "canopy_bracket",
         "bay": "vic",
-        "plinth": "plinth_flemish"
+        "plinth": "plinth_flemish",
+        "front_door": [
+          "black_victorian",
+          "green_victorian",
+          "red_victorian"
+        ],
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "window_heads": {
+          "default": "segmental_red",
+          "detached": "lintel_stone"
+        },
+        "cills": "stone",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "fret_white",
+        "porch_alt": {
+          "timber_gable": 0.1,
+          "upvc": 0.15
+        },
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.5,
+          "dark": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "buff": 0.45,
+            "red": 0.45,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            4
+          ],
+          "cowl": 0.2
+        },
+        "eaves_course": {
+          "dentil_red": 0.35,
+          "corbel_red": 0.25
+        },
+        "plaques": {
+          "datestone_vic": 0.06,
+          "name": 0.05
+        },
+        "door_steps": "quarry2",
+        "tiled_path": {
+          "rb": 0.55,
+          "rbc": 0.2
+        },
+        "boot_scraper": 0.4,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.07,
+          "yellow": 0.07,
+          "blue": 0.03,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.05
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.08,
+          "mixed": 0.04
+        },
+        "roof_moss": 0.3,
+        "soil_stack": {
+          "kind": "cast_iron",
+          "prefer": "extension"
+        },
+        "flats": {
+          "panel": true
+        }
       },
       {
         "like": "brick",
@@ -234,14 +646,71 @@
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_001",
         "name": "uk_georgian_town",
         "roof_sheet": "roofs_uk_01_tile",
         "roof_sheet_30": "roofs_30_uk_01_tile",
         "window": "fixtures_windows_uk_01_000",
         "by_id_only": true,
         "porch": "doorcase",
-        "plinth": "plinth_flemish"
+        "plinth": "plinth_flemish",
+        "front_door": "hardwood_fanlight",
+        "steep": true,
+        "wall_trim": {
+          "cornice": "cornice_white"
+        },
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "gauged_red",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.2,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.4
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "eaves_course": {
+          "dentil_white": 0.5
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "roof_moss": 0.35,
+        "soil_stack": "cast_iron",
+        "flats": {
+          "panel": true
+        }
       },
       {
         "like": "brick",
@@ -254,7 +723,7 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_001",
         "name": "uk_vernacular_timber",
         "roof_sheet": "roofs_uk_01_tile",
         "roof_sheet_30": "roofs_30_uk_01_tile",
@@ -262,33 +731,127 @@
         "by_id_only": true,
         "upper_wall": "walls_house_uk_01_timber_white",
         "porch": "porch_timber",
-        "plinth": "plinth_flemish"
+        "plinth": "plinth_flemish",
+        "front_door": "oak_cottage",
+        "steep": true,
+        "gutter": "cast_iron",
+        "climbers": {
+          "share": 0.4,
+          "kinds": [
+            "rose",
+            "wisteria",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "plaques": {
+          "name": 0.2,
+          "firemark": 0.06
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.5,
+        "soil_stack": "cast_iron",
+        "eaves_overhang": "tile"
       },
       {
         "name": "uk_estate_80s_timber",
         "like": "brick",
         "wall": "walls_house_uk_02_brick_orange_80s_000",
         "shaped": "walls_house_uk_02_brick_orange_80s_016",
-        "caps": "walls_house_uk_02_brick_orange_80s_048",
-        "caps_shallow": "walls_house_uk_02_brick_orange_80s_066",
-        "caps_30": "walls_house_uk_02_brick_orange_80s_074",
+        "caps": "walls_house_uk_02_boards_stained_70s_048",
+        "caps_shallow": "walls_house_uk_02_boards_stained_70s_066",
+        "caps_30": "walls_house_uk_02_boards_stained_70s_074",
         "roof_from": "brick",
-        "roof_sheet": "roofs_uk_02_pantile_brown",
-        "roof_sheet_30": "roofs_30_uk_02_pantile_brown",
+        "roof_sheet": "roofs_uk_02_concrete_brown",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
         "window": "fixtures_windows_uk_02_010",
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_003",
         "by_id_only": true,
-        "upper_wall": "walls_house_uk_01_tile_hung",
         "porch": "canopy_tiled",
         "bay": "e80",
         "plinth": "dpc_orange80",
         "garage": {
           "kit": "brick_orange_80s",
           "integral": true
-        }
+        },
+        "front_door": "hardwood_fanlight",
+        "gutter": "white_fascia",
+        "window_heads": "soldier_brown",
+        "cills": "brick_on_edge",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.25
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.5,
+            "red": 0.3,
+            "buff": 0.2
+          },
+          "n": [
+            1,
+            1
+          ],
+          "cowl": 0.3
+        },
+        "carriage_lamps": 0.6,
+        "alarm_box": {
+          "white": 0.14,
+          "yellow": 0.1,
+          "red": 0.07,
+          "blue": 0.05
+        },
+        "meter_box": {
+          "pair": 0.6,
+          "elec": 0.15,
+          "gas_low": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.07,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "mixed": 0.04
+        },
+        "soil_stack": "black"
       },
       {
         "name": "uk_estate_70s_panel",
@@ -301,11 +864,11 @@
         "roof_from": "brick",
         "roof_sheet": "roofs_uk_02_concrete_brown",
         "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
-        "window": "fixtures_windows_uk_02_000",
+        "window": "fixtures_windows_uk_04_000",
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_069",
+        "chimney": false,
         "by_id_only": true,
         "upper_wall": "walls_house_uk_02_panel_white_70s",
         "porch": "canopy_flat",
@@ -314,7 +877,49 @@
         "garage": {
           "kit": "brick_buff_70s",
           "integral": true
-        }
+        },
+        "front_door": [
+          "hardwood_fanlight",
+          "white_upvc"
+        ],
+        "wide_windows": "stained_wide_70s",
+        "low_pitch": true,
+        "gutter": "black",
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "flat_60s": 0.2,
+          "upvc": 0.3
+        },
+        "conservatory": {
+          "upvc": 0.15
+        },
+        "carriage_lamps": 0.45,
+        "alarm_box": {
+          "red": 0.08,
+          "yellow": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "meter_box": {
+          "elec": 0.25,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "mixed": 0.03
+        },
+        "garage_doors": {
+          "updown_brown": 0.25,
+          "updown_cathedral_blue": 0.15,
+          "updown_chevron": 0.15
+        },
+        "soil_stack": "grey"
       },
       {
         "name": "uk_council_iw",
@@ -331,30 +936,142 @@
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_006",
         "by_id_only": true,
         "porch": "canopy_bracket",
-        "plinth": "dpc_iwc"
+        "plinth": "dpc_iwc",
+        "front_door": [
+          "green_victorian",
+          "cream_victorian",
+          "blue_edwardian"
+        ],
+        "hip": true,
+        "gutter": "black_fascia",
+        "window_heads": "soldier_red",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.04,
+          "kinds": [
+            "rose",
+            "virginia"
+          ]
+        },
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "brick_gable": 0.4,
+          "upvc": 0.15
+        },
+        "conservatory": {
+          "upvc": 0.06
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.25
+        },
+        "door_steps": "quarry1",
+        "alarm_box": {
+          "red": 0.03,
+          "yellow": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.08
+        },
+        "meter_side": 0.6,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.06,
+          "pastel": 0.04
+        },
+        "window_boxes": {
+          "geranium": 0.03
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_council_iw_rough",
         "like": "brick",
-        "wall": "walls_house_uk_02_roughcast_grey_000",
-        "shaped": "walls_house_uk_02_roughcast_grey_016",
-        "caps": "walls_house_uk_02_roughcast_grey_048",
-        "caps_shallow": "walls_house_uk_02_roughcast_grey_066",
-        "caps_30": "walls_house_uk_02_roughcast_grey_074",
+        "wall": "walls_house_uk_02_roughcast_white_000",
+        "shaped": "walls_house_uk_02_roughcast_white_016",
+        "caps": "walls_house_uk_02_roughcast_white_048",
+        "caps_shallow": "walls_house_uk_02_roughcast_white_066",
+        "caps_30": "walls_house_uk_02_roughcast_white_074",
         "roof_from": "brick",
         "roof_sheet": "roofs_uk_01_tile",
         "roof_sheet_30": "roofs_30_uk_01_tile",
         "window": "fixtures_windows_uk_03_000",
         "trim_from": "timber",
-        "grime": true,
+        "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_000",
         "by_id_only": true,
         "porch": "canopy_bracket",
-        "plinth": "dpc_iwc"
+        "plinth": "dpc_iwc",
+        "front_door": [
+          "green_victorian",
+          "cream_victorian",
+          "blue_edwardian"
+        ],
+        "hip": true,
+        "gutter": "black_fascia",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.04,
+          "kinds": [
+            "rose",
+            "virginia"
+          ]
+        },
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "brick_gable": 0.4,
+          "upvc": 0.15
+        },
+        "conservatory": {
+          "upvc": 0.06
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.25
+        },
+        "quoins": {
+          "brick": 0.2
+        },
+        "door_steps": "quarry1",
+        "alarm_box": {
+          "red": 0.03,
+          "yellow": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.08
+        },
+        "meter_side": 0.6,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.06,
+          "pastel": 0.04
+        },
+        "window_boxes": {
+          "geranium": 0.03
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_council_pw",
@@ -365,16 +1082,64 @@
         "caps_shallow": "walls_house_uk_02_brick_fletton_066",
         "caps_30": "walls_house_uk_02_brick_fletton_074",
         "roof_from": "brick",
-        "roof_sheet": "roofs_uk_02_concrete_grey",
-        "roof_sheet_30": "roofs_30_uk_02_concrete_grey",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
         "window": "fixtures_windows_uk_03_002",
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_007",
         "by_id_only": true,
         "porch": "canopy_flat",
-        "plinth": "dpc_fletton"
+        "plinth": "dpc_fletton",
+        "front_door": [
+          "blue_edwardian",
+          "cream_victorian"
+        ],
+        "hip": true,
+        "wide_windows": "crittall_wide",
+        "gutter": "black_fascia",
+        "window_heads": "lintel_concrete",
+        "cills": "concrete",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "flat_60s": 0.3,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.6,
+            "red": 0.3,
+            "buff": 0.1
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.3
+        },
+        "door_steps": "concrete1",
+        "alarm_box": {
+          "red": 0.02,
+          "yellow": 0.02
+        },
+        "meter_box": {
+          "gas_low": 0.15,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "geranium": 0.02
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_council_70s",
@@ -391,7 +1156,7 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": false,
         "by_id_only": true,
         "upper_wall": "walls_house_uk_02_weatherboard_white_70s",
         "upper_sides": "long",
@@ -400,7 +1165,45 @@
         "garage": {
           "kit": "brick_brown_70s",
           "integral": false
-        }
+        },
+        "front_door": [
+          "white_upvc",
+          "hardwood_fanlight"
+        ],
+        "wide_windows": "upvc_wide_70s",
+        "low_pitch": true,
+        "gutter": "black",
+        "cills": "concrete",
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "flat_60s": 0.2,
+          "upvc": 0.3
+        },
+        "conservatory": {
+          "upvc": 0.15
+        },
+        "carriage_lamps": 0.1,
+        "alarm_box": {
+          "red": 0.03,
+          "yellow": 0.03,
+          "white": 0.02
+        },
+        "meter_box": {
+          "elec": 0.3,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.03,
+          "pastel": 0.02
+        },
+        "garage_doors": {
+          "updown_georgian_green": 0.25,
+          "updown_cathedral_blue": 0.2
+        },
+        "soil_stack": "grey"
       },
       {
         "name": "uk_social_80s",
@@ -417,14 +1220,44 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_069",
+        "chimney": false,
         "by_id_only": true,
         "porch": "canopy_tiled",
         "plinth": "dpc_buff80",
         "garage": {
           "kit": "brick_buff_80s",
           "integral": false
-        }
+        },
+        "front_door": "white_upvc",
+        "gutter": "white_fascia",
+        "window_heads": "soldier_red",
+        "cills": "brick_on_edge",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.25
+        },
+        "gable_panel": {
+          "tilehung_concrete": 0.3
+        },
+        "carriage_lamps": 0.15,
+        "alarm_box": {
+          "white": 0.04,
+          "yellow": 0.04
+        },
+        "meter_box": {
+          "pair": 0.7,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.04,
+        "hanging_baskets": {
+          "red": 0.03,
+          "pastel": 0.02
+        },
+        "soil_stack": "black"
       },
       {
         "name": "uk_terrace_80s",
@@ -441,14 +1274,50 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": false,
         "by_id_only": true,
         "porch": "canopy_tiled",
         "plinth": "dpc_red80",
         "garage": {
           "kit": "brick_red_80s_band",
           "integral": false
-        }
+        },
+        "front_door": "hardwood_fanlight",
+        "gutter": "white_fascia",
+        "window_heads": "soldier_dark",
+        "cills": "brick_on_edge",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.25
+        },
+        "gable_panel": {
+          "tilehung_concrete": 0.25
+        },
+        "carriage_lamps": 0.5,
+        "alarm_box": {
+          "white": 0.14,
+          "yellow": 0.1,
+          "red": 0.07,
+          "blue": 0.05
+        },
+        "meter_box": {
+          "pair": 0.6,
+          "elec": 0.15,
+          "gas_low": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.07,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "mixed": 0.04
+        },
+        "soil_stack": "black"
       },
       {
         "name": "uk_terrace_80s_upvc",
@@ -465,14 +1334,51 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": false,
         "by_id_only": true,
         "porch": "canopy_tiled",
         "plinth": "dpc_red80",
         "garage": {
           "kit": "brick_red_80s_band",
           "integral": false
-        }
+        },
+        "front_door": "white_upvc",
+        "bay": "e80",
+        "gutter": "white_fascia",
+        "window_heads": "soldier_dark",
+        "cills": "brick_on_edge",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.25
+        },
+        "gable_panel": {
+          "tilehung_concrete": 0.25
+        },
+        "carriage_lamps": 0.5,
+        "alarm_box": {
+          "white": 0.14,
+          "yellow": 0.1,
+          "red": 0.07,
+          "blue": 0.05
+        },
+        "meter_box": {
+          "pair": 0.6,
+          "elec": 0.15,
+          "gas_low": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.07,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "mixed": 0.04
+        },
+        "soil_stack": "black"
       },
       {
         "name": "uk_bungalow_iw",
@@ -483,17 +1389,79 @@
         "caps_shallow": "walls_house_uk_02_pebbledash_cream_066",
         "caps_30": "walls_house_uk_02_pebbledash_cream_074",
         "roof_from": "brick",
-        "roof_sheet": "roofs_uk_01_tile",
-        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "roof_sheet": "roofs_uk_02_concrete_plain",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_plain",
         "window": "fixtures_windows_uk_02_004",
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_000",
         "by_id_only": true,
         "porch": "porch_30s",
         "bay": "iw",
-        "plinth": "dpc_iwc"
+        "plinth": "dpc_rededw",
+        "front_door": [
+          "hardwood_fanlight",
+          "blue_edwardian"
+        ],
+        "hip": true,
+        "wide_windows": "casement_wide_30s",
+        "gutter": "black_fascia",
+        "window_heads": "tile_creasing",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.07,
+          "kinds": [
+            "rose",
+            "virginia"
+          ]
+        },
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "hood_curved": 0.2,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.25
+        },
+        "gable_panel": {
+          "tilehung_30s": 0.2,
+          "mocktudor": 0.2
+        },
+        "door_steps": "quarry1",
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.06,
+          "yellow": 0.05,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.06
+        },
+        "meter_side": 0.6,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.1,
+          "pastel": 0.08
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.04
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_bungalow_pw",
@@ -510,10 +1478,57 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_000",
         "by_id_only": true,
         "porch": "canopy_flat",
-        "plinth": "dpc_fletton"
+        "plinth": "dpc_fletton",
+        "front_door": [
+          "blue_edwardian",
+          "cream_victorian"
+        ],
+        "wide_windows": "crittall_wide",
+        "gutter": "black_fascia",
+        "window_heads": "lintel_concrete",
+        "cills": "concrete",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "flat_60s": 0.3,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.6,
+            "red": 0.3,
+            "buff": 0.1
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.3
+        },
+        "door_steps": "concrete1",
+        "alarm_box": {
+          "red": 0.02,
+          "yellow": 0.02
+        },
+        "meter_box": {
+          "gas_low": 0.15,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "geranium": 0.02
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_bungalow_70s",
@@ -530,33 +1545,148 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_008",
         "by_id_only": true,
         "porch": "canopy_flat",
         "plinth": "dpc_brown70",
         "garage": {
           "kit": "brick_brown_70s",
           "integral": false
-        }
+        },
+        "front_door": [
+          "hardwood_fanlight",
+          "white_upvc"
+        ],
+        "wide_windows": "upvc_wide_70s",
+        "low_pitch": true,
+        "gutter": "black",
+        "cills": "concrete",
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "flat_60s": 0.2,
+          "upvc": 0.3
+        },
+        "conservatory": {
+          "upvc": 0.15
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            1
+          ],
+          "cowl": 0.4
+        },
+        "carriage_lamps": 0.5,
+        "alarm_box": {
+          "red": 0.08,
+          "yellow": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "meter_box": {
+          "elec": 0.25,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "mixed": 0.03
+        },
+        "garage_doors": {
+          "updown_georgian_green": 0.25,
+          "updown_cathedral_blue": 0.2
+        },
+        "soil_stack": "grey"
       },
       {
         "name": "uk_flats_pw",
         "like": "brick",
-        "wall": "walls_house_uk_02_brick_fletton_band_000",
-        "shaped": "walls_house_uk_02_brick_fletton_band_016",
-        "caps": "walls_house_uk_02_brick_fletton_band_048",
-        "caps_shallow": "walls_house_uk_02_brick_fletton_band_066",
-        "caps_30": "walls_house_uk_02_brick_fletton_band_074",
+        "wall": "walls_house_uk_02_brick_buff_pw_band_000",
+        "shaped": "walls_house_uk_02_brick_buff_pw_band_016",
+        "caps": "walls_house_uk_02_brick_buff_pw_band_048",
+        "caps_shallow": "walls_house_uk_02_brick_buff_pw_band_066",
+        "caps_30": "walls_house_uk_02_brick_buff_pw_band_074",
         "roof_from": "brick",
-        "roof_sheet": "roofs_uk_02_concrete_grey",
-        "roof_sheet_30": "roofs_30_uk_02_concrete_grey",
+        "roof_sheet": "roofs_uk_02_concrete_brown",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
         "window": "fixtures_windows_uk_03_002",
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_007",
         "by_id_only": true,
-        "plinth": "dpc_fletton"
+        "plinth": "dpc_buff70",
+        "front_door": [
+          "blue_edwardian",
+          "cream_victorian"
+        ],
+        "gutter": "black_fascia",
+        "window_heads": "lintel_concrete",
+        "cills": "concrete",
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.6,
+            "red": 0.3,
+            "buff": 0.1
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.3
+        },
+        "milk_bottles": 0.0,
+        "alarm_box": {
+          "red": 0.02,
+          "yellow": 0.02
+        },
+        "meter_box": {
+          "gas_low": 0.15,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "geranium": 0.02
+        },
+        "soil_stack": "cast_iron",
+        "flats": {
+          "solid": {
+            "pw_panel": 0.45,
+            "pw_brick": 0.2
+          },
+          "deck": {
+            "pw_deck": 0.15
+          },
+          "panel": true,
+          "door": "balcony_pw",
+          "entrance": "communal_glazed",
+          "roof": "flat",
+          "green": "drying_green",
+          "walkable": true,
+          "stairs3": true,
+          "stairs": {
+            "front_flight": 0.35,
+            "tower_open": 0.3,
+            "out_flight": 0.2
+          },
+          "deck_levels": 2
+        },
+        "porch": "canopy_flat",
+        "flat_tops": "roofs_flat_uk_01_000"
       },
       {
         "name": "uk_flats_80s",
@@ -573,9 +1703,41 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_069",
+        "chimney": false,
         "by_id_only": true,
-        "plinth": "dpc_buff80"
+        "plinth": "dpc_buff80",
+        "front_door": "white_upvc",
+        "gutter": "white_fascia",
+        "window_heads": "soldier_red",
+        "cills": "brick_on_edge",
+        "milk_bottles": 0.0,
+        "alarm_box": {
+          "white": 0.04,
+          "yellow": 0.04
+        },
+        "meter_box": {
+          "pair": 0.7,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.04,
+        "hanging_baskets": {
+          "red": 0.03,
+          "pastel": 0.02
+        },
+        "soil_stack": "black",
+        "flats": {
+          "balcony": {
+            "e80_white": 0.4
+          },
+          "juliet": {
+            "black": 0.3
+          },
+          "panel": true,
+          "door": "french_stained",
+          "green": "communal_green_80s",
+          "walkable": true
+        }
       },
       {
         "name": "uk_flats_80s_red",
@@ -592,9 +1754,41 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": false,
         "by_id_only": true,
-        "plinth": "dpc_red80"
+        "plinth": "dpc_red80",
+        "front_door": "white_upvc",
+        "gutter": "white_fascia",
+        "window_heads": "soldier_dark",
+        "cills": "brick_on_edge",
+        "milk_bottles": 0.0,
+        "alarm_box": {
+          "white": 0.04,
+          "yellow": 0.04
+        },
+        "meter_box": {
+          "pair": 0.7,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.04,
+        "hanging_baskets": {
+          "red": 0.03,
+          "pastel": 0.02
+        },
+        "soil_stack": "black",
+        "flats": {
+          "balcony": {
+            "e80_white": 0.4
+          },
+          "juliet": {
+            "black": 0.3
+          },
+          "panel": true,
+          "door": "french_upvc",
+          "green": "communal_green_80s",
+          "walkable": true
+        }
       },
       {
         "name": "uk_edwardian_tudor",
@@ -602,8 +1796,8 @@
         "wall": "walls_house_uk_02_brick_red_edw_000",
         "shaped": "walls_house_uk_02_brick_red_edw_016",
         "caps": "walls_house_uk_02_mocktudor_048",
-        "caps_shallow": "walls_house_uk_02_roughcast_white_066",
-        "caps_30": "walls_house_uk_02_roughcast_white_074",
+        "caps_shallow": "walls_house_uk_02_mocktudor_066",
+        "caps_30": "walls_house_uk_02_mocktudor_074",
         "roof_from": "brick",
         "roof_sheet": "roofs_uk_01_tile",
         "roof_sheet_30": "roofs_30_uk_01_tile",
@@ -611,12 +1805,83 @@
         "trim_from": "timber",
         "grime": true,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_002",
         "by_id_only": true,
-        "upper_wall": "walls_house_uk_02_roughcast_white",
+        "upper_wall": "walls_house_uk_02_mocktudor",
         "porch": "canopy_bracket",
         "bay": "edw",
-        "plinth": "plinth_rededw"
+        "plinth": "plinth_rededw",
+        "front_door": [
+          "blue_edwardian",
+          "green_victorian"
+        ],
+        "wall_trim": {
+          "band": "band_white"
+        },
+        "gutter": "cast_iron",
+        "window_heads": "lintel_stone",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "timber_gable": 0.3,
+          "upvc": 0.12
+        },
+        "pent": 0.3,
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.15
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.3,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.15
+        },
+        "door_steps": "quarry1",
+        "tiled_path": {
+          "rb": 0.35,
+          "rbc": 0.3
+        },
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.06,
+          "yellow": 0.06,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.06
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.03
+        },
+        "roof_moss": 0.25,
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_interwar_tudor",
@@ -624,8 +1889,8 @@
         "wall": "walls_house_uk_02_brick_red_edw_000",
         "shaped": "walls_house_uk_02_brick_red_edw_016",
         "caps": "walls_house_uk_02_mocktudor_048",
-        "caps_shallow": "walls_house_uk_02_pebbledash_cream_066",
-        "caps_30": "walls_house_uk_02_pebbledash_cream_074",
+        "caps_shallow": "walls_house_uk_02_mocktudor_066",
+        "caps_30": "walls_house_uk_02_mocktudor_074",
         "roof_from": "brick",
         "roof_sheet": "roofs_uk_01_tile",
         "roof_sheet_30": "roofs_30_uk_01_tile",
@@ -633,12 +1898,73 @@
         "trim_from": "timber",
         "grime": false,
         "shutters": false,
-        "chimney": "fixtures_fireplaces_01_064",
+        "chimney": "fixtures_chimneys_uk_01_002",
         "by_id_only": true,
         "upper_wall": "walls_house_uk_02_pebbledash_cream",
         "porch": "porch_30s",
         "bay": "iw",
-        "plinth": "dpc_rededw"
+        "plinth": "dpc_rededw",
+        "front_door": [
+          "blue_edwardian",
+          "green_victorian"
+        ],
+        "hip": true,
+        "wall_trim": {
+          "band": "band_white"
+        },
+        "gutter": "black_fascia",
+        "window_heads": "tile_creasing",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.07,
+          "kinds": [
+            "rose",
+            "virginia"
+          ]
+        },
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "hood_curved": 0.2,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.25
+        },
+        "door_steps": "quarry1",
+        "carriage_lamps": 0.12,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.06,
+          "yellow": 0.05,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.06
+        },
+        "meter_side": 0.6,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.1,
+          "pastel": 0.08
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.04
+        },
+        "soil_stack": "cast_iron"
       },
       {
         "name": "uk_superstore_brick",
@@ -756,7 +2082,8 @@
         "shutters": false,
         "chimney": false,
         "by_id_only": true,
-        "upper_wall": "walls_commercial_uk_01_barn_black_upper"
+        "upper_wall": "walls_commercial_uk_01_barn_black_upper",
+        "roof_moss": 0.6
       },
       {
         "name": "uk_shed_yorkshire",
@@ -830,6 +2157,3047 @@
         "chimney": false,
         "by_id_only": true,
         "upper_wall": "walls_commercial_uk_01_superstore_buff_upper"
+      },
+      {
+        "name": "uk_vern_flint",
+        "like": "brick",
+        "wall": "walls_house_uk_01_flint_000",
+        "shaped": "walls_house_uk_01_flint_016",
+        "caps": "walls_house_uk_01_flint_048",
+        "caps_shallow": "walls_house_uk_01_flint_066",
+        "caps_30": "walls_house_uk_01_flint_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_01_004",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_001",
+        "by_id_only": true,
+        "porch": "hood",
+        "front_door": "oak_cottage",
+        "steep": true,
+        "gutter": "cast_iron",
+        "window_heads": "segmental_red",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.35,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "quoins": {
+          "brick": 1.0
+        },
+        "plaques": {
+          "datestone": 0.12,
+          "name": 0.15,
+          "firemark": 0.05
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.5,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_vern_thatch",
+        "like": "brick",
+        "wall": "walls_house_uk_01_brick_painted_000",
+        "shaped": "walls_house_uk_01_brick_painted_016",
+        "caps": "walls_house_uk_01_brick_painted_048",
+        "caps_shallow": "walls_house_uk_01_brick_painted_066",
+        "caps_30": "walls_house_uk_01_brick_painted_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_thatch",
+        "roof_sheet_30": "roofs_30_uk_01_thatch",
+        "window": "fixtures_windows_uk_01_006",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_001",
+        "by_id_only": true,
+        "porch": "porch_timber",
+        "front_door": "oak_cottage",
+        "plinth": "plinth_black",
+        "steep": true,
+        "gutter": "none",
+        "climbers": {
+          "share": 0.4,
+          "kinds": [
+            "rose",
+            "wisteria",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "plaques": {
+          "name": 0.25,
+          "datestone": 0.06,
+          "firemark": 0.05
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "soil_stack": "none",
+        "eaves_overhang": "thatch"
+      },
+      {
+        "like": "brick",
+        "wall": "walls_house_uk_01_brick_flemish_000",
+        "shaped": "walls_house_uk_01_brick_flemish_016",
+        "caps": "walls_house_uk_01_brick_flemish_048",
+        "caps_shallow": "walls_house_uk_01_brick_flemish_066",
+        "caps_30": "walls_house_uk_01_brick_flemish_074",
+        "roof_from": "brick",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_001",
+        "name": "uk_vern_brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_01_004",
+        "by_id_only": true,
+        "porch": "hood",
+        "front_door": "oak_cottage",
+        "steep": true,
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "segmental_red",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.35,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "plaques": {
+          "datestone": 0.12,
+          "name": 0.15,
+          "firemark": 0.05
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.5,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_georgian_grey",
+        "like": "brick",
+        "wall": "walls_house_uk_01_brick_chequer_000",
+        "shaped": "walls_house_uk_01_brick_chequer_016",
+        "caps": "walls_house_uk_01_brick_chequer_048",
+        "caps_shallow": "walls_house_uk_01_brick_chequer_066",
+        "caps_30": "walls_house_uk_01_brick_chequer_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_001",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "plinth": "plinth_flemish",
+        "front_door": "hardwood_fanlight",
+        "steep": true,
+        "wall_trim": {
+          "cornice": "cornice_white"
+        },
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "gauged_red",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.2,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.4
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "eaves_course": {
+          "dentil_white": 0.5
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "roof_moss": 0.35,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_georgian_stucco",
+        "like": "brick",
+        "wall": "walls_house_uk_01_render_cream_000",
+        "shaped": "walls_house_uk_01_render_cream_016",
+        "caps": "walls_house_uk_01_render_cream_048",
+        "caps_shallow": "walls_house_uk_01_render_cream_066",
+        "caps_30": "walls_house_uk_01_render_cream_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_slate",
+        "roof_sheet_30": "roofs_30_uk_01_slate",
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "front_door": "hardwood_fanlight",
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "keystone_stone",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.15,
+          "kinds": [
+            "wisteria",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.5
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "quoins": {
+          "white": 0.5,
+          "stone": 0.2
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "wall_trim": {
+          "band": "band_white",
+          "cornice": "cornice_white",
+          "plinth": "plinth_black"
+        },
+        "porch_alt": {
+          "porch": 0.5
+        },
+        "roof_moss": 0.3,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_georgian_painted_white_bright",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_white_bright_plinth_000",
+        "shaped": "walls_house_uk_02_render_white_bright_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_white_bright",
+        "caps": "walls_house_uk_02_render_white_bright_048",
+        "caps_shallow": "walls_house_uk_02_render_white_bright_066",
+        "caps_30": "walls_house_uk_02_render_white_bright_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "front_door": [
+          "hardwood_fanlight",
+          "black_victorian",
+          "green_victorian"
+        ],
+        "wall_trim": {
+          "cornice": "cornice_white"
+        },
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "keystone_stone",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.15,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.4
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "quoins": {
+          "white": 0.35
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "roof_moss": 0.35,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_georgian_painted_pink",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_pink_plinth_000",
+        "shaped": "walls_house_uk_02_render_pink_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_pink",
+        "caps": "walls_house_uk_02_render_pink_048",
+        "caps_shallow": "walls_house_uk_02_render_pink_066",
+        "caps_30": "walls_house_uk_02_render_pink_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "front_door": [
+          "hardwood_fanlight",
+          "black_victorian",
+          "green_victorian"
+        ],
+        "wall_trim": {
+          "cornice": "cornice_white"
+        },
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "keystone_stone",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.15,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.4
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "quoins": {
+          "white": 0.35
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "roof_moss": 0.35,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_georgian_painted_ochre",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_ochre_plinth_000",
+        "shaped": "walls_house_uk_02_render_ochre_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_ochre",
+        "caps": "walls_house_uk_02_render_ochre_048",
+        "caps_shallow": "walls_house_uk_02_render_ochre_066",
+        "caps_30": "walls_house_uk_02_render_ochre_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "front_door": [
+          "hardwood_fanlight",
+          "black_victorian",
+          "green_victorian"
+        ],
+        "wall_trim": {
+          "cornice": "cornice_white"
+        },
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "keystone_stone",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.15,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.4
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "quoins": {
+          "white": 0.35
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "roof_moss": 0.35,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_georgian_painted_white_cool",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_white_cool_plinth_000",
+        "shaped": "walls_house_uk_02_render_white_cool_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_white_cool",
+        "caps": "walls_house_uk_02_render_white_cool_048",
+        "caps_shallow": "walls_house_uk_02_render_white_cool_066",
+        "caps_30": "walls_house_uk_02_render_white_cool_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "front_door": [
+          "hardwood_fanlight",
+          "black_victorian",
+          "green_victorian"
+        ],
+        "wall_trim": {
+          "cornice": "cornice_white"
+        },
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "keystone_stone",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.15,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.4
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "quoins": {
+          "white": 0.35
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "roof_moss": 0.35,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_georgian_painted_magnolia",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_magnolia_plinth_000",
+        "shaped": "walls_house_uk_02_render_magnolia_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_magnolia",
+        "caps": "walls_house_uk_02_render_magnolia_048",
+        "caps_shallow": "walls_house_uk_02_render_magnolia_066",
+        "caps_30": "walls_house_uk_02_render_magnolia_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "front_door": [
+          "hardwood_fanlight",
+          "black_victorian",
+          "green_victorian"
+        ],
+        "wall_trim": {
+          "cornice": "cornice_white"
+        },
+        "stacks": "gable_ends",
+        "gutter": "cast_iron",
+        "window_heads": "keystone_stone",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.15,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.4
+          },
+          "n": [
+            1,
+            3
+          ],
+          "cowl": 0.1
+        },
+        "quoins": {
+          "white": 0.35
+        },
+        "plaques": {
+          "firemark": 0.06
+        },
+        "door_steps": "stone2",
+        "boot_scraper": 0.5,
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.18,
+          "mixed": 0.06
+        },
+        "window_boxes_upper": true,
+        "roof_moss": 0.35,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_victorian_poly",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_poly_000",
+        "shaped": "walls_house_uk_02_brick_red_poly_016",
+        "caps": "walls_house_uk_02_brick_red_poly_048",
+        "caps_shallow": "walls_house_uk_02_brick_red_poly_066",
+        "caps_30": "walls_house_uk_02_brick_red_poly_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_01_002",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_005",
+        "by_id_only": true,
+        "porch": "canopy_bracket",
+        "bay": "vic",
+        "plinth": "plinth_flemish",
+        "front_door": [
+          "black_victorian",
+          "green_victorian",
+          "red_victorian"
+        ],
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "window_heads": {
+          "default": "segmental_poly",
+          "detached": "segmental_buff"
+        },
+        "cills": "stone",
+        "climbers": {
+          "share": 0.3,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "fret_white",
+        "porch_alt": {
+          "timber_gable": 0.1,
+          "upvc": 0.15
+        },
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.35
+        },
+        "chimney_pots": {
+          "colours": {
+            "buff": 0.45,
+            "red": 0.45,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            4
+          ],
+          "cowl": 0.2
+        },
+        "eaves_course": {
+          "dentil_buff": 0.35,
+          "corbel_buff": 0.2
+        },
+        "plaques": {
+          "datestone_vic": 0.06
+        },
+        "door_steps": "quarry2",
+        "tiled_path": {
+          "rb": 0.55,
+          "rbc": 0.2
+        },
+        "boot_scraper": 0.4,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.07,
+          "yellow": 0.07,
+          "blue": 0.03,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.05
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.08,
+          "mixed": 0.04
+        },
+        "roof_moss": 0.3,
+        "soil_stack": {
+          "kind": "cast_iron",
+          "prefer": "extension"
+        }
+      },
+      {
+        "name": "uk_victorian_flint",
+        "like": "brick",
+        "wall": "walls_house_uk_01_flint_000",
+        "shaped": "walls_house_uk_01_flint_016",
+        "caps": "walls_house_uk_01_flint_048",
+        "caps_shallow": "walls_house_uk_01_flint_066",
+        "caps_30": "walls_house_uk_01_flint_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_slate",
+        "roof_sheet_30": "roofs_30_uk_01_slate",
+        "window": "fixtures_windows_uk_01_002",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_001",
+        "by_id_only": true,
+        "porch": "canopy_bracket",
+        "front_door": [
+          "black_victorian",
+          "green_victorian"
+        ],
+        "gutter": "cast_iron",
+        "window_heads": "segmental_red",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.3,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "fret_white",
+        "porch_alt": {
+          "timber_gable": 0.1,
+          "upvc": 0.15
+        },
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.4
+        },
+        "chimney_pots": {
+          "colours": {
+            "buff": 0.45,
+            "red": 0.45,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.2
+        },
+        "eaves_course": {
+          "corbel_red": 0.3
+        },
+        "quoins": {
+          "brick": 1.0
+        },
+        "plaques": {
+          "datestone_vic": 0.15,
+          "name": 0.1
+        },
+        "door_steps": "stone1",
+        "tiled_path": {
+          "rb": 0.4,
+          "rbc": 0.15
+        },
+        "boot_scraper": 0.4,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.07,
+          "yellow": 0.07,
+          "blue": 0.03,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.05
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.08,
+          "mixed": 0.04
+        },
+        "roof_moss": 0.3,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_edwardian_tilehung",
+        "like": "brick",
+        "wall": "walls_house_uk_02_roughcast_white_000",
+        "shaped": "walls_house_uk_02_roughcast_white_016",
+        "caps": "walls_house_uk_02_tilehung_clay_edw_048",
+        "caps_shallow": "walls_house_uk_02_tilehung_clay_edw_066",
+        "caps_30": "walls_house_uk_02_tilehung_clay_edw_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_02_002",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_002",
+        "by_id_only": true,
+        "upper_wall": "walls_house_uk_02_tilehung_clay_edw",
+        "porch": "canopy_bracket",
+        "bay": "edw",
+        "plinth": "plinth_rededw",
+        "front_door": [
+          "blue_edwardian",
+          "green_victorian",
+          "cream_victorian"
+        ],
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "window_heads": "lintel_stone",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "scallop_white",
+        "porch_alt": {
+          "timber_gable": 0.3,
+          "upvc": 0.12
+        },
+        "pent": 0.45,
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.2
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.3,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.15
+        },
+        "door_steps": "quarry1",
+        "tiled_path": {
+          "rb": 0.35,
+          "rbc": 0.3
+        },
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.06,
+          "yellow": 0.06,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.06
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.03
+        },
+        "roof_moss": 0.25,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_edwardian_tilehung_brick",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_orange_80s_000",
+        "shaped": "walls_house_uk_02_brick_orange_80s_016",
+        "caps": "walls_house_uk_02_tilehung_clay_edw_048",
+        "caps_shallow": "walls_house_uk_02_tilehung_clay_edw_066",
+        "caps_30": "walls_house_uk_02_tilehung_clay_edw_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_02_002",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_003",
+        "by_id_only": true,
+        "upper_wall": "walls_house_uk_02_tilehung_clay_edw",
+        "porch": "canopy_bracket",
+        "plinth": "dpc_orange80",
+        "front_door": [
+          "blue_edwardian",
+          "green_victorian"
+        ],
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "window_heads": "lintel_stone",
+        "cills": "stone",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "scallop_white",
+        "porch_alt": {
+          "timber_gable": 0.3,
+          "upvc": 0.12
+        },
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.2
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.3,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.15
+        },
+        "door_steps": "quarry1",
+        "tiled_path": {
+          "rb": 0.35,
+          "rbc": 0.3
+        },
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.06,
+          "yellow": 0.06,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.06
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.03
+        },
+        "roof_moss": 0.25,
+        "bay": "edw",
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_edwardian_roughcast",
+        "like": "brick",
+        "wall": "walls_house_uk_02_roughcast_white_000",
+        "shaped": "walls_house_uk_02_roughcast_white_016",
+        "caps": "walls_house_uk_02_roughcast_white_048",
+        "caps_shallow": "walls_house_uk_02_roughcast_white_066",
+        "caps_30": "walls_house_uk_02_roughcast_white_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_01_004",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_002",
+        "by_id_only": true,
+        "porch": "canopy_bracket",
+        "plinth": "dpc_rededw",
+        "front_door": [
+          "green_victorian",
+          "blue_edwardian"
+        ],
+        "gutter": "cast_iron",
+        "window_heads": "lintel_painted",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "ivy",
+            "virginia",
+            "rose"
+          ]
+        },
+        "bargeboards": "scallop_white",
+        "porch_alt": {
+          "timber_gable": 0.3,
+          "upvc": 0.12
+        },
+        "conservatory": {
+          "victorian": 0.06,
+          "upvc": 0.06
+        },
+        "ridge_crest": {
+          "red": 0.15
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.3,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.15
+        },
+        "gable_panel": {
+          "tilehung_edw": 0.2,
+          "mocktudor": 0.2
+        },
+        "quoins": {
+          "brick": 0.3
+        },
+        "door_steps": "quarry1",
+        "tiled_path": {
+          "rb": 0.35,
+          "rbc": 0.3
+        },
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.06,
+          "yellow": 0.06,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.06
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.03
+        },
+        "roof_moss": 0.25,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_interwar_rustic",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_50s_000",
+        "shaped": "walls_house_uk_02_brick_red_50s_016",
+        "caps": "walls_house_uk_01_tile_hung_048",
+        "caps_shallow": "walls_house_uk_01_tile_hung_066",
+        "caps_30": "walls_house_uk_01_tile_hung_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_02_004",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_004",
+        "by_id_only": true,
+        "upper_wall": "walls_house_uk_01_tile_hung",
+        "porch": "porch_30s",
+        "bay": "iw",
+        "front_door": [
+          "hardwood_fanlight",
+          "green_victorian"
+        ],
+        "hip": true,
+        "wide_windows": "casement_wide_30s",
+        "gutter": "black_fascia",
+        "window_heads": "soldier_brown",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.07,
+          "kinds": [
+            "rose",
+            "virginia"
+          ]
+        },
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "hood_curved": 0.2,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.25
+        },
+        "door_steps": "quarry1",
+        "carriage_lamps": 0.12,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.06,
+          "yellow": 0.05,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.06
+        },
+        "meter_side": 0.6,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.1,
+          "pastel": 0.08
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.04
+        },
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_interwar_dash",
+        "like": "brick",
+        "wall": "walls_house_uk_02_pebbledash_cream_000",
+        "shaped": "walls_house_uk_02_pebbledash_cream_016",
+        "caps": "walls_house_uk_02_pebbledash_cream_048",
+        "caps_shallow": "walls_house_uk_02_pebbledash_cream_066",
+        "caps_30": "walls_house_uk_02_pebbledash_cream_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_02_004",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "porch_30s",
+        "bay": "iw",
+        "plinth": "dpc_rededw",
+        "front_door": "white_upvc",
+        "hip": true,
+        "wide_windows": "casement_wide_30s",
+        "gutter": "black_fascia",
+        "cills": "tile",
+        "climbers": {
+          "share": 0.04,
+          "kinds": [
+            "rose",
+            "virginia"
+          ]
+        },
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "hood_curved": 0.2,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.25
+        },
+        "gable_panel": {
+          "tilehung_30s": 0.3,
+          "mocktudor": 0.2
+        },
+        "door_steps": "quarry1",
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.06,
+          "yellow": 0.05,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.06
+        },
+        "meter_side": 0.6,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.1,
+          "pastel": 0.08
+        },
+        "window_boxes": {
+          "geranium": 0.05,
+          "mixed": 0.04
+        },
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_postwar_airey",
+        "like": "brick",
+        "wall": "walls_house_uk_02_concrete_airey_000",
+        "shaped": "walls_house_uk_02_concrete_airey_016",
+        "caps": "walls_house_uk_02_concrete_airey_048",
+        "caps_shallow": "walls_house_uk_02_concrete_airey_066",
+        "caps_30": "walls_house_uk_02_concrete_airey_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_plain",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_plain",
+        "window": "fixtures_windows_uk_02_006",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "front_door": [
+          "cream_victorian",
+          "blue_edwardian"
+        ],
+        "gutter": "black_fascia",
+        "cills": "concrete",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "flat_60s": 0.3,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.6,
+            "red": 0.3,
+            "buff": 0.1
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.3
+        },
+        "door_steps": "concrete1",
+        "alarm_box": {
+          "red": 0.02,
+          "yellow": 0.02
+        },
+        "meter_box": {
+          "gas_low": 0.15,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "geranium": 0.02
+        },
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_postwar_render",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_50s_000",
+        "shaped": "walls_house_uk_02_brick_red_50s_016",
+        "caps": "walls_house_uk_01_render_cream_048",
+        "caps_shallow": "walls_house_uk_01_render_cream_066",
+        "caps_30": "walls_house_uk_01_render_cream_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_plain",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_plain",
+        "window": "fixtures_windows_uk_03_002",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_004",
+        "by_id_only": true,
+        "upper_wall": "walls_house_uk_01_render_cream",
+        "porch": "canopy_flat",
+        "plinth": "dpc_red50",
+        "garage": {
+          "kit": "brick_red_50s",
+          "integral": false
+        },
+        "front_door": [
+          "blue_edwardian",
+          "cream_victorian"
+        ],
+        "gutter": "black_fascia",
+        "cills": "concrete",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "flat_60s": 0.3,
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.1
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.6,
+            "red": 0.3,
+            "buff": 0.1
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.3
+        },
+        "door_steps": "concrete1",
+        "alarm_box": {
+          "bell": 0.04,
+          "red": 0.04,
+          "yellow": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.15,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.04,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "geranium": 0.04
+        },
+        "garage_doors": {
+          "sidehung_green": 0.25,
+          "sidehung_stained": 0.2,
+          "sidehung_cream": 0.12
+        },
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_estate_70s_tilehung",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_buff_70s_000",
+        "shaped": "walls_house_uk_02_brick_buff_70s_016",
+        "caps": "walls_house_uk_02_tilehung_concrete_70s_048",
+        "caps_shallow": "walls_house_uk_02_tilehung_concrete_70s_066",
+        "caps_30": "walls_house_uk_02_tilehung_concrete_70s_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_brown",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
+        "window": "fixtures_windows_uk_02_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "upper_wall": "walls_house_uk_02_tilehung_concrete_70s",
+        "porch": "canopy_flat",
+        "plinth": "dpc_buff70",
+        "upper_sides": "long",
+        "garage": {
+          "kit": "brick_buff_70s",
+          "integral": true
+        },
+        "front_door": [
+          "hardwood_fanlight",
+          "white_upvc"
+        ],
+        "wide_windows": "stained_wide_70s",
+        "low_pitch": true,
+        "gutter": "black",
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "flat_60s": 0.2,
+          "upvc": 0.3
+        },
+        "conservatory": {
+          "upvc": 0.15
+        },
+        "carriage_lamps": 0.45,
+        "alarm_box": {
+          "red": 0.08,
+          "yellow": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "meter_box": {
+          "elec": 0.25,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "mixed": 0.03
+        },
+        "garage_doors": {
+          "updown_brown": 0.25,
+          "updown_cathedral_blue": 0.15,
+          "updown_chevron": 0.15
+        },
+        "soil_stack": "grey"
+      },
+      {
+        "name": "uk_terrace_70s",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_brown_70s_000",
+        "shaped": "walls_house_uk_02_brick_brown_70s_016",
+        "caps": "walls_house_uk_02_brick_brown_70s_048",
+        "caps_shallow": "walls_house_uk_02_brick_brown_70s_066",
+        "caps_30": "walls_house_uk_02_brick_brown_70s_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_grey",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_grey",
+        "window": "fixtures_windows_uk_02_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "upper_wall": "walls_house_uk_02_panel_white_70s",
+        "porch": "canopy_flat",
+        "plinth": "dpc_brown70",
+        "upper_sides": "long",
+        "garage": {
+          "kit": "brick_brown_70s",
+          "integral": false
+        },
+        "front_door": [
+          "hardwood_fanlight",
+          "white_upvc"
+        ],
+        "wide_windows": "upvc_wide_70s",
+        "low_pitch": true,
+        "gutter": "black",
+        "bargeboards": "plain_black",
+        "porch_alt": {
+          "flat_60s": 0.2,
+          "upvc": 0.3
+        },
+        "conservatory": {
+          "upvc": 0.15
+        },
+        "carriage_lamps": 0.35,
+        "alarm_box": {
+          "red": 0.08,
+          "yellow": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "meter_box": {
+          "elec": 0.25,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.05,
+          "pastel": 0.03
+        },
+        "window_boxes": {
+          "mixed": 0.03
+        },
+        "garage_doors": {
+          "updown_georgian_green": 0.25,
+          "updown_cathedral_blue": 0.2
+        },
+        "soil_stack": "grey"
+      },
+      {
+        "name": "uk_estate_80s_georgian",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_80s_string_000",
+        "shaped": "walls_house_uk_02_brick_red_80s_string_016",
+        "caps": "walls_house_uk_02_brick_red_80s_string_048",
+        "caps_shallow": "walls_house_uk_02_brick_red_80s_string_066",
+        "caps_30": "walls_house_uk_02_brick_red_80s_string_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_brown",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
+        "window": "fixtures_windows_uk_03_006",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_002",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "plinth": "dpc_red80",
+        "garage": {
+          "kit": "brick_orange_80s",
+          "integral": true
+        },
+        "front_door": [
+          "black_victorian",
+          "hardwood_fanlight"
+        ],
+        "wall_trim": {
+          "band": "band_white",
+          "cornice": "cornice_white"
+        },
+        "gutter": "white_fascia",
+        "window_heads": "keystone_stone",
+        "cills": "painted",
+        "bargeboards": "plain_white",
+        "conservatory": {
+          "upvc": 0.25
+        },
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.5,
+            "red": 0.3,
+            "buff": 0.2
+          },
+          "n": [
+            1,
+            1
+          ],
+          "cowl": 0.3
+        },
+        "carriage_lamps": 0.8,
+        "alarm_box": {
+          "white": 0.14,
+          "yellow": 0.1,
+          "red": 0.07,
+          "blue": 0.05
+        },
+        "meter_box": {
+          "pair": 0.6,
+          "elec": 0.15,
+          "gas_low": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.07,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "geranium": 0.06,
+          "mixed": 0.04
+        },
+        "soil_stack": "black"
+      },
+      {
+        "name": "uk_estate_80s_render",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_buff_80s_000",
+        "shaped": "walls_house_uk_02_brick_buff_80s_016",
+        "caps": "walls_house_uk_01_render_cream_048",
+        "caps_shallow": "walls_house_uk_01_render_cream_066",
+        "caps_30": "walls_house_uk_01_render_cream_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_pantile_brown",
+        "roof_sheet_30": "roofs_30_uk_02_pantile_brown",
+        "window": "fixtures_windows_uk_02_010",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "upper_wall": "walls_house_uk_01_render_cream",
+        "porch": "canopy_tiled",
+        "bay": "e80",
+        "plinth": "dpc_buff80",
+        "garage": {
+          "kit": "brick_buff_80s",
+          "integral": true
+        },
+        "front_door": "white_upvc",
+        "gutter": "white_fascia",
+        "bargeboards": "plain_white",
+        "porch_alt": {
+          "upvc": 0.2
+        },
+        "conservatory": {
+          "upvc": 0.25
+        },
+        "carriage_lamps": 0.6,
+        "alarm_box": {
+          "white": 0.14,
+          "yellow": 0.1,
+          "red": 0.07,
+          "blue": 0.05
+        },
+        "meter_box": {
+          "pair": 0.6,
+          "elec": 0.15,
+          "gas_low": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.07,
+          "pastel": 0.05
+        },
+        "window_boxes": {
+          "mixed": 0.04
+        },
+        "soil_stack": "black"
+      },
+      {
+        "name": "uk_town_cottage_white_bright",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_white_bright_plinth_000",
+        "shaped": "walls_house_uk_02_render_white_bright_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_white_bright",
+        "caps": "walls_house_uk_02_render_white_bright_048",
+        "caps_shallow": "walls_house_uk_02_render_white_bright_066",
+        "caps_30": "walls_house_uk_02_render_white_bright_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_004",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "front_door": [
+          "cream_victorian",
+          "green_victorian",
+          "black_victorian",
+          "oak_cottage"
+        ],
+        "gutter": "cast_iron",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "quoins": {
+          "white": 0.08,
+          "brick": 0.06
+        },
+        "plaques": {
+          "name": 0.12,
+          "datestone": 0.05,
+          "firemark": 0.04
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.4,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_town_cottage_pink",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_pink_plinth_000",
+        "shaped": "walls_house_uk_02_render_pink_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_pink",
+        "caps": "walls_house_uk_02_render_pink_048",
+        "caps_shallow": "walls_house_uk_02_render_pink_066",
+        "caps_30": "walls_house_uk_02_render_pink_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_004",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "front_door": [
+          "cream_victorian",
+          "green_victorian",
+          "black_victorian",
+          "oak_cottage"
+        ],
+        "gutter": "cast_iron",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "quoins": {
+          "white": 0.08,
+          "brick": 0.06
+        },
+        "plaques": {
+          "name": 0.12,
+          "datestone": 0.05,
+          "firemark": 0.04
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.4,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_town_cottage_magnolia",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_magnolia_plinth_000",
+        "shaped": "walls_house_uk_02_render_magnolia_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_magnolia",
+        "caps": "walls_house_uk_02_render_magnolia_048",
+        "caps_shallow": "walls_house_uk_02_render_magnolia_066",
+        "caps_30": "walls_house_uk_02_render_magnolia_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "front_door": [
+          "cream_victorian",
+          "green_victorian",
+          "black_victorian",
+          "oak_cottage"
+        ],
+        "gutter": "cast_iron",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "quoins": {
+          "white": 0.08,
+          "brick": 0.06
+        },
+        "plaques": {
+          "name": 0.12,
+          "datestone": 0.05,
+          "firemark": 0.04
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.4,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_town_cottage_ochre",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_ochre_plinth_000",
+        "shaped": "walls_house_uk_02_render_ochre_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_ochre",
+        "caps": "walls_house_uk_02_render_ochre_048",
+        "caps_shallow": "walls_house_uk_02_render_ochre_066",
+        "caps_30": "walls_house_uk_02_render_ochre_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_004",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "front_door": [
+          "cream_victorian",
+          "green_victorian",
+          "black_victorian",
+          "oak_cottage"
+        ],
+        "gutter": "cast_iron",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "quoins": {
+          "white": 0.08,
+          "brick": 0.06
+        },
+        "plaques": {
+          "name": 0.12,
+          "datestone": 0.05,
+          "firemark": 0.04
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.4,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_town_cottage_white_cool",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_white_cool_plinth_000",
+        "shaped": "walls_house_uk_02_render_white_cool_plinth_016",
+        "upper_wall": "walls_house_uk_02_render_white_cool",
+        "caps": "walls_house_uk_02_render_white_cool_048",
+        "caps_shallow": "walls_house_uk_02_render_white_cool_066",
+        "caps_30": "walls_house_uk_02_render_white_cool_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_004",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "front_door": [
+          "cream_victorian",
+          "green_victorian",
+          "black_victorian",
+          "oak_cottage"
+        ],
+        "gutter": "cast_iron",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "quoins": {
+          "white": 0.08,
+          "brick": 0.06
+        },
+        "plaques": {
+          "name": 0.12,
+          "datestone": 0.05,
+          "firemark": 0.04
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.4,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_town_cottage_white_bright_tilehung",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_white_bright_plinth_000",
+        "shaped": "walls_house_uk_02_render_white_bright_plinth_016",
+        "upper_wall": "walls_house_uk_01_tile_hung",
+        "caps": "walls_house_uk_01_tile_hung_048",
+        "caps_shallow": "walls_house_uk_01_tile_hung_066",
+        "caps_30": "walls_house_uk_01_tile_hung_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "steep": true,
+        "window": "fixtures_windows_uk_01_004",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_000",
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "front_door": [
+          "cream_victorian",
+          "green_victorian",
+          "black_victorian",
+          "oak_cottage"
+        ],
+        "gutter": "cast_iron",
+        "cills": "painted",
+        "climbers": {
+          "share": 0.25,
+          "kinds": [
+            "wisteria",
+            "rose",
+            "ivy"
+          ]
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.7,
+            "buff": 0.3
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.15
+        },
+        "quoins": {
+          "white": 0.08,
+          "brick": 0.06
+        },
+        "plaques": {
+          "name": 0.12,
+          "datestone": 0.05,
+          "firemark": 0.04
+        },
+        "door_steps": "stone1",
+        "boot_scraper": 0.2,
+        "alarm_box": {
+          "bell": 0.05,
+          "red": 0.04,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.03
+        },
+        "meter_side": 0.8,
+        "satellite": 0.02,
+        "satellite_chimney": 0.6,
+        "hanging_baskets": {
+          "red": 0.18,
+          "pastel": 0.14
+        },
+        "window_boxes": {
+          "geranium": 0.15,
+          "mixed": 0.08
+        },
+        "roof_moss": 0.4,
+        "soil_stack": "cast_iron"
+      },
+      {
+        "name": "uk_lockup_red",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_50s_000",
+        "shaped": "walls_house_uk_02_brick_red_50s_016",
+        "caps": "walls_house_uk_02_brick_red_50s_048",
+        "caps_shallow": "walls_house_uk_02_brick_red_50s_066",
+        "caps_30": "walls_house_uk_02_brick_red_50s_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_plain",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_plain",
+        "flat_tops": "floors_exterior_street_01_016",
+        "window": "fixtures_windows_uk_02_010",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true
+      },
+      {
+        "name": "uk_lockup_buff",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_buff_70s_000",
+        "shaped": "walls_house_uk_02_brick_buff_70s_016",
+        "caps": "walls_house_uk_02_brick_buff_70s_048",
+        "caps_shallow": "walls_house_uk_02_brick_buff_70s_066",
+        "caps_30": "walls_house_uk_02_brick_buff_70s_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_brown",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
+        "flat_tops": "floors_exterior_street_01_016",
+        "window": "fixtures_windows_uk_02_010",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true
+      },
+      {
+        "name": "uk_lockup_concrete",
+        "like": "brick",
+        "wall": "walls_house_uk_02_concrete_panel_garage_000",
+        "shaped": "walls_house_uk_02_concrete_panel_garage_016",
+        "caps": "walls_house_uk_02_concrete_panel_garage_048",
+        "caps_shallow": "walls_house_uk_02_concrete_panel_garage_066",
+        "caps_30": "walls_house_uk_02_concrete_panel_garage_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_03_fibre_cement",
+        "roof_sheet_30": "roofs_30_uk_03_fibre_cement",
+        "window": "fixtures_windows_uk_02_010",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true
+      },
+      {
+        "name": "uk_flats_edwardian",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_edw_000",
+        "shaped": "walls_house_uk_02_brick_red_edw_016",
+        "caps": "walls_house_uk_02_brick_red_edw_048",
+        "caps_shallow": "walls_house_uk_02_brick_red_edw_066",
+        "caps_30": "walls_house_uk_02_brick_red_edw_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_slate",
+        "roof_sheet_30": "roofs_30_uk_01_slate",
+        "window": "fixtures_windows_uk_02_002",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_002",
+        "by_id_only": true,
+        "porch": "canopy_bracket",
+        "plinth": "plinth_rededw",
+        "front_door": [
+          "black_victorian",
+          "green_victorian"
+        ],
+        "wall_trim": {
+          "band": "band_white"
+        },
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "window_heads": "lintel_stone",
+        "cills": "stone",
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.3,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.15
+        },
+        "milk_bottles": 0.0,
+        "alarm_box": {
+          "bell": 0.04,
+          "red": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.06
+        },
+        "meter_side": 0.7,
+        "soil_stack": "cast_iron",
+        "flats": {
+          "balcony": {
+            "period_iron": 1.0
+          },
+          "panel": true,
+          "door": "french_timber",
+          "bands": "every",
+          "green": "communal_green",
+          "walkable": true
+        }
+      },
+      {
+        "name": "uk_flats_vic_mansion",
+        "like": "brick",
+        "wall": "walls_house_uk_01_brick_flemish_000",
+        "shaped": "walls_house_uk_01_brick_flemish_016",
+        "caps": "walls_house_uk_01_brick_flemish_048",
+        "caps_shallow": "walls_house_uk_01_brick_flemish_066",
+        "caps_30": "walls_house_uk_01_brick_flemish_074",
+        "roof_from": "brick",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_001",
+        "roof_sheet": "roofs_uk_01_slate",
+        "roof_sheet_30": "roofs_30_uk_01_slate",
+        "window": "fixtures_windows_uk_01_002",
+        "by_id_only": true,
+        "porch": "doorcase",
+        "plinth": "plinth_flemish",
+        "front_door": [
+          "black_victorian",
+          "green_victorian"
+        ],
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "window_heads": "keystone_white",
+        "cills": "stone",
+        "ridge_crest": {
+          "red": 0.4
+        },
+        "chimney_pots": {
+          "colours": {
+            "buff": 0.5,
+            "red": 0.4,
+            "grey": 0.1
+          },
+          "n": [
+            3,
+            4
+          ],
+          "cowl": 0.2
+        },
+        "door_steps": "quarry2",
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.07,
+          "yellow": 0.07,
+          "blue": 0.03,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.05
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "soil_stack": {
+          "kind": "cast_iron",
+          "prefer": "extension"
+        },
+        "wall_trim": {
+          "band": "band_white",
+          "cornice": "cornice_white"
+        },
+        "steep": true,
+        "flats": {
+          "balcony": {
+            "period_iron": 0.8
+          },
+          "panel": true,
+          "bay_tower": {
+            "canted": 0.7,
+            "square": 0.3
+          },
+          "turret": true,
+          "walkable": true
+        }
+      },
+      {
+        "name": "uk_flats_vic_model",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_stock_vic_000",
+        "shaped": "walls_house_uk_02_brick_stock_vic_016",
+        "caps": "walls_house_uk_02_brick_stock_vic_048",
+        "caps_shallow": "walls_house_uk_02_brick_stock_vic_066",
+        "caps_30": "walls_house_uk_02_brick_stock_vic_074",
+        "roof_from": "brick",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_001",
+        "roof_sheet": "roofs_uk_01_slate",
+        "roof_sheet_30": "roofs_30_uk_01_slate",
+        "window": "fixtures_windows_uk_01_002",
+        "by_id_only": true,
+        "front_door": [
+          "black_victorian",
+          "green_victorian"
+        ],
+        "stacks": "party_walls",
+        "gutter": "cast_iron",
+        "cills": "stone",
+        "chimney_pots": {
+          "colours": {
+            "buff": 0.4,
+            "red": 0.5,
+            "grey": 0.1
+          },
+          "n": [
+            3,
+            4
+          ],
+          "cowl": 0.25
+        },
+        "door_steps": "stone2",
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.07,
+          "yellow": 0.07,
+          "blue": 0.03,
+          "white": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.05
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "soil_stack": {
+          "kind": "cast_iron",
+          "prefer": "extension"
+        },
+        "hip": true,
+        "flats": {
+          "panel": true,
+          "deck": {
+            "vic_gallery": 0.7
+          },
+          "stairs3": true,
+          "stairs": {
+            "central_iron": 0.7,
+            "tower_brick": 0.3
+          },
+          "deck_levels": 2
+        }
+      },
+      {
+        "name": "uk_flats_edw_cottage",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_edw_000",
+        "shaped": "walls_house_uk_02_brick_red_edw_016",
+        "caps": "walls_house_uk_02_brick_red_edw_048",
+        "caps_shallow": "walls_house_uk_02_brick_red_edw_066",
+        "caps_30": "walls_house_uk_02_brick_red_edw_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_03_000",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_002",
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "plinth": "dpc_rededw",
+        "front_door": [
+          "green_victorian",
+          "blue_edwardian",
+          "cream_victorian"
+        ],
+        "gutter": "cast_iron",
+        "window_heads": "lintel_painted",
+        "cills": "tile",
+        "bargeboards": "plain_white",
+        "ridge_crest": {
+          "red": 0.15
+        },
+        "chimney_pots": {
+          "colours": {
+            "red": 0.6,
+            "buff": 0.3,
+            "grey": 0.1
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.15
+        },
+        "door_steps": "quarry1",
+        "alarm_box": {
+          "bell": 0.06,
+          "red": 0.06,
+          "yellow": 0.06,
+          "white": 0.04
+        },
+        "meter_box": {
+          "gas_low": 0.06
+        },
+        "meter_side": 0.7,
+        "satellite": 0.03,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "soil_stack": "cast_iron",
+        "upper_wall": "walls_house_uk_02_roughcast_white",
+        "steep": true,
+        "flats": {
+          "panel": true
+        }
+      },
+      {
+        "name": "uk_flats_iw_council",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_iwc_000",
+        "shaped": "walls_house_uk_02_brick_red_iwc_016",
+        "caps": "walls_house_uk_02_brick_red_iwc_048",
+        "caps_shallow": "walls_house_uk_02_brick_red_iwc_066",
+        "caps_30": "walls_house_uk_02_brick_red_iwc_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_01_tile",
+        "roof_sheet_30": "roofs_30_uk_01_tile",
+        "window": "fixtures_windows_uk_01_000",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_006",
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "plinth": "dpc_iwc",
+        "front_door": [
+          "green_victorian",
+          "cream_victorian"
+        ],
+        "hip": true,
+        "gutter": "black_fascia",
+        "window_heads": "soldier_red",
+        "cills": "tile",
+        "chimney_pots": {
+          "colours": {
+            "red": 0.5,
+            "buff": 0.2,
+            "grey": 0.3
+          },
+          "n": [
+            2,
+            3
+          ],
+          "cowl": 0.25
+        },
+        "door_steps": "quarry1",
+        "alarm_box": {
+          "red": 0.03,
+          "yellow": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.1,
+          "elec": 0.08
+        },
+        "meter_side": 0.6,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.06,
+          "pastel": 0.04
+        },
+        "soil_stack": "cast_iron",
+        "flats": {
+          "balcony": {
+            "iw_cream": 0.4
+          },
+          "panel": true,
+          "deck": {
+            "iw_gallery": 0.4
+          },
+          "walkable": true,
+          "stairs3": true,
+          "stairs": {
+            "tower_brick": 0.6,
+            "out_flight": 0.25
+          },
+          "deck_levels": 2
+        }
+      },
+      {
+        "name": "uk_flats_iw_moderne",
+        "like": "brick",
+        "wall": "walls_house_uk_02_render_white_incised_000",
+        "shaped": "walls_house_uk_02_render_white_incised_016",
+        "caps": "walls_house_uk_02_render_white_incised_048",
+        "caps_shallow": "walls_house_uk_02_render_white_incised_066",
+        "caps_30": "walls_house_uk_02_render_white_incised_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_grey",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_grey",
+        "window": "fixtures_windows_uk_02_006",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "front_door": [
+          "hardwood_fanlight",
+          "cream_victorian"
+        ],
+        "wall_trim": {
+          "parapet": "parapet_white"
+        },
+        "cills": "painted",
+        "alarm_box": {
+          "bell": 0.08,
+          "red": 0.08,
+          "white": 0.06,
+          "blue": 0.04
+        },
+        "satellite": 0.01,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.07
+        },
+        "soil_stack": "cast_iron",
+        "flat_roof": true,
+        "flat_tops": "floors_exterior_street_01_016",
+        "wide_windows": "crittall_wide",
+        "flats": {
+          "balcony": {
+            "moderne": 0.8
+          },
+          "panel": true,
+          "corner": {
+            "drum": 0.6,
+            "wrap": 0.4
+          },
+          "walkable": true
+        }
+      },
+      {
+        "name": "uk_flats_50s",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_red_50s_000",
+        "shaped": "walls_house_uk_02_brick_red_50s_016",
+        "caps": "walls_house_uk_02_brick_red_50s_048",
+        "caps_shallow": "walls_house_uk_02_brick_red_50s_066",
+        "caps_30": "walls_house_uk_02_brick_red_50s_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_plain",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_plain",
+        "window": "fixtures_windows_uk_02_006",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": "fixtures_chimneys_uk_01_004",
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "plinth": "dpc_red50",
+        "front_door": [
+          "blue_edwardian",
+          "cream_victorian"
+        ],
+        "wide_windows": "crittall_wide",
+        "gutter": "black_fascia",
+        "window_heads": "lintel_concrete",
+        "cills": "concrete",
+        "chimney_pots": {
+          "colours": {
+            "grey": 0.6,
+            "red": 0.3,
+            "buff": 0.1
+          },
+          "n": [
+            1,
+            2
+          ],
+          "cowl": 0.3
+        },
+        "door_steps": "concrete1",
+        "alarm_box": {
+          "bell": 0.04,
+          "red": 0.04,
+          "yellow": 0.03
+        },
+        "meter_box": {
+          "gas_low": 0.15,
+          "elec": 0.1
+        },
+        "meter_side": 0.6,
+        "satellite": 0.04,
+        "hanging_baskets": {
+          "red": 0.08,
+          "pastel": 0.05
+        },
+        "soil_stack": "cast_iron",
+        "low_pitch": true,
+        "hip": true,
+        "flats": {
+          "balcony": {
+            "festival": 0.7
+          },
+          "panel": true,
+          "stair_window": true,
+          "walkable": true
+        }
+      },
+      {
+        "name": "uk_flats_60s_system",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_buff_spandrel_60s_000",
+        "shaped": "walls_house_uk_02_brick_buff_spandrel_60s_016",
+        "caps": "walls_house_uk_02_brick_buff_spandrel_60s_048",
+        "caps_shallow": "walls_house_uk_02_brick_buff_spandrel_60s_066",
+        "caps_30": "walls_house_uk_02_brick_buff_spandrel_60s_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_grey",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_grey",
+        "window": "fixtures_windows_uk_03_004",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "front_door": [
+          "white_upvc",
+          "hardwood_fanlight"
+        ],
+        "wide_windows": "upvc_wide_70s",
+        "cills": "concrete",
+        "alarm_box": {
+          "red": 0.03,
+          "yellow": 0.03,
+          "white": 0.02
+        },
+        "meter_box": {
+          "elec": 0.3,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.03,
+          "pastel": 0.02
+        },
+        "soil_stack": "grey",
+        "flat_roof": true,
+        "flat_tops": "floors_exterior_street_01_016",
+        "flats": {
+          "balcony": {
+            "festival": 0.7
+          },
+          "panel": true,
+          "walkable": true,
+          "recess": 0.4,
+          "recess_front": "spandrel",
+          "recess_faces": "SENW"
+        },
+        "wall_trim": {
+          "cornice": "cornice_white"
+        }
+      },
+      {
+        "name": "uk_flats_70s_vernacular",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_brown_70s_000",
+        "shaped": "walls_house_uk_02_brick_brown_70s_016",
+        "caps": "walls_house_uk_02_tilehung_dark_70s_048",
+        "caps_shallow": "walls_house_uk_02_tilehung_dark_70s_066",
+        "caps_30": "walls_house_uk_02_tilehung_dark_70s_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_concrete_brown",
+        "roof_sheet_30": "roofs_30_uk_02_concrete_brown",
+        "window": "fixtures_windows_uk_02_000",
+        "trim_from": "timber",
+        "grime": false,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "porch": "canopy_tiled",
+        "plinth": "dpc_brown70",
+        "front_door": [
+          "hardwood_fanlight",
+          "white_upvc"
+        ],
+        "wide_windows": "stained_wide_70s",
+        "gutter": "black",
+        "cills": "concrete",
+        "bargeboards": "plain_black",
+        "alarm_box": {
+          "red": 0.03,
+          "yellow": 0.03,
+          "white": 0.02
+        },
+        "meter_box": {
+          "elec": 0.3,
+          "gas_low": 0.2,
+          "pair": 0.1
+        },
+        "meter_side": 0.5,
+        "satellite": 0.05,
+        "hanging_baskets": {
+          "red": 0.03,
+          "pastel": 0.02
+        },
+        "soil_stack": "grey",
+        "upper_wall": "walls_house_uk_02_tilehung_dark_70s",
+        "steep": true,
+        "flats": {
+          "juliet": {
+            "black": 0.4
+          },
+          "panel": true
+        }
+      },
+      {
+        "name": "uk_council_tower",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_brown_tower_000",
+        "shaped": "walls_house_uk_02_brick_brown_tower_016",
+        "caps": "walls_house_uk_02_brick_brown_tower_048",
+        "caps_shallow": "walls_house_uk_02_brick_brown_tower_066",
+        "caps_30": "walls_house_uk_02_brick_brown_tower_074",
+        "upper_wall": "walls_house_uk_02_concrete_panel_tower",
+        "upper_sides": "long",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_felt_grey",
+        "roof_sheet_30": "roofs_30_uk_02_felt_grey",
+        "window": "fixtures_windows_uk_02_006",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "front_door": [
+          "blue_edwardian"
+        ],
+        "wall_trim": {
+          "parapet": "parapet_white"
+        },
+        "window_heads": "lintel_concrete",
+        "cills": "concrete",
+        "soil_stack": false,
+        "milk_bottles": 0.0,
+        "flats": {
+          "solid": {
+            "pw_panel": 1.0
+          },
+          "panel": true,
+          "door": "balcony_60s",
+          "entrance": "communal_glazed",
+          "walkable": true,
+          "recess": 0.5,
+          "recess_front": "panel",
+          "recess_faces": "SENW"
+        },
+        "wide_windows": "crittall_wide",
+        "flat_tops": "roofs_uk_02_felt_grey_022"
+      },
+      {
+        "name": "uk_council_slab",
+        "like": "brick",
+        "wall": "walls_house_uk_02_concrete_band_slab_000",
+        "shaped": "walls_house_uk_02_concrete_band_slab_016",
+        "caps": "walls_house_uk_02_concrete_band_slab_048",
+        "caps_shallow": "walls_house_uk_02_concrete_band_slab_066",
+        "caps_30": "walls_house_uk_02_concrete_band_slab_074",
+        "upper_wall": "walls_house_uk_02_panel_dark_slab",
+        "upper_sides": "long",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_felt_grey",
+        "roof_sheet_30": "roofs_30_uk_02_felt_grey",
+        "window": "fixtures_windows_uk_02_006",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "front_door": [
+          "blue_edwardian"
+        ],
+        "wall_trim": {
+          "parapet": "parapet_white"
+        },
+        "soil_stack": false,
+        "milk_bottles": 0.0,
+        "flats": {
+          "recess": true,
+          "recess_faces": "E",
+          "canopy": true,
+          "panel": true,
+          "door": "balcony_60s",
+          "entrance": "communal_glazed"
+        },
+        "wide_windows": "crittall_wide",
+        "flat_tops": "roofs_uk_02_felt_grey_022"
+      },
+      {
+        "name": "uk_council_slab_buff",
+        "like": "brick",
+        "wall": "walls_house_uk_02_brick_buff_band_slab_000",
+        "shaped": "walls_house_uk_02_brick_buff_band_slab_016",
+        "caps": "walls_house_uk_02_brick_buff_band_slab_048",
+        "caps_shallow": "walls_house_uk_02_brick_buff_band_slab_066",
+        "caps_30": "walls_house_uk_02_brick_buff_band_slab_074",
+        "roof_from": "brick",
+        "roof_sheet": "roofs_uk_02_felt_grey",
+        "roof_sheet_30": "roofs_30_uk_02_felt_grey",
+        "window": "fixtures_windows_uk_02_006",
+        "trim_from": "timber",
+        "grime": true,
+        "shutters": false,
+        "chimney": false,
+        "by_id_only": true,
+        "porch": "canopy_flat",
+        "front_door": [
+          "blue_edwardian"
+        ],
+        "wall_trim": {
+          "parapet": "parapet_white"
+        },
+        "soil_stack": false,
+        "milk_bottles": 0.0,
+        "flats": {
+          "recess": true,
+          "recess_faces": "SE",
+          "canopy": true,
+          "panel": true,
+          "door": "balcony_60s",
+          "entrance": "communal_glazed"
+        },
+        "wide_windows": "crittall_wide",
+        "flat_tops": "roofs_uk_02_felt_grey_022"
       }
     ],
     "shop_signs": false,
@@ -845,7 +5213,7 @@
       "uk_interwar_tudor": "cream",
       "uk_edwardian": "red_brick",
       "uk_edwardian_tudor": "cream",
-      "uk_victorian_terrace": "victorian",
+      "uk_victorian_terrace": "old_brick",
       "uk_georgian_town": "red_brick",
       "uk_vernacular_timber": "cream",
       "uk_council_iw": "red_brick",
@@ -870,52 +5238,93 @@
       "uk_shed_yorkshire": "timber",
       "granary_staddle": "timber",
       "uk_garage_brick": "red_brick",
-      "uk_exchange_buff": "buff_brick"
+      "uk_exchange_buff": "buff_brick",
+      "uk_vern_flint": "stone",
+      "uk_vern_thatch": "cream",
+      "uk_georgian_grey": "red_brick",
+      "uk_georgian_stucco": "cream",
+      "uk_victorian_poly": "old_brick",
+      "uk_victorian_flint": "stone",
+      "uk_edwardian_tilehung": "red_brick",
+      "uk_edwardian_roughcast": "cream",
+      "uk_interwar_rustic": "red_brick",
+      "uk_interwar_dash": "cream",
+      "uk_postwar_airey": "cream",
+      "uk_postwar_render": "red_brick",
+      "uk_estate_70s_tilehung": "buff_brick",
+      "uk_terrace_70s": "buff_brick",
+      "uk_estate_80s_georgian": "red_brick",
+      "uk_estate_80s_render": "buff_brick",
+      "uk_vern_brick": "old_brick",
+      "uk_lockup_red": "red_brick",
+      "uk_lockup_buff": "buff_brick",
+      "uk_lockup_concrete": "panel",
+      "uk_flats_edwardian": "red_brick",
+      "uk_flats_vic_mansion": "red_brick",
+      "uk_flats_vic_model": "buff_brick",
+      "uk_flats_edw_cottage": "red_brick",
+      "uk_flats_iw_council": "red_brick",
+      "uk_flats_iw_moderne": "cream",
+      "uk_flats_50s": "red_brick",
+      "uk_flats_60s_system": "buff_brick",
+      "uk_flats_70s_vernacular": "old_brick",
+      "uk_council_tower": "panel",
+      "uk_council_slab": "panel",
+      "uk_council_slab_buff": "panel"
     }
   },
   "type_styles": {
     "georgian_townhouse": [
-      "red_brick"
+      "uk_georgian_grey",
+      "uk_georgian_town"
     ],
     "listed_cottage": [
-      "cream",
-      "old_brick",
-      "red_brick"
+      "uk_vern_brick",
+      "uk_vernacular_timber",
+      "uk_vern_flint"
     ],
     "timber_framed": [
-      "cream"
+      "uk_vernacular_timber"
     ],
     "victorian_terrace": [
-      "victorian"
+      "uk_victorian_terrace",
+      "uk_victorian_poly"
     ],
     "victorian_cottage": [
-      "victorian",
-      "old_brick"
+      "uk_victorian_flint",
+      "uk_victorian_terrace"
     ],
     "edwardian": [
-      "red_brick"
+      "uk_edwardian",
+      "uk_edwardian_tilehung"
     ],
     "interwar_semi": [
-      "cream"
+      "uk_interwar_30s",
+      "uk_interwar_tudor",
+      "uk_interwar_dash"
     ],
     "postwar_council": [
-      "brick"
+      "uk_council_pw"
     ],
     "estate_60s70s": [
-      "brick"
+      "uk_estate_70s",
+      "uk_terrace_70s"
     ],
     "estate_80s90s": [
-      "buff_brick"
+      "uk_estate_80s",
+      "uk_terrace_80s"
     ],
     "new_build": [
-      "buff_brick",
-      "red_brick"
+      "uk_estate_80s",
+      "uk_social_80s"
     ],
     "flats_old": [
-      "victorian"
+      "uk_victorian_terrace",
+      "uk_edwardian"
     ],
     "flats_modern": [
-      "buff_brick"
+      "uk_flats_80s",
+      "uk_flats_80s_red"
     ]
   },
   "subtype_styles": {
@@ -924,50 +5333,68 @@
       "uk_vernacular_timber"
     ],
     "vern_thatched": [
-      "cream"
+      "uk_vern_thatch"
     ],
     "vern_flint": [
-      "stone"
+      "uk_vern_flint"
     ],
     "vern_brick": [
-      "old_brick"
+      "uk_vern_brick"
     ],
     "georgian_townhouse": [
-      "uk_georgian_town"
+      "uk_georgian_grey",
+      "uk_georgian_town",
+      "uk_georgian_painted_white_bright",
+      "uk_georgian_stucco"
     ],
     "georgian_house": [
-      "red_brick",
-      "cream"
+      "uk_georgian_grey",
+      "uk_georgian_stucco",
+      "uk_georgian_town",
+      "uk_georgian_painted_white_bright"
     ],
     "vic_terrace": [
-      "uk_victorian_terrace"
+      "uk_victorian_terrace",
+      "uk_victorian_poly"
     ],
     "vic_villa": [
-      "victorian",
-      "red_brick",
-      "old_brick"
+      "uk_victorian_poly",
+      "uk_victorian_terrace",
+      "uk_georgian_stucco"
     ],
     "vic_cottage": [
-      "old_brick",
-      "victorian"
+      "uk_victorian_flint",
+      "uk_victorian_poly",
+      "uk_victorian_terrace"
     ],
     "edw_terrace": [
-      "uk_edwardian"
+      "uk_edwardian",
+      "uk_edwardian_tilehung"
     ],
     "edw_semi": [
-      "uk_edwardian_tudor"
+      "uk_edwardian_tudor",
+      "uk_edwardian_tilehung",
+      "uk_edwardian_roughcast",
+      "uk_edwardian_tilehung_brick"
     ],
     "edw_villa": [
       "uk_edwardian_tudor",
-      "uk_edwardian"
+      "uk_edwardian",
+      "uk_edwardian_tilehung",
+      "uk_edwardian_roughcast",
+      "uk_edwardian_tilehung_brick"
     ],
     "iw_semi": [
       "uk_interwar_tudor",
-      "uk_interwar_30s"
+      "uk_interwar_30s",
+      "uk_interwar_rustic",
+      "uk_interwar_dash"
     ],
     "iw_detached": [
       "uk_interwar_30s",
-      "uk_interwar_tudor"
+      "uk_interwar_tudor",
+      "uk_interwar_rustic",
+      "uk_interwar_dash"
     ],
     "iw_bungalow": [
       "uk_bungalow_iw"
@@ -977,23 +5404,26 @@
       "uk_council_iw_rough"
     ],
     "pw_system": [
-      "cream"
+      "uk_postwar_airey"
     ],
     "pw_council": [
       "uk_council_pw"
     ],
     "pw_private": [
-      "uk_postwar_50s"
+      "uk_postwar_50s",
+      "uk_postwar_render"
     ],
     "pw_bungalow": [
       "uk_bungalow_pw"
     ],
     "e70_house": [
       "uk_estate_70s",
-      "uk_estate_70s_panel"
+      "uk_estate_70s_panel",
+      "uk_estate_70s_tilehung"
     ],
     "e70_terrace": [
-      "brick"
+      "uk_terrace_70s",
+      "uk_estate_70s_tilehung"
     ],
     "e70_bungalow": [
       "uk_bungalow_70s",
@@ -1004,11 +5434,14 @@
     ],
     "e80_house": [
       "uk_estate_80s_timber",
-      "uk_estate_80s"
+      "uk_estate_80s",
+      "uk_estate_80s_georgian",
+      "uk_estate_80s_render"
     ],
     "e80_terrace": [
       "uk_terrace_80s",
-      "uk_terrace_80s_upvc"
+      "uk_terrace_80s_upvc",
+      "uk_estate_80s_render"
     ],
     "e80_social": [
       "uk_social_80s"
@@ -1030,7 +5463,7 @@
     "unknown_terrace": [
       "uk_victorian_terrace",
       "uk_edwardian",
-      "brick",
+      "uk_terrace_70s",
       "uk_terrace_80s"
     ],
     "unknown_semi": [
@@ -1042,7 +5475,7 @@
       "uk_estate_70s"
     ],
     "unknown_detached": [
-      "victorian",
+      "uk_victorian_poly",
       "uk_interwar_30s",
       "uk_postwar_50s",
       "uk_estate_70s",
@@ -1056,26 +5489,36 @@
     "unknown_flats": [
       "uk_flats_pw",
       "uk_flats_80s"
+    ],
+    "town_cottage": [
+      "uk_town_cottage_white_bright",
+      "uk_town_cottage_pink",
+      "uk_town_cottage_white_cool",
+      "uk_town_cottage_ochre",
+      "uk_town_cottage_white_bright_tilehung",
+      "uk_town_cottage_magnolia"
     ]
   },
   "listed_styles": [
-    "cream",
-    "old_brick",
-    "red_brick"
+    "uk_georgian_grey",
+    "uk_vern_brick",
+    "uk_georgian_town"
   ],
   "name_styles": {
     "CHURCH OF": "stone",
     "CHAPEL": "stone"
   },
   "high_street_unlisted": [
-    "red_brick",
-    "cream"
+    "uk_georgian_town",
+    "uk_victorian_terrace",
+    "uk_georgian_grey",
+    "uk_georgian_stucco"
   ],
   "unit_styles": [
-    "red_brick",
-    "cream",
-    "old_brick",
-    "victorian"
+    "uk_victorian_terrace",
+    "uk_georgian_town",
+    "uk_edwardian",
+    "uk_victorian_poly"
   ],
   "shopfronts": [
     "walls_commercial_erika_01",
@@ -1083,5 +5526,125 @@
     "walls_commercial_erika_02",
     "walls_commercial_erika_04",
     "walls_commercial_erika_09"
-  ]
+  ],
+  "colour_sets": {
+    "uk_town_cottage": [
+      "uk_town_cottage_white_bright",
+      "uk_town_cottage_pink",
+      "uk_town_cottage_white_cool",
+      "uk_town_cottage_ochre",
+      "uk_town_cottage_white_bright_tilehung",
+      "uk_town_cottage_magnolia"
+    ],
+    "uk_georgian_painted": [
+      "uk_georgian_painted_white_bright",
+      "uk_georgian_painted_pink",
+      "uk_georgian_painted_ochre",
+      "uk_georgian_painted_white_cool",
+      "uk_georgian_painted_magnolia"
+    ]
+  },
+  "look_rules": [
+    {
+      "_id": "flats2_edwardian_blocks",
+      "_why": "flats2 (user 2026-11-17): a purpose-built pre-1930 block of flats - Flat certificates, 6 or more homes - is a mansion block, not a converted house (Alton: Maltings Close, Anstey Road x2, Wilsom Road)",
+      "look": [
+        "flats_period"
+      ],
+      "era": [
+        "pre1900",
+        "1900_1929"
+      ],
+      "epc_type": [
+        "Flat"
+      ],
+      "min_homes": 6,
+      "styles": [
+        "uk_flats_edwardian"
+      ]
+    }
+  ],
+  "flats_by_period": {
+    "_about": "(flatstyles package, 2026-11-17) A purpose-built block's style by its period, landlord, size and roof: export_regional.flats_period_style, after the sub-type's pick. The rules in order, the first that matches wins; all of a rule's keys must match: `subtype` (area/subtypes.py), `era` [bands] (types.csv era: the period's own band, as the sub-type was given), `epc_type` [types] (the certificates' property type: no certificate, no match), `years` [from, to] (the median EPC age band's first year, types.csv epc_year; else the era's first year), `social` true/false (types.csv epc_social >= 0.5: council or housing association; no column or no tenure: neither matches), `homes` [min, max] (UPRNs), `storeys` [min, max] (LiDAR), `roof` (roofs.csv roof_shape). No rule: the sub-type's own pick stays (uk_flats_pw for 1967-75 pitched blocks; flats_period 1900-1929 with 5+ homes is left to the flats2 package).",
+    "rules": [
+      {
+        "subtype": "flats_period",
+        "era": [
+          "pre1900"
+        ],
+        "epc_type": [
+          "Flat",
+          "Maisonette"
+        ],
+        "social": true,
+        "style": "uk_flats_vic_model"
+      },
+      {
+        "subtype": "flats_period",
+        "era": [
+          "pre1900"
+        ],
+        "epc_type": [
+          "Flat",
+          "Maisonette"
+        ],
+        "homes": [
+          5,
+          9999
+        ],
+        "style": "uk_flats_vic_mansion"
+      },
+      {
+        "subtype": "flats_period",
+        "era": [
+          "1900_1929"
+        ],
+        "homes": [
+          1,
+          4
+        ],
+        "storeys": [
+          1,
+          2
+        ],
+        "style": "uk_flats_edw_cottage"
+      },
+      {
+        "subtype": "flats_period",
+        "era": [
+          "1930_1949"
+        ],
+        "roof": "flat",
+        "style": "uk_flats_iw_moderne"
+      },
+      {
+        "subtype": "flats_period",
+        "era": [
+          "1930_1949"
+        ],
+        "style": "uk_flats_iw_council"
+      },
+      {
+        "subtype": "flats_postwar",
+        "roof": "flat",
+        "style": "uk_flats_60s_system"
+      },
+      {
+        "subtype": "flats_postwar",
+        "years": [
+          1950,
+          1966
+        ],
+        "style": "uk_flats_50s"
+      },
+      {
+        "subtype": "flats_postwar",
+        "years": [
+          1976,
+          1982
+        ],
+        "style": "uk_flats_70s_vernacular"
+      }
+    ]
+  }
 }

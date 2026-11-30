@@ -64,7 +64,7 @@ def main() -> int:
     name = os.path.basename(os.path.normpath(map_dir))
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json")))
     b = info["bbox"]
-    proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], 1.0, info.get("rotation") or 0.0)
+    proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], 1.0, info.get("rotation") or 0.0, warp=info.get("warp"))
     W, H = proj.width, proj.height
     game = np.zeros((H, W), bool)
     for x0, y0, m, _lv, _k in load_footprints(os.path.join(map_dir, f"{name}_footprints.npz")):

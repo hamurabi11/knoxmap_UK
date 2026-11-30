@@ -58,15 +58,48 @@ def saved(out_dir: str) -> tuple[int, int] | None:
         return None
 
 
-def save(out_dir: str, cells) -> tuple[int, int]:
+def standalone(out_dir: str) -> bool:
+    """Whether this map is built to be played without Knox County."""
+    try:
+        with open(os.path.join(out_dir, PLACEMENT_FILE), encoding="utf-8") as f:
+            return json.load(f).get("standalone") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def save(out_dir: str, cells, standalone_flag: bool | None = None) -> tuple[int, int]:
+    """Remember the place chosen; the standalone choice is kept unless one is given."""
     x, y = clamp(cells)
+    keep = standalone(out_dir) if standalone_flag is None else bool(standalone_flag)
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, PLACEMENT_FILE)
     tmp = path + ".part"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"cell_x": x, "cell_y": y}, f)
+        json.dump({"cell_x": x, "cell_y": y, "standalone": keep}, f)
     os.replace(tmp, path)
     return x, y
+
+
+def set_standalone(out_dir: str, map_name: str, on: bool) -> dict:
+    """Make the map standalone, or take it back to sharing the world.
+
+    A standalone map is the only one in its world, so it goes to the corner,
+    cell 0,0, where the world is smallest. Taking it back leaves it where it
+    stands: the player picks a new place, or has one picked for them."""
+    if on:
+        save(out_dir, (0, 0), standalone_flag=True)
+        return move(out_dir, map_name, (0, 0), remember=False)
+    here = where_is(out_dir, map_name, automatic=False)
+    where, was = here["cell"] or (0, 0), here["built"]
+    save(out_dir, where, standalone_flag=False)
+    # Standing it back down leaves it parked where standalone put it, but the
+    # lots in `lots/` are named for wherever it was last compiled - cell 0,0 is
+    # not where they are - so this is the same question `move` asks, and not a
+    # "no" written down here. Install refuses a map whose lots name another
+    # place as "moved since it was last compiled", and said so however often it
+    # was compiled again.
+    return {"origin": list(where), "was": list(was) if was else None, "rewrote": [],
+            "needsBuild": False, "needsCompile": not lots_match(out_dir, where)}
 
 
 def forget(out_dir: str) -> bool:
@@ -148,6 +181,46 @@ def lots_match(out_dir: str, cells: tuple[int, int] | None) -> bool:
         return True
     tx, ty = cells[0] * CELL_SIZE, cells[1] * CELL_SIZE
     return corner == (tx // 256, ty // 256)
+
+
+def where_is(out_dir: str, map_name: str, automatic: bool = True) -> dict:
+    """Where this map stands, and which record says so - the one answer.
+
+    Three things know where a map is: the place chosen for it
+    (`placement.json`), the world origin its own `.pzw` was last built with, and
+    the names of the compiled lots in `lots/`. They disagree, by design - a map
+    moved after it was compiled has lots naming the old place, and one that has
+    never been compiled has none at all - but each caller used to read them
+    itself, in its own order. That is how one of them could believe the map was
+    at 70,0 while another read 0,0, and why install refused a map as "moved
+    since it was last compiled" while the window said it was ready.
+
+        chosen     what the player picked (standalone parks at 0,0)
+        built      what the project itself was last built at
+        automatic  a free cell, when neither of those says anything
+        compiled   where the lots really are, in compiled cells
+        matches    whether the lots are where the map is going
+
+    Every caller asks this instead of reading the three, so there is one order
+    of precedence rather than four.
+    """
+    from .world import choose_origin
+
+    width, height = project_size(out_dir, map_name)
+    chosen = saved(out_dir)
+    built = project_origin(out_dir, map_name)
+    cell = chosen or built
+    if cell is None and automatic:
+        cell = choose_origin(out_dir, width, height)
+    return {
+        "cell": cell,
+        "chosen": chosen,
+        "built": built,
+        "source": "chosen" if chosen else "built" if built else "automatic",
+        "size": (width, height),
+        "compiled": compiled_corner(out_dir),
+        "matches": lots_match(out_dir, cell),
+    }
 
 
 # ---- the world as it really is ----------------------------------------------
@@ -237,11 +310,11 @@ def _map_folders():
     except Exception:                       # noqa: BLE001 - no paths, no world
         return
     try:
-        game = knoxpaths.pz_install_dir()
+        media = knoxpaths.pz_media_dir()
     except Exception:                       # noqa: BLE001
-        game = None
-    if game:
-        maps = os.path.join(str(game), "media", "maps")
+        media = None
+    if media:
+        maps = os.path.join(str(media), "maps")
         if os.path.isdir(maps):
             for entry in sorted(os.listdir(maps)):
                 yield os.path.join(maps, entry), "vanilla", entry
@@ -303,7 +376,8 @@ def build_picture(folder: str, into: str) -> dict | None:
             canvas = Image.new("RGB", (width, height), (16, 18, 15))
             for tx, ty in levels[level]:
                 with zf.open(f"{level}/tile{tx}x{ty}.png") as f:
-                    tile = Image.open(io.BytesIO(f.read())).convert("RGB")
+                    with Image.open(io.BytesIO(f.read())) as page:
+                        tile = page.convert("RGB")
                 canvas.paste(tile, (tx * 256, ty * 256))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return None
@@ -363,11 +437,18 @@ def _with_pictures(maps: list[dict], cache_dir: str | None) -> list[dict]:
     return maps
 
 
-def world_maps() -> list[dict]:
+def world_maps(own_mod: str | None = None) -> list[dict]:
     """Every map on this PC, in compiled cells: the game's own and the
-    installed mods. What the window draws the world from."""
+    installed mods. What the window draws the world from.
+
+    `own_mod` is the mod folder the map being placed was installed into: its
+    own installed copy is not another map, and was drawn as one, a second
+    square of the same town behind it."""
+    own = os.path.normcase(os.path.abspath(own_mod)) + os.sep if own_mod else None
     out = []
     for folder, kind, name in _map_folders():
+        if own and os.path.normcase(os.path.abspath(folder)).startswith(own):
+            continue
         found = _map_folder(folder, kind, name)
         if found:
             # Whether the game ships a picture of it, which the window asks
@@ -396,33 +477,38 @@ def layout(out_dir: str, map_name: str, cache_dir: str | None = None) -> dict:
     `cache_dir` is where the pictures of the maps are kept; without one the
     world is drawn as the shape of its cells and nothing else.
     """
-    from .world import choose_origin
+    from . import mapstate
 
-    width, height = project_size(out_dir, map_name)
-    chosen = saved(out_dir)
-    built = project_origin(out_dir, map_name)
-    where = chosen or built or choose_origin(out_dir, width, height)
+    here = where_is(out_dir, map_name)
+    inst = mapstate.installed(out_dir)
+    width, height = here["size"]
+    chosen, built, where = here["chosen"], here["built"], here["cell"]
     vx, vy, vw, vh = VANILLA_BOX
     mine = {"x": where[0], "y": where[1], "w": width, "h": height}
     taken = [m for m in installed_maps()
              if not (built and m["x"] == built[0] and m["y"] == built[1])]
+    alone = standalone(out_dir)
     return {
         "vanilla": {"x": vx, "y": vy, "w": vw, "h": vh, "name": VANILLA_NAME},
         # The world as it really is, in compiled cells, for the picture.
-        "maps": _with_pictures(world_maps(), cache_dir),
+        "maps": _with_pictures(world_maps(inst and inst.get("modRoot")), cache_dir),
         "compiledCell": COMPILED_CELL,
         "installed": taken,
         "map": mine,
         "chosen": bool(chosen),
         "built": list(built) if built else None,
-        "compiled": compiled_corner(out_dir) is not None,
-        "lotsMatch": lots_match(out_dir, (where[0], where[1])),
+        "compiled": here["compiled"] is not None,
+        "lotsMatch": here["matches"],
+        "source": here["source"],
         "cellTiles": CELL_SIZE,
         "maxCell": MAX_CELL,
-        "clash": ([VANILLA_NAME] if width and height
-                  and overlaps(mine, {"x": vx, "y": vy, "w": vw, "h": vh}) else [])
-                 + [f"a map at cell {m['x']},{m['y']}" for m in taken
-                    if width and height and overlaps(mine, m)],
+        "standalone": alone,
+        # A standalone map is the only one in its world: nothing to clash with.
+        "clash": [] if alone else (
+            ([VANILLA_NAME] if width and height
+             and overlaps(mine, {"x": vx, "y": vy, "w": vw, "h": vh}) else [])
+            + [f"a map at cell {m['x']},{m['y']}" for m in taken
+               if width and height and overlaps(mine, m)]),
     }
 
 
@@ -524,6 +610,20 @@ def unplace(out_dir: str, map_name: str) -> dict:
     return done
 
 
+def settled_origin(out_dir: str, map_name: str,
+                   width: int, height: int) -> tuple[int, int]:
+    """Where to build this map: the place picked for it, else where its own
+    files already stand, else a free cell.
+
+    A build used to pick a fresh place every time and ignore the choice, so a
+    map the window had placed at 0,0 was built at 70,0: the compiled cells
+    named for one origin and install refusing it against the other, for ever.
+    """
+    # Same answer as everywhere else: the choice, else where it was built,
+    # else a free cell (see where_is).
+    return where_is(out_dir, map_name)["cell"]
+
+
 def move(out_dir: str, map_name: str, cells, remember: bool = True) -> dict:
     """Put a built map somewhere else. Says what was rewritten.
 
@@ -533,7 +633,7 @@ def move(out_dir: str, map_name: str, cells, remember: bool = True) -> dict:
     for it - so they have to be made again, which the window says.
     """
     want = save(out_dir, cells) if remember else clamp(cells)
-    was = project_origin(out_dir, map_name)
+    was = where_is(out_dir, map_name, automatic=False)["built"]
     done = {"origin": list(want), "was": list(was) if was else None,
             "rewrote": [], "needsBuild": was is None,
             "needsCompile": False}

@@ -4,7 +4,7 @@ import unittest
 
 from shapely.geometry import LineString, Point
 
-from knoxbuild import fences as F
+from knoxbuild import fences_uk as F
 
 STYLE = "hedge_low"
 
@@ -118,6 +118,67 @@ class PicturesOnTheLineTests(unittest.TestCase):
             seg = LineString([a, b])
             for (x, y) in pictures:
                 self.assertLess(seg.distance(Point(x + 0.5, y + 0.5)), 0.8, (moves, x, y))
+
+class UKFencesAlongAngledStreets(unittest.TestCase):
+    """The English fences (uk_fences.py, LOG 2026-10-28 #R3) run along 45-degree and 2:1
+    streets as the walls and hedges do: each square of a staircase of their edges gets
+    that style's own angled picture, and the edges are covered by it."""
+
+    STYLES = ("uk_closeboard", "uk_lap", "uk_picket", "uk_closeboard_low")
+    SLOPES = {"45 up": [(1, 0), (0, -1)] * 5, "45 down": [(1, 0), (0, 1)] * 5,
+              "2:1 up": [(1, 0), (1, 0), (0, -1)] * 4, "2:1 down": [(1, 0), (1, 0), (0, 1)] * 4,
+              "1:2 up": [(1, 0), (0, -1), (0, -1)] * 4}
+
+    @staticmethod
+    def edges(style, start, moves):
+        out, v = {}, start
+        for dx, dy in moves:
+            w = (v[0] + dx, v[1] + dy)
+            if dy == 0:
+                out.setdefault((min(v[0], w[0]), v[1]), {})["N"] = style
+            else:
+                out.setdefault((v[0], min(v[1], w[1])), {})["W"] = style
+            v = w
+        return out
+
+    def test_each_style_is_laid_as_the_hedge_is_along_every_slope(self):
+        """The same squares and cuts as hedge_low's (an angled style in game since 2026-10-12),
+        in its own slots, every edge of the staircase covered."""
+        def cuts(style, moves):
+            pictures, covered = F._diagonals(self.edges(style, (10, 20), moves), 64, 64)
+            base = F.DIAG_STYLES.index(style) * F.DIAG_SLOTS
+            return {sq: int(t.rsplit("_", 1)[1]) - base for sq, t in pictures.items()}, covered
+        for name, moves in self.SLOPES.items():
+            want, want_cov = cuts("hedge_low", moves)
+            self.assertTrue(want, name)
+            for style in self.STYLES:
+                with self.subTest(style=style, slope=name):
+                    got, cov = cuts(style, moves)
+                    self.assertEqual(got, want)
+                    self.assertTrue(all(0 <= k < len(F.DIAG_CUTS) for k in got.values()))
+                    self.assertEqual(len(cov), len(moves))
+
+    def test_every_angled_picture_of_theirs_is_drawn(self):
+        import os
+        here = os.path.dirname(os.path.abspath(__file__))
+        sheets = os.path.normpath(os.path.join(here, "..", "..", "..", "asset_creator", "Tile_creator", "build",
+                                               "sheets"))
+        found = [os.path.join(sheets, d, F.DIAG_SHEET + ".png") for d in (os.listdir(sheets) if os.path.isdir(sheets) else ())
+                 if os.path.exists(os.path.join(sheets, d, F.DIAG_SHEET + ".png"))]
+        if not found:
+            self.skipTest("the UK tile pack's sheets are not built beside this checkout")
+        import numpy as np
+        from PIL import Image
+        sheet = np.asarray(Image.open(found[0]).convert("RGBA"))
+        cols = sheet.shape[1] // 128
+        for style in self.STYLES:
+            base = F.DIAG_STYLES.index(style) * F.DIAG_SLOTS
+            for cut in range(len(F.DIAG_CUTS)):
+                i = base + cut
+                tile = sheet[(i // cols) * 256:(i // cols + 1) * 256, (i % cols) * 128:(i % cols + 1) * 128]
+                with self.subTest(style=style, cut=cut):
+                    self.assertGreater(int((tile[..., 3] > 0).sum()), 200)
+
 
 if __name__ == "__main__":
     unittest.main()

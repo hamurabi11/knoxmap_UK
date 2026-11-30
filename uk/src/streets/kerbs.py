@@ -252,6 +252,26 @@ SIDE_SHEETS = {
     C.SAND: "street_curbs_01_blend_sand",
 }
 DEFAULT_SIDE = C.MEDIUM_GRASS            # any other ground (a garden's, a field's) beside an angled edge
+# The other UK pavements (roadgraph/surfaces.py, 2026-10-29): the ground is PALE_CONCRETE
+# until after Build, so beside an angled kerb the pavement's overlay is its own surface's,
+# read from the hand-over's surface map (surface_sheet); the colours too, for a ground
+# painted in them already.
+from roadgraph import surfaces as _SF  # noqa: E402
+SURFACE_SHEETS = {code: sheet for code, _n, _c, sheet in _SF.SURFACES}
+SIDE_SHEETS.update({getattr(C, cname): sheet for _code, _n, cname, sheet in _SF.SURFACES})
+TACTILE = ("blends_street_uk_09_", "blends_street_uk_10_")   # markings.TACTILE: laid on the pavement
+TACTILE_REACH = 2                        # squares a tactile square moves to stay on whole pavement
+
+
+def surface_sheet(surface: np.ndarray, x: int, y: int) -> str:
+    """The overlay sheet of the paving beside (x, y): the commonest surface code in the
+    3 x 3 round it; our flags where none is said."""
+    H, W = surface.shape
+    near = surface[max(0, y - 1):min(H, y + 2), max(0, x - 1):min(W, x + 2)].ravel()
+    near = near[near > 0]
+    if not near.size:
+        return SIDE_SHEETS[PAVE]
+    return SURFACE_SHEETS.get(int(np.bincount(near).argmax()), SIDE_SHEETS[PAVE])
 
 
 HALVES = {"NE": ((0, 0), (1, 1), (1, 0)), "SW": ((0, 0), (1, 1), (0, 1)),
@@ -455,7 +475,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     bb = info["bbox"]
     proj = B.Projector.build(bb["south"], bb["west"], bb["north"], bb["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
     plots_npz = os.path.join(map_dir, f"{name}_plots.npz")
     buildings = np.load(plots_npz)["building"] if os.path.exists(plots_npz) else None
     street_before = is_colour(pristine[gpath], ROAD + (PAVE,))
@@ -474,6 +494,8 @@ def main() -> int:
     # river round it cleared of land (piers, strips), railings along its
     # edges (bridges.py) - before kerbing, so the new pavement is kerbed.
     from streets import bridges
+    print(f"road under a lifted deck taken off (the road beneath kept): "
+          f"{bridges.under_decks(map_dir, ground, ROAD, PAVE, C.MEDIUM_GRASS)} squares")
     over = bridges.lay(map_dir, ground, buildings, ROAD, PAVE, C.WATER)
     if over is not None:
         print(f"road bridges over water: {over.bridges} ways; pavement laid over the water {int(over.pave.sum())} "
@@ -482,9 +504,14 @@ def main() -> int:
     # pavement, the kerb on the verge's square, its edge kept square.
     rs_path = os.path.join(map_dir, f"{name}_roadside.npz")
     verge = np.zeros((H, W), bool)
+    surface = np.zeros((H, W), np.uint8)             # the hand-over's paving codes (roadgraph/surfaces.py)
     if os.path.exists(rs_path):
-        v = np.load(rs_path)["verge"]
-        verge[:min(H, v.shape[0]), :min(W, v.shape[1])] = v[:H, :W]
+        with np.load(rs_path) as rs:
+            v = rs["verge"]
+            verge[:min(H, v.shape[0]), :min(W, v.shape[1])] = v[:H, :W]
+            if "surface" in rs.files:
+                sf = rs["surface"]
+                surface[:min(H, sf.shape[0]), :min(W, sf.shape[1])] = sf[:H, :W]
     # A road-graph map draws its roads exactly (corners cut at junctions,
     # angled edges through tile corners): not rounded here, and its angled
     # edges laid as vanilla's (angled_squares).
@@ -753,6 +780,8 @@ def main() -> int:
     # --- tiles ----------------------------------------------------------------------------
     tiles = []
     for (x, y), (kerb, overlay, sheet) in sorted(host.items()):
+        if sheet == SIDE_SHEETS[PAVE]:
+            sheet = surface_sheet(surface, x, y)     # the pavement's own surface beside the kerb
         if overlay is not None:
             tiles.append([int(x), int(y), 0, OVERLAY_LAYER, f"{sheet or OVERLAY_SHEET}_{overlay}"])
         if kerb is not None:
@@ -769,9 +798,29 @@ def main() -> int:
     marks_laid = 0
     if graph_map and os.path.exists(marks_path):
         from roadgraph.furniture import partner, whole_poles
-        kept = [[x, y, z, layer, tile] for x, y, z, layer, tile in json.load(open(marks_path, encoding="utf-8"))
-                if 0 <= y < H and 0 <= x < W and (z > 0 or (road_new[y, x] != layer.startswith("Furniture")
-                                                         and (layer.startswith("Furniture") or (x, y) not in host)))]
+        # (The crossings' tactile paving is paint on the pavement: off the road, like the furniture;
+        # where the kerb moved under it - a rounded corner made its square road, or an angled
+        # square - it goes to the nearest whole pavement square, TACTILE_REACH at most.)
+        marks = json.load(open(marks_path, encoding="utf-8"))
+        flat = is_colour(outputs[gpath][:H, :W], (PAVE,)) & ~road_new
+        for (x, y) in host:
+            flat[y, x] = False
+        taken = {(r[0], r[1]) for r in marks if r[4].startswith(TACTILE)}
+        for r in marks:
+            x, y = r[0], r[1]
+            if r[4].startswith(TACTILE) and 0 <= y < H and 0 <= x < W and not flat[y, x]:
+                near = [(abs(dx) + abs(dy), x + dx, y + dy) for dy in range(-TACTILE_REACH, TACTILE_REACH + 1)
+                        for dx in range(-TACTILE_REACH, TACTILE_REACH + 1)
+                        if 0 <= y + dy < H and 0 <= x + dx < W and flat[y + dy, x + dx]
+                        and (x + dx, y + dy) not in taken]
+                if near:
+                    _d, nx, ny = min(near)
+                    taken.add((nx, ny))
+                    r[0], r[1] = nx, ny
+        kept = [[x, y, z, layer, tile] for x, y, z, layer, tile in marks
+                if 0 <= y < H and 0 <= x < W and (z > 0 or (
+                    road_new[y, x] != (layer.startswith("Furniture") or tile.startswith(TACTILE))
+                    and (layer.startswith("Furniture") or (x, y) not in host)))]
         # (A storey up - a telegraph pole's top, its wires - stands over whatever is below.)
         # Nothing of the street furniture on a building's square: the building's
         # lot replaces it, and half a bench left outside is an object the game

@@ -95,7 +95,9 @@ DOOR_TO = {"cafekitchen": "cafe"}
 DROPPABLE = {"crate", "shelf", "shelf_1", "shelf_2", "metal_rack", "bookshelf", "shop_shelf", "shop_shelf_white",
              "shop_freezer", "shop_fridge", "shop_fridge_white", "shop_fridge_double", "shop_fridge_open", "uk_bin",
              "shop_bin", "uk_sale_sign", "uk_price_sign", "counter", "counter_6", "uk_produce_stand", "clothes_rack",
-             "clothes_rack_small", "mannequin"}
+             "clothes_rack_small", "mannequin",
+             "crate_top", "box", "box_battered",   # KnoxMap UK: Build 1.8 stacks crates and boxes stock rooms
+             "sink_public"}       # (1.8.5.8's public toilets: a sink between the stalls, another in front of it)
 CAFE_WAY = 2         # squares kept clear along the café's open sides     # a room's door into the one it serves
 TOILETS = 6          # squares of the entrance band at its far end
 ROOM_MAX = 1100      # m2: a sales room bigger than this is cut in two (a Gigamart's floor is up to 1,130)
@@ -459,9 +461,11 @@ def layout(w, h, mask, front, level_masks, uses, seed=0, profile=None, party=Non
     ground.mask = [[(x, y) in cells for x in range(w)] for y in range(h)]
     first.mask = [[(x, y) in upper for x in range(w)] for y in range(h)]
 
-    # pillars on the open floor, as the game's Gigamarts have (pillars_uk), before the fittings
+    # pillars, as the game's Gigamarts have, before the fittings: pillars_uk's in the stock
+    # rooms; on the sales floor one grid over the whole store, in the runs' lines (_sales_pillars)
     from . import pillars_uk
     pillars_uk.add(ground)
+    _sales_pillars(L, ground, front)
     building = L.Building(width=w, height=h, storeys=[ground, first], profile=profile)
     for lvl, plan in enumerate(building.storeys):
         L._furnish(plan, random.Random(seed + 977 * lvl), stairs, front)
@@ -476,8 +480,231 @@ def layout(w, h, mask, front, level_masks, uses, seed=0, profile=None, party=Non
         building.stairs.append(stairs)
         L._clear_for_stairs(ground, *stairs)
         L._clear_for_stairs(first, *stairs)
-    L._clear_the_way(building)
+    _clear_the_way(L, building)
+    # a bin laid in a galley kitchen's dead end shuts off the counters past it (upstream 1.8.7's kitchens)
+    for storey in building.storeys:
+        cut = {(x, y) for _r, x, y in unreachable(storey)}
+        if cut:
+            storey.furniture = [f for f in storey.furniture if f[0] != "bin" or not any(
+                abs(f[1] - x) + abs(f[2] - y) <= 1 for x, y in cut)]
+    for plan in building.storeys:
+        _uncover_switches(L, plan)
+        _light_every_room(L, plan)
     return building
+
+
+def _uncover_switches(L, plan) -> None:
+    """A light switch a fitting stands on taken down, its room hung again (_light_every_room):
+    Build's furnishing lays a public toilet's stalls and a kitchen's worktop wall to wall after
+    hanging the switch (upstream 1.8.5.8), so they could stand on it."""
+    from . import catalog as C
+    solid = {c for r, x, y, o in plan.furniture
+             if r != L.SWITCH and C.FURNITURE_LAYERS.get(r, "Furniture") == "Furniture"
+             and r in C.FURNITURE and o in C.FURNITURE[r] for c in L._cells_for(r, x, y, o)}
+    plan.furniture = [f for f in plan.furniture if not (f[0] == L.SWITCH and (f[1], f[2]) in solid)]
+
+
+# ---- pillars and light switches on the sales floor ----------------------------
+
+def _sales_pillars(L, plan, front) -> int:
+    """Pillars over the sales floor (user, 2026-10-29: "big supermarkets aren't showing the
+    pillars"), as a real store's columns: one grid pillars_uk.PITCH squares apart over the
+    whole floor. In an aisle block a pillar stands in a run's line (every other run: _runs),
+    so the aisles stay clear; in the other blocks on the grid itself. Each sales room of
+    pillars_uk.MIN_AREA or more, or with no wall of its own (a block in the middle of the
+    floor, open all round), gets one at least, nearest its middle - a pillar's face is a
+    wall its light switch hangs on. The pillar's eight neighbours are all its room's, clear
+    of the doors. Not in the entrance band (the checkouts). The number laid."""
+    from . import pillars_uk as P
+    g = plan.grid
+    h, w = len(g), len(g[0])
+    pitch = P.PITCH
+    zones = {i: z[:-2] if z.endswith(("_f", "_b")) else z for i, z in plan.zones.items()}
+    sales = {i for i, r in enumerate(plan.rooms, 1)
+             if r.kind in P.SALES and zones.get(i) not in (None, "entrance", "toilets")}
+    cells_of = collections.defaultdict(set)
+    for y in range(h):
+        for x in range(w):
+            if g[y][x] in sales:
+                cells_of[g[y][x]].add((x, y))
+    if not cells_of:
+        return 0
+    every = set().union(*cells_of.values())
+    gx = min(x for x, _ in every) + pitch // 2        # the store-wide grid
+    gy = min(y for _, y in every) + pitch // 2
+    doors = set(plan.doors)
+    taken = set()
+    for x, y, d in plan.doors:
+        taken |= {(x + dx, y + dy) for dx in range(-2, 3) for dy in range(-2, 3)}
+
+    def walled(c, side):
+        dx, dy = STEP[side]
+        n = (c[0] + dx, c[1] + dy)
+        nr = g[n[1]][n[0]] if 0 <= n[0] < w and 0 <= n[1] < h else 0
+        e = _edge(*c, side)
+        return nr != g[c[1]][c[0]] and e not in plan.open_edge and e not in doors
+
+    def fits(i, c):
+        x, y = c
+        ring = [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+        return all(q in cells_of[i] for q in ring) and not any(q in taken for q in ring)
+
+    def lay(c):
+        P.lay(plan, *c)
+        taken.update((c[0] + dx, c[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+
+    laid = 0
+    for i in sorted(cells_of):
+        cs = cells_of[i]
+        if zones.get(i) in AISLES:
+            along_y, firsts, t0, t1 = _runs(cs, front, walled)
+            lines_ = firsts[::2] or firsts
+            ts = range(t0 + 1, t1)
+            on = [((s, t) if along_y else (t, s)) for s in lines_ for t in ts]
+            grid = [c for c in on if (c[1] - gy if along_y else c[0] - gx) % pitch == 0]
+            anywhere = [((s, t) if along_y else (t, s)) for s in firsts for t in ts]
+        else:
+            grid = [c for c in sorted(cs) if (c[0] - gx) % pitch == 0 and (c[1] - gy) % pitch == 0]
+            anywhere = sorted(cs)
+        mine = 0
+        for c in grid:
+            if fits(i, c):
+                lay(c)
+                mine += 1
+        has_wall = any(walled(c, side) for c in cs for side in STEP)
+        if not mine and (len(cs) >= P.MIN_AREA or not has_wall):
+            mx = sum(x for x, _ in cs) / len(cs)
+            my = sum(y for _, y in cs) / len(cs)
+            for c in sorted(anywhere, key=lambda c: (c[0] - mx) ** 2 + (c[1] - my) ** 2):
+                if fits(i, c):
+                    lay(c)
+                    mine += 1
+                    break
+        laid += mine
+    return laid
+
+
+def _light_every_room(L, plan) -> None:
+    """Every room its light switch: the game lights a room only from a switch in it, and
+    the blocks in the middle of the sales floor, open on every side, had no wall for Build
+    to hang one on (user, 2026-10-29: "dark areas where I can't find light switches").
+    A room with none gets one on a wall it has - a pillar's face first, then any wall that
+    is no open edge, door, window or shop front, and not hung already - on a square kept
+    clear (a droppable piece standing there is taken out). Failing that the room is joined
+    into a neighbouring room of the same kind it opens onto, which has its switch."""
+    from . import catalog as C
+    from . import pillars_uk as P
+    for _round in range(len(plan.rooms)):
+        dark = _dark_rooms(L, plan)
+        if not dark:
+            return
+        changed = False
+        for idx in dark:
+            if _hang_switch(L, C, P, plan, idx):
+                changed = True
+        for idx in sorted(_dark_rooms(L, plan), reverse=True):
+            into = _same_kind_neighbour(plan, idx)
+            if into:
+                _join(plan, idx, into)
+                changed = True
+                break                   # (the rooms renumbered: look again)
+        if not changed:
+            return
+
+
+def _dark_rooms(L, plan) -> list:
+    lit = {plan.grid[y][x] for r, x, y, _o in plan.furniture if r == L.SWITCH
+           if 0 <= y < len(plan.grid) and 0 <= x < len(plan.grid[0])}
+    present = {v for row in plan.grid for v in row if v}
+    return sorted(i for i in present - lit
+                  if plan.rooms[i - 1].kind != "empty" and not plan.rooms[i - 1].is_shaft)
+
+
+def _hang_switch(L, C, P, plan, idx) -> bool:
+    g = plan.grid
+    h, w = len(g), len(g[0])
+
+    def room(c):
+        return g[c[1]][c[0]] if 0 <= c[0] < w and 0 <= c[1] < h else 0
+
+    def cells(f):
+        role, x, y, o = f
+        return L._cells_for(role, x, y, o) if role in C.FURNITURE and o in C.FURNITURE[role] else [(x, y)]
+    blocked = set(plan.doors) | set(plan.open_edge) | set(plan.windows) | set(getattr(plan, "shop_front", None) or ())
+    hung, solid = set(), {}
+    for f in plan.furniture:
+        if C.FURNITURE_LAYERS.get(f[0], "Furniture") == "Furniture":
+            for c in cells(f):
+                solid[c] = f
+        elif f[3] in STEP:
+            hung |= {_edge(*c, f[3]) for c in cells(f)}
+    pillars = {i for i, r in enumerate(plan.rooms, 1) if r.kind == P.KIND}
+    slots = []
+    for y in range(h):
+        for x in range(w):
+            if g[y][x] != idx:
+                continue
+            for side, (dx, dy) in STEP.items():
+                n = (x + dx, y + dy)
+                e = _edge(x, y, side)
+                if room(n) == idx or e in blocked or e in hung:
+                    continue
+                piece = solid.get((x, y))
+                if piece is not None and piece[0] not in DROPPABLE:
+                    continue
+                # a pillar's face first, then a free square, then the rest
+                slots.append(((room(n) not in pillars, piece is not None, y, x), x, y, side, piece))
+    if not slots:
+        return False
+    _key, x, y, side, piece = min(slots)
+    if piece is not None:
+        plan.furniture.remove(piece)
+    plan.furniture.append((L.SWITCH, x, y, L._facing(L.SWITCH, side)))
+    return True
+
+
+def _same_kind_neighbour(plan, idx) -> int:
+    """The room of the same kind that `idx` shares the most open edges with (0: none)."""
+    g = plan.grid
+    kind = plan.rooms[idx - 1].kind
+    shared = collections.Counter()
+    for x, y, d in plan.open_edge:
+        a, b = ((x - 1, y), (x, y)) if d == "W" else ((x, y - 1), (x, y))
+        if not all(0 <= q[1] < len(g) and 0 <= q[0] < len(g[0]) for q in (a, b)):
+            continue
+        ra, rb = g[a[1]][a[0]], g[b[1]][b[0]]
+        other = rb if ra == idx else ra if rb == idx else 0
+        if other and other != idx and plan.rooms[other - 1].kind == kind:
+            shared[other] += 1
+    return shared.most_common(1)[0][0] if shared else 0
+
+
+def _join(plan, a, b) -> None:
+    """Room `a` into room `b` (their open edges between gone), the rooms renumbered."""
+    g = plan.grid
+    h, w = len(g), len(g[0])
+
+    def between(e):
+        x, y, d = e
+        p, q = ((x - 1, y), (x, y)) if d == "W" else ((x, y - 1), (x, y))
+        if not all(0 <= c[1] < h and 0 <= c[0] < w for c in (p, q)):
+            return False
+        return {g[p[1]][p[0]], g[q[1]][q[0]]} == {a, b}
+    plan.open_edge = {e for e in plan.open_edge if not between(e)}
+    ra, rb = plan.rooms[a - 1], plan.rooms[b - 1]
+    rb.x0, rb.y0 = min(ra.x0, rb.x0), min(ra.y0, rb.y0)
+    rb.x1, rb.y1 = max(ra.x1, rb.x1), max(ra.y1, rb.y1)
+    del plan.rooms[a - 1]
+    for y in range(h):
+        row = g[y]
+        for x in range(w):
+            v = row[x]
+            if v == a:
+                v = b
+            row[x] = v - 1 if v > a else v
+    zones = getattr(plan, "zones", None)
+    if zones is not None:
+        plan.zones = {(i - 1 if i > a else i): z for i, z in zones.items() if i != a}
 
 
 def outcrops(frame: Frame, cells: set, ad: dict, lobby, d_boh: int) -> list:
@@ -1116,6 +1343,30 @@ def _raw(C, sprite: str) -> str:
     return role
 
 
+def _clear_the_way(L, building) -> None:
+    """KnoxMap UK: Build's _clear_the_way less _make_way_for_windows (upstream 1.8). That pass
+    stands whatever is in a door's or open edge's clearance against another wall; the store's
+    counters stand along their room's open edge on purpose, so it pulled the display counters
+    into the corner and boxed in the sink behind them (and moved the café's kit)."""
+    L._doors_off_stairs(building)
+    for level, storey in enumerate(building.storeys):
+        starts = L._ways_in(building, level, storey)
+        if not starts:
+            continue
+        for _round in range(6):
+            gone = L._open_up(storey, starts)
+            if not gone:
+                break
+            under = {(f[1], f[2]) for i, f in enumerate(storey.furniture)       # a cabinet goes with
+                     if i in gone and f[0].startswith("counter")}              # the counter under it
+            gone |= {i for i, f in enumerate(storey.furniture)
+                     if f[0] in ("wall_cabinet", "microwave") and (f[1], f[2]) in under}
+            storey.furniture = [f for i, f in enumerate(storey.furniture) if i not in gone]
+    L._off_narrow_spots(building)
+    L._thin_clutter(building)
+    L._seat_the_desks(building)
+
+
 def _free_the_way(L, plan) -> None:
     """Take out what can't be reached, and what boxes in what must stay (an oven in a corner
     behind a rack) or stands on a light switch's square: DROPPABLE pieces only, a few rounds."""
@@ -1222,12 +1473,35 @@ def _aisles(C, put, cs, front, mix, ends, walled=None):
     squares of fitting and an aisle of two (a run every 4 squares across), each run one
     fitting from `mix` in turn, a promotion (`ends`) at each end. A run along y is the
     fitting facing E beside the one facing W; along x, facing S over facing N."""
+    along_y, firsts, t0, t1 = _runs(cs, front, walled)
+    n = 0
+    for k, s in enumerate(firsts):
+        role = mix[k % len(mix)]
+        step = 1 if len(C.FURNITURE[role].get("E" if along_y else "S", {})) == 1 else 2
+        laid = []
+        for t in range(t0, t1 - step + 2, step):
+            if along_y:
+                ok = put(role, s, t, "E") and put(role, s + 1, t, "W")
+            else:
+                ok = put(role, t, s, "S") and put(role, t, s + 1, "N")
+            if ok:
+                laid.append(t)
+        if laid:
+            for t in (min(laid) - 1, max(laid) + step):
+                piece = ends[n % len(ends)]
+                x, y = (s, t) if along_y else (t, s)
+                if put(piece, x, y, "N" if "N" in C.FURNITURE[piece] else next(iter(C.FURNITURE[piece]))):
+                    n += 1
+
+
+def _runs(cs, front, walled=None):
+    """Where _aisles lays a block's runs: (along_y, each run's first line - the run is
+    that line and the next -, the first and last square along a run)."""
     xs = [x for x, _ in cs]
     ys = [y for _, y in cs]
     along_y = front in ("N", "S")
     lo_a, hi_a = (min(xs), max(xs)) if along_y else (min(ys), max(ys))
     lo_r, hi_r = (min(ys), max(ys)) if along_y else (min(xs), max(xs))
-    n = 0
     # (user: "you can't get to the units along the wall"): from a lined wall, its fittings and
     # an aisle of two before a run (3); from an open edge one, the neighbour's aisle adding
     # to it; and at a run's ends a promotion as well (4 from a wall, 2 from an open edge)
@@ -1244,20 +1518,4 @@ def _aisles(C, put, cs, front, mix, ends, walled=None):
     room_for = (hi_a - m_hi) - (lo_a + m_lo) + 1
     runs = max(0, (room_for + 2) // 4)
     first = lo_a + m_lo + (room_for - (4 * runs - 2)) // 2
-    for k, s in enumerate(range(first, first + 4 * runs, 4)):
-        role = mix[k % len(mix)]
-        step = 1 if len(C.FURNITURE[role].get("E" if along_y else "S", {})) == 1 else 2
-        laid = []
-        for t in range(lo_r + t_lo, hi_r - t_hi - step + 2, step):
-            if along_y:
-                ok = put(role, s, t, "E") and put(role, s + 1, t, "W")
-            else:
-                ok = put(role, t, s, "S") and put(role, t, s + 1, "N")
-            if ok:
-                laid.append(t)
-        if laid:
-            for t in (min(laid) - 1, max(laid) + step):
-                piece = ends[n % len(ends)]
-                x, y = (s, t) if along_y else (t, s)
-                if put(piece, x, y, "N" if "N" in C.FURNITURE[piece] else next(iter(C.FURNITURE[piece]))):
-                    n += 1
+    return along_y, list(range(first, first + 4 * runs, 4)), lo_r + t_lo, hi_r - t_hi

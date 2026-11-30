@@ -292,7 +292,80 @@ def spray(seed, leaf, colours, flowers=None, berries=None):
     return im
 
 
+# A pasture's sward (user, 2026-11-10: in place of vanilla's dry long-grass tufts on the painted
+# grass): greener and shorter than the meadow, ryegrass and cocksfoot greens; Yorkshire fog's soft
+# pink-mauve heads; buttercups held above it; daisies down in it.
+SWARD = [(92, 124, 42), (106, 136, 48), (118, 146, 54), (130, 152, 58), (144, 158, 66)]
+
+
+def _soft_foot(im, rng, band=0.15):
+    """Fade the card's foot (its bottom `band`), and thin it at random, so a tuft has no hard,
+    dark line where the crossed cards meet the ground (the review: "bow-tie" feet)."""
+    px = im.load()
+    W, H = im.size
+    top = int(H * (1 - band))
+    for y in range(top, H):
+        f = 0.25 + 0.75 * (H - y) / max(1, H - top)
+        for x in range(W):
+            r, g, b, a = px[x, y]
+            if a:
+                a = 0 if rng.random() < 0.3 else int(a * f)
+                px[x, y] = (r, g, b, a)
+    return im
+
+
+def _head(d, rng, tip, colour):
+    """Yorkshire fog's soft panicle: two or three small overlapping ovals up the blade's tip."""
+    for k in range(rng.randint(2, 3)):
+        x, y = tip[0] + rng.uniform(-2, 2), tip[1] + k * 5
+        d.ellipse((x - 3, y - 4, x + 3, y + 4), fill=jitter(colour, rng, 6)[:3] + (190,))
+
+
+def sward(seed, w=0.3, h=0.42, blades=40, heads=None, flowers=None, n_flowers=0, low=False, two_tone=None):
+    """A tuft of pasture grass; heads: Yorkshire fog's colour; flowers: (petal, centre) colours,
+    n_flowers of them, on stems above the grass or (low: daisies) down among it, spaced apart;
+    two_tone: a second petal colour for half the flowers (buttercups not one flat yellow)."""
+    rng = random.Random(seed)
+    im, d = card(w, h)
+    W, H = im.size
+    for _ in range(blades):
+        x = rng.uniform(0.2, 0.8) * W
+        height = rng.uniform(0.3, 0.9) * H * (0.55 if low else 1.0)
+        tip = blade(d, rng, x, H, height, rng.uniform(-0.35, 0.35), jitter(rng.choice(SWARD), rng, 10),
+                    rng.randint(3, 5))
+        if heads and height > 0.6 * H and rng.random() < 0.25:
+            _head(d, rng, tip, heads)
+    shade_foot(im, depth=0.7)            # before the flowers: shaded, the daisies came out grey
+    _soft_foot(im, rng)
+    if flowers:
+        d = ImageDraw.Draw(im)
+        petal, centre = flowers
+        placed = []
+        for _ in range(n_flowers * 6):
+            if len(placed) >= n_flowers:
+                break
+            x = rng.uniform(0.15, 0.85) * W
+            y = rng.uniform(0.5, 0.9) * H if low else rng.uniform(0.08, 0.45) * H
+            r = rng.randint(5, 6) if low else rng.randint(5, 7)
+            if any((x - a) ** 2 + (y - b) ** 2 < (2.5 * r) ** 2 for a, b in placed):
+                continue
+            placed.append((x, y))
+            if not low:
+                d.line([(x, y), (x + rng.uniform(-6, 6), H * 0.9)], fill=jitter((88, 124, 46), rng), width=2)
+            colour = two_tone if (two_tone and len(placed) % 2) else petal
+            d.ellipse((x - r, y - r, x + r, y + r), fill=colour)
+            if centre:
+                d.ellipse((x - 2, y - 2, x + 2, y + 2), fill=centre)
+    return im
+
+
 SPECIES = {
+    "sward": lambda k: sward(2000 + k),
+    "sward_fog": lambda k: sward(2100 + k, heads=(192, 182, 172)),
+    "sward_buttercups": lambda k: sward(2200 + k, flowers=((250, 220, 30, 255), None), n_flowers=8,
+                                        two_tone=(226, 182, 24, 255)),
+    "sward_daisies": lambda k: sward(2300 + k, h=0.3, flowers=((246, 246, 240, 255), (240, 200, 40, 255)),
+                                     n_flowers=7, low=True),
     "grass": lambda k: grass(100 + k),
     "grass_seeding": lambda k: grass(200 + k, heads=True),
     "grass_buttercups": lambda k: grass(300 + k, flowers=((246, 214, 40, 255), None)),

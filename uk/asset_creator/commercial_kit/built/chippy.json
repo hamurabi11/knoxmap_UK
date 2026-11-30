@@ -1,0 +1,511 @@
+{
+ "sheet": "commercial_chippy_uk_01",
+ "wall_sheets": [
+  "walls_commercial_uk_01_inside_chippy_white",
+  "walls_commercial_uk_01_inside_chippy_cream",
+  "walls_commercial_uk_01_inside_kitchen_white"
+ ],
+ "furniture": {
+  "uk_range_pan": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_0"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_1"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_2"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_3"
+   }
+  },
+  "uk_range_pan_open": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_4"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_5"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_6"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_7"
+   }
+  },
+  "uk_range_scuttle": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_8"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_9"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_10"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_11"
+   }
+  },
+  "uk_range_end_l": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_12"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_13"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_14"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_15"
+   }
+  },
+  "uk_range_end_r": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_16"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_17"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_18"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_19"
+   }
+  },
+  "uk_range_counter": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_20"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_21"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_22"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_23"
+   }
+  },
+  "uk_range_counter_till": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_24"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_25"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_26"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_27"
+   }
+  },
+  "uk_chippy_counter": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_28"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_29"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_30"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_31"
+   }
+  },
+  "uk_chippy_counter_condiments": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_32"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_33"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_34"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_35"
+   }
+  },
+  "uk_chippy_counter_till": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_36"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_37"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_38"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_39"
+   }
+  },
+  "uk_chippy_menu": {
+   "W": {
+    "0,1": "commercial_chippy_uk_01_40",
+    "0,0": "commercial_chippy_uk_01_41"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_42",
+    "1,0": "commercial_chippy_uk_01_43"
+   }
+  },
+  "uk_chippy_chalkboard": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_44"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_45"
+   }
+  },
+  "uk_fly_killer": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_46"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_47"
+   }
+  },
+  "uk_queue_rail": {
+   "N": {
+    "0,0": "commercial_chippy_uk_01_48"
+   },
+   "W": {
+    "0,0": "commercial_chippy_uk_01_49"
+   }
+  },
+  "uk_potato_peeler": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_50"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_51"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_52"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_53"
+   }
+  },
+  "uk_potato_sacks": {
+   "N": {
+    "0,0": "commercial_chippy_uk_01_54"
+   },
+   "W": {
+    "0,0": "commercial_chippy_uk_01_54"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_54"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_54"
+   }
+  },
+  "uk_chippy_sign": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_55"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_56"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_69"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_70"
+   }
+  },
+  "uk_chippy_fish_sign": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_57"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_58"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_71"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_72"
+   }
+  },
+  "uk_chippy_fish_plaque": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_59"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_60"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_73"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_74"
+   }
+  },
+  "uk_chippy_card_open": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_61"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_62"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_75"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_76"
+   }
+  },
+  "uk_chippy_card_hours": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_63"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_64"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_77"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_78"
+   }
+  },
+  "uk_chippy_card_eat_in": {
+   "W": {
+    "0,0": "commercial_chippy_uk_01_65"
+   },
+   "N": {
+    "0,0": "commercial_chippy_uk_01_66"
+   },
+   "S": {
+    "0,0": "commercial_chippy_uk_01_79"
+   },
+   "E": {
+    "0,0": "commercial_chippy_uk_01_80"
+   }
+  },
+  "uk_chippy_a_board": {
+   "N": {
+    "0,0": "commercial_chippy_uk_01_67"
+   },
+   "W": {
+    "0,0": "commercial_chippy_uk_01_68"
+   }
+  }
+ },
+ "wall_sets": {
+  "chippy_white": {
+   "category": "interior_walls",
+   "tiles": {
+    "West": "walls_commercial_uk_01_inside_chippy_white_0",
+    "North": "walls_commercial_uk_01_inside_chippy_white_1",
+    "NorthWest": "walls_commercial_uk_01_inside_chippy_white_2",
+    "SouthEast": "walls_commercial_uk_01_inside_chippy_white_3",
+    "WestWindow": "walls_commercial_uk_01_inside_chippy_white_4",
+    "NorthWindow": "walls_commercial_uk_01_inside_chippy_white_5",
+    "WestDoor": "walls_commercial_uk_01_inside_chippy_white_6",
+    "NorthDoor": "walls_commercial_uk_01_inside_chippy_white_7",
+    "WestWindow1": "walls_commercial_uk_01_inside_chippy_white_8",
+    "NorthWindow1": "walls_commercial_uk_01_inside_chippy_white_9",
+    "WestWindow2": "walls_commercial_uk_01_inside_chippy_white_10",
+    "NorthWindow2": "walls_commercial_uk_01_inside_chippy_white_11",
+    "WestWindow3": "walls_commercial_uk_01_inside_chippy_white_12",
+    "NorthWindow3": "walls_commercial_uk_01_inside_chippy_white_13",
+    "WestWindow4": "walls_commercial_uk_01_inside_chippy_white_14",
+    "NorthWindow4": "walls_commercial_uk_01_inside_chippy_white_15",
+    "WestWindow5": "walls_commercial_uk_01_inside_chippy_white_16",
+    "NorthWindow5": "walls_commercial_uk_01_inside_chippy_white_17",
+    "WestWindow6": "walls_commercial_uk_01_inside_chippy_white_18",
+    "NorthWindow6": "walls_commercial_uk_01_inside_chippy_white_19",
+    "WestWindow7": "walls_commercial_uk_01_inside_chippy_white_20",
+    "NorthWindow7": "walls_commercial_uk_01_inside_chippy_white_21",
+    "WestWindow8": "walls_commercial_uk_01_inside_chippy_white_22",
+    "NorthWindow8": "walls_commercial_uk_01_inside_chippy_white_23",
+    "WestWindow9": "walls_commercial_uk_01_inside_chippy_white_24",
+    "NorthWindow9": "walls_commercial_uk_01_inside_chippy_white_25",
+    "WestWindow10": "walls_commercial_uk_01_inside_chippy_white_26",
+    "NorthWindow10": "walls_commercial_uk_01_inside_chippy_white_27",
+    "WestWindow11": "walls_commercial_uk_01_inside_chippy_white_28",
+    "NorthWindow11": "walls_commercial_uk_01_inside_chippy_white_29",
+    "WestWindow12": "walls_commercial_uk_01_inside_chippy_white_30",
+    "NorthWindow12": "walls_commercial_uk_01_inside_chippy_white_31",
+    "WestWindow13": "walls_commercial_uk_01_inside_chippy_white_32",
+    "NorthWindow13": "walls_commercial_uk_01_inside_chippy_white_33",
+    "WestWindow14": "walls_commercial_uk_01_inside_chippy_white_34",
+    "NorthWindow14": "walls_commercial_uk_01_inside_chippy_white_35",
+    "WestWindow15": "walls_commercial_uk_01_inside_chippy_white_36",
+    "NorthWindow15": "walls_commercial_uk_01_inside_chippy_white_37",
+    "WestWindow16": "walls_commercial_uk_01_inside_chippy_white_38",
+    "NorthWindow16": "walls_commercial_uk_01_inside_chippy_white_39",
+    "WestWindow17": "walls_commercial_uk_01_inside_chippy_white_40",
+    "NorthWindow17": "walls_commercial_uk_01_inside_chippy_white_41",
+    "WestWindow18": "walls_commercial_uk_01_inside_chippy_white_42",
+    "NorthWindow18": "walls_commercial_uk_01_inside_chippy_white_43"
+   }
+  },
+  "chippy_cream": {
+   "category": "interior_walls",
+   "tiles": {
+    "West": "walls_commercial_uk_01_inside_chippy_cream_0",
+    "North": "walls_commercial_uk_01_inside_chippy_cream_1",
+    "NorthWest": "walls_commercial_uk_01_inside_chippy_cream_2",
+    "SouthEast": "walls_commercial_uk_01_inside_chippy_cream_3",
+    "WestWindow": "walls_commercial_uk_01_inside_chippy_cream_4",
+    "NorthWindow": "walls_commercial_uk_01_inside_chippy_cream_5",
+    "WestDoor": "walls_commercial_uk_01_inside_chippy_cream_6",
+    "NorthDoor": "walls_commercial_uk_01_inside_chippy_cream_7",
+    "WestWindow1": "walls_commercial_uk_01_inside_chippy_cream_8",
+    "NorthWindow1": "walls_commercial_uk_01_inside_chippy_cream_9",
+    "WestWindow2": "walls_commercial_uk_01_inside_chippy_cream_10",
+    "NorthWindow2": "walls_commercial_uk_01_inside_chippy_cream_11",
+    "WestWindow3": "walls_commercial_uk_01_inside_chippy_cream_12",
+    "NorthWindow3": "walls_commercial_uk_01_inside_chippy_cream_13",
+    "WestWindow4": "walls_commercial_uk_01_inside_chippy_cream_14",
+    "NorthWindow4": "walls_commercial_uk_01_inside_chippy_cream_15",
+    "WestWindow5": "walls_commercial_uk_01_inside_chippy_cream_16",
+    "NorthWindow5": "walls_commercial_uk_01_inside_chippy_cream_17",
+    "WestWindow6": "walls_commercial_uk_01_inside_chippy_cream_18",
+    "NorthWindow6": "walls_commercial_uk_01_inside_chippy_cream_19",
+    "WestWindow7": "walls_commercial_uk_01_inside_chippy_cream_20",
+    "NorthWindow7": "walls_commercial_uk_01_inside_chippy_cream_21",
+    "WestWindow8": "walls_commercial_uk_01_inside_chippy_cream_22",
+    "NorthWindow8": "walls_commercial_uk_01_inside_chippy_cream_23",
+    "WestWindow9": "walls_commercial_uk_01_inside_chippy_cream_24",
+    "NorthWindow9": "walls_commercial_uk_01_inside_chippy_cream_25",
+    "WestWindow10": "walls_commercial_uk_01_inside_chippy_cream_26",
+    "NorthWindow10": "walls_commercial_uk_01_inside_chippy_cream_27",
+    "WestWindow11": "walls_commercial_uk_01_inside_chippy_cream_28",
+    "NorthWindow11": "walls_commercial_uk_01_inside_chippy_cream_29",
+    "WestWindow12": "walls_commercial_uk_01_inside_chippy_cream_30",
+    "NorthWindow12": "walls_commercial_uk_01_inside_chippy_cream_31",
+    "WestWindow13": "walls_commercial_uk_01_inside_chippy_cream_32",
+    "NorthWindow13": "walls_commercial_uk_01_inside_chippy_cream_33",
+    "WestWindow14": "walls_commercial_uk_01_inside_chippy_cream_34",
+    "NorthWindow14": "walls_commercial_uk_01_inside_chippy_cream_35",
+    "WestWindow15": "walls_commercial_uk_01_inside_chippy_cream_36",
+    "NorthWindow15": "walls_commercial_uk_01_inside_chippy_cream_37",
+    "WestWindow16": "walls_commercial_uk_01_inside_chippy_cream_38",
+    "NorthWindow16": "walls_commercial_uk_01_inside_chippy_cream_39",
+    "WestWindow17": "walls_commercial_uk_01_inside_chippy_cream_40",
+    "NorthWindow17": "walls_commercial_uk_01_inside_chippy_cream_41",
+    "WestWindow18": "walls_commercial_uk_01_inside_chippy_cream_42",
+    "NorthWindow18": "walls_commercial_uk_01_inside_chippy_cream_43"
+   }
+  },
+  "kitchen_white": {
+   "category": "interior_walls",
+   "tiles": {
+    "West": "walls_commercial_uk_01_inside_kitchen_white_0",
+    "North": "walls_commercial_uk_01_inside_kitchen_white_1",
+    "NorthWest": "walls_commercial_uk_01_inside_kitchen_white_2",
+    "SouthEast": "walls_commercial_uk_01_inside_kitchen_white_3",
+    "WestWindow": "walls_commercial_uk_01_inside_kitchen_white_4",
+    "NorthWindow": "walls_commercial_uk_01_inside_kitchen_white_5",
+    "WestDoor": "walls_commercial_uk_01_inside_kitchen_white_6",
+    "NorthDoor": "walls_commercial_uk_01_inside_kitchen_white_7",
+    "WestWindow1": "walls_commercial_uk_01_inside_kitchen_white_8",
+    "NorthWindow1": "walls_commercial_uk_01_inside_kitchen_white_9",
+    "WestWindow2": "walls_commercial_uk_01_inside_kitchen_white_10",
+    "NorthWindow2": "walls_commercial_uk_01_inside_kitchen_white_11",
+    "WestWindow3": "walls_commercial_uk_01_inside_kitchen_white_12",
+    "NorthWindow3": "walls_commercial_uk_01_inside_kitchen_white_13",
+    "WestWindow4": "walls_commercial_uk_01_inside_kitchen_white_14",
+    "NorthWindow4": "walls_commercial_uk_01_inside_kitchen_white_15",
+    "WestWindow5": "walls_commercial_uk_01_inside_kitchen_white_16",
+    "NorthWindow5": "walls_commercial_uk_01_inside_kitchen_white_17",
+    "WestWindow6": "walls_commercial_uk_01_inside_kitchen_white_18",
+    "NorthWindow6": "walls_commercial_uk_01_inside_kitchen_white_19",
+    "WestWindow7": "walls_commercial_uk_01_inside_kitchen_white_20",
+    "NorthWindow7": "walls_commercial_uk_01_inside_kitchen_white_21",
+    "WestWindow8": "walls_commercial_uk_01_inside_kitchen_white_22",
+    "NorthWindow8": "walls_commercial_uk_01_inside_kitchen_white_23",
+    "WestWindow9": "walls_commercial_uk_01_inside_kitchen_white_24",
+    "NorthWindow9": "walls_commercial_uk_01_inside_kitchen_white_25",
+    "WestWindow10": "walls_commercial_uk_01_inside_kitchen_white_26",
+    "NorthWindow10": "walls_commercial_uk_01_inside_kitchen_white_27",
+    "WestWindow11": "walls_commercial_uk_01_inside_kitchen_white_28",
+    "NorthWindow11": "walls_commercial_uk_01_inside_kitchen_white_29",
+    "WestWindow12": "walls_commercial_uk_01_inside_kitchen_white_30",
+    "NorthWindow12": "walls_commercial_uk_01_inside_kitchen_white_31",
+    "WestWindow13": "walls_commercial_uk_01_inside_kitchen_white_32",
+    "NorthWindow13": "walls_commercial_uk_01_inside_kitchen_white_33",
+    "WestWindow14": "walls_commercial_uk_01_inside_kitchen_white_34",
+    "NorthWindow14": "walls_commercial_uk_01_inside_kitchen_white_35",
+    "WestWindow15": "walls_commercial_uk_01_inside_kitchen_white_36",
+    "NorthWindow15": "walls_commercial_uk_01_inside_kitchen_white_37",
+    "WestWindow16": "walls_commercial_uk_01_inside_kitchen_white_38",
+    "NorthWindow16": "walls_commercial_uk_01_inside_kitchen_white_39",
+    "WestWindow17": "walls_commercial_uk_01_inside_kitchen_white_40",
+    "NorthWindow17": "walls_commercial_uk_01_inside_kitchen_white_41",
+    "WestWindow18": "walls_commercial_uk_01_inside_kitchen_white_42",
+    "NorthWindow18": "walls_commercial_uk_01_inside_kitchen_white_43"
+   }
+  }
+ },
+ "rooms": {
+  "restaurantdining": {
+   "walls": [
+    "chippy_white",
+    "chippy_cream"
+   ],
+   "range": {
+    "end_l": "uk_range_end_l",
+    "middle": [
+     "uk_range_scuttle",
+     "uk_range_pan",
+     "uk_range_pan_open",
+     "uk_range_pan"
+    ],
+    "end_r": "uk_range_end_r",
+    "line_end": [
+     "uk_range_counter_till",
+     "uk_range_counter"
+    ],
+    "behind": 1
+   },
+   "small": [
+    "uk_chippy_counter_till",
+    "uk_chippy_counter",
+    "uk_chippy_counter_condiments"
+   ],
+   "back_wall": [
+    "uk_chippy_menu"
+   ],
+   "wall": [
+    "uk_chippy_chalkboard",
+    "uk_fly_killer"
+   ],
+   "queue": "uk_queue_rail"
+  },
+  "seafoodkitchen": {
+   "walls": [
+    "kitchen_white"
+   ],
+   "kit": [
+    "uk_potato_peeler",
+    "uk_potato_sacks"
+   ]
+  }
+ },
+ "outside": {
+  "sign": [
+   "uk_chippy_fish_sign",
+   "uk_chippy_sign"
+  ],
+  "plaque": "uk_chippy_fish_plaque",
+  "window": [
+   "uk_chippy_card_open",
+   "uk_chippy_card_hours",
+   "uk_chippy_card_eat_in"
+  ],
+  "a_board": "uk_chippy_a_board"
+ }
+}

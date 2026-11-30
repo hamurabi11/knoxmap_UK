@@ -7,7 +7,9 @@ away from its street, else its two ends, never its street front (a pub whose str
 is not known gets none): each bench two squares along the pub's wall, in rows ROWS
 squares out from it, a square clear round it, on ground no building, lot, road, water,
 pavement, forecourt or car park holds. Laid as pumps.py lays the pumps: in
-tile-only lots, one per map cell.
+tile-only lots, one per map cell. An estate pub (shopfront_uk.ESTATE_RECTS: export_regional
+`pub_kind` "estate") gets the steel-framed picnic tables of its patio instead
+(asset_creator/commercial_kit/pub_decor.py `steel_picnic`), laid the same way.
 """
 from __future__ import annotations
 
@@ -27,6 +29,25 @@ SPACING = 3                 # squares between benches' starts along a row (a ben
 BACK = {"N": "S", "S": "N", "E": "W", "W": "E"}
 
 
+def _steel_parts() -> dict | None:
+    """pub_decor.json's steel picnic table as the timber bench's parts (bench_x_0 ...)."""
+    import json
+    from ukdirs import assets
+    path = assets("commercial_kit", "built", "pub_decor.json")
+    try:
+        with open(path or "", encoding="utf-8") as f:
+            steel = (json.load(f).get("parts") or {}).get("steel_picnic") or {}
+    except (OSError, ValueError):
+        return None
+    out = {f"bench_{k}": steel.get(k) for k in ("x_0", "x_1", "y_0", "y_1")}
+    return out if all(out.values()) else None
+
+
+def _overlaps(rect, rects) -> bool:
+    x0, y0, w, h = rect
+    return any(x0 < rx + rw and rx < x0 + w and y0 < ry + rh and ry < y0 + h for rx, ry, rw, rh in rects)
+
+
 def place_benches(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
                   pubs: list, overlay: dict | None) -> tuple[list, int]:
     """Benches behind each pub of `pubs` - (x0, y0, width, height, street side or None).
@@ -34,6 +55,7 @@ def place_benches(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
     from .world import Placement
 
     parts = ((overlay or {}).get("pub_props") or {}).get("parts")
+    steel = _steel_parts()
     bmp = os.path.join(out_dir, f"{map_name}.bmp")
     if not pubs or not parts or not os.path.exists(bmp):
         return [], 0
@@ -49,10 +71,13 @@ def place_benches(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
         return (x >= 0 and y >= 0 and x + w <= W and y + h <= H
                 and not blocked[y:y + h, x:x + w].any())
 
+    from .shopfront_uk import ESTATE_RECTS
     tiles, n = [], 0
+    timber = parts
     for x0, y0, w, h, street in pubs:
         if street not in BACK:
             continue                                # no street known: its front is not known either
+        parts = steel if steel and _overlaps((x0, y0, w, h), ESTATE_RECTS) else timber
         back = BACK[street]
         sides = [back] + [s for s in SIDES if s not in (back, street)]
         placed = 0

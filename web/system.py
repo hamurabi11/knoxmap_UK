@@ -12,6 +12,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file
 
 import knoxlog
+import knoxpaths
 from generator import osm
 from knoxbuild import mapstate
 from knoxbuild.settings import PRESETS, Settings
@@ -85,7 +86,7 @@ def _language_strings(path: Path) -> dict:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
-        english, _, theirs = line.partition("=")
+        english, _, theirs = line.partition(" = ") if " = " in line else line.partition("=")
         english, theirs = english.strip(), theirs.strip()
         # A line left as the English is simply not translated.
         if english and theirs and english != theirs:
@@ -93,12 +94,30 @@ def _language_strings(path: Path) -> dict:
     return out
 
 
+def _language_name(path: Path) -> str:
+    """What the language calls itself: a "# name: Português (Brasil)" line near the
+    top, else the file's name - which cannot carry an accent or a bracket."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _ in range(30):
+                line = f.readline()
+                if not line:
+                    break
+                if line.lower().startswith("# name:"):
+                    name = line.split(":", 1)[1].strip()
+                    if name:
+                        return name[:40]
+    except OSError:
+        pass
+    return path.stem[:1].upper() + path.stem[1:]
+
+
 @bp.route("/api/languages")
 def api_languages():
     files = sorted(LANG_DIR.glob("*.txt")) if LANG_DIR.is_dir() else []
     import knoxpaths
     return jsonify({
-        "languages": [{"file": f.stem, "name": f.stem[:1].upper() + f.stem[1:],
+        "languages": [{"file": f.stem, "name": _language_name(f),
                        "lines": len(_language_strings(f))} for f in files],
         "current": knoxpaths.load_config().get("language", "english"),
         "folder": str(LANG_DIR),
@@ -130,6 +149,59 @@ def api_setup_status():
     return jsonify(_setup_report())
 
 
+# The optional pieces that are a pip install away, by the id the setup report
+# gives them. Nothing else may be installed through the endpoint: it runs pip
+# on the player's PC, and a name the page sent would be a name anybody's page
+# could send. The two ids are the report's own, so the page asks for what the
+# report offered and the two cannot drift apart.
+OPTIONAL_PACKAGES = {
+    "overture": ("duckdb", "Fill gaps from Overture"),
+    "room_solver": ("ortools", "Planned house rooms"),
+}
+
+
+@bp.route("/api/install-optional", methods=["POST"])
+def api_install_optional():
+    """Install one optional package into the Python KnoxMap is running on.
+
+    That interpreter and not "the system": a player's KnoxMap runs from its own
+    .venv (setup.sh, Setup.bat), and a package installed anywhere else is one
+    the app cannot import. It used to be a line in a readiness list telling the
+    player to find that Python and run pip themselves, which is where the
+    report of a town with no buildings in it ended up (#86).
+    """
+    import importlib
+    import subprocess
+
+    wanted = str(_json_body().get("id") or "")
+    if wanted not in OPTIONAL_PACKAGES:
+        return jsonify({"error": f"{wanted!r} is not an optional package KnoxMap installs."}), 400
+    package, what = OPTIONAL_PACKAGES[wanted]
+    log.info("installing %s for %s with %s", package, what, sys.executable)
+    try:
+        done = subprocess.run([sys.executable, "-m", "pip", "install",
+                               "--disable-pip-version-check", package],
+                              capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        return failed(f"Installing {package} took longer than ten minutes. Check the "
+                      "internet connection and try again.", 504)
+    except OSError as exc:
+        return failed(f"Could not run pip to install {package}: {exc}", 500, exc)
+    if done.returncode != 0:
+        tail = [line for line in (done.stderr or done.stdout or "").splitlines()
+                if line.strip()][-4:]
+        return failed(f"pip could not install {package}: " + " / ".join(tail), 500)
+    importlib.invalidate_caches()
+    try:
+        importlib.import_module(package)
+        ready = True
+    except Exception as exc:  # noqa: BLE001 - installed and unimportable is worth saying
+        log.warning("%s installed but does not import: %s", package, exc)
+        ready = False
+    log.info("installed %s for %s (importable: %s)", package, what, ready)
+    return jsonify({"id": wanted, "package": package, "ready": ready})
+
+
 def _setup_report() -> dict:
     """What is installed, so the page can say exactly what is missing.
 
@@ -154,8 +226,8 @@ def _setup_report() -> dict:
         {"id": "compiler", "ok": bool(cli), "label": "Patched map compiler",
          "fix": f"Run {setup}, or compile by hand with Open in WorldEd."},
         {"id": "game", "ok": bool(game), "label": "Project Zomboid install",
-         "fix": ("Put the folder your Steam games are in under Steam libraries "
-                 f"above - the game's own folder works too - or run {setup} and "
+         "fix": ("Put the folder your Steam games are in under Edit, Steam "
+                 f"libraries - the game's own folder works too - or run {setup} and "
                  "paste the path when it asks."
                  + (" On a Mac the game lives inside ProjectZomboid.app; that "
                     "path is fine, and so is anything above it."
@@ -171,11 +243,28 @@ def _setup_report() -> dict:
          "fix": "KnoxMap is running 32-bit Python, which can only use about 2 GB of "
                 "memory, so anything past a few square kilometres fails. Close KnoxMap "
                 f"and run {setup} again: it fetches a 64-bit Python."},
+        {"id": "python_library", "ok": not _missing_from_python(),
+         "label": "Python's own library",
+         "fix": ("This Python is missing "
+                 + ", ".join(_missing_from_python()[:3])
+                 + ", which comes with Python itself and cannot be installed "
+                 "with pip - something has trimmed or removed part of it, "
+                 "which antivirus software sometimes does. Close KnoxMap, "
+                 "delete the .venv folder beside it (and .python if there is "
+                 f"one), then run {setup} again to build a fresh one. If it "
+                 "keeps happening, install Python from python.org and run "
+                 "Setup once more.")},
         {"id": "tiles", "ok": tiles >= 400, "label": "Tile artwork from your game",
          "fix": f"Run {setup} to extract it from your install."},
         # Added to the tools after KnoxMap 1.0's first setups: without them a
         # compile still works but lays no kerbs or road markings, silently.
-        {"id": "road_rules", "ok": _has_road_rules(tools), "label": "Kerbs and road markings",
+        {"id": "road_rules", "ok": knoxpaths.road_rules_ok(tools),
+         "label": "Kerbs and road markings",
+         "fix": f"Run {setup} again to add them to the map tools."},
+        # Likewise the big trees, and the tree sizes beside them: without
+        # these rules a map still builds, and its woods are undergrowth.
+        {"id": "tree_rules", "ok": knoxpaths.tree_rules_ok(tools),
+         "label": "Big trees",
          "fix": f"Run {setup} again to add them to the map tools."},
     ]
     # Off Windows the compiler is either one built for this system - what
@@ -192,7 +281,16 @@ def _setup_report() -> dict:
                     "install it with your package manager (apt install wine, pacman -S "
                     "wine, dnf install wine), or set KNOXMAP_WINE to the build you want "
                     "used. Everything except Compile works without either."})
+    from generator.roadgraph import rustsearch
     optional = [
+        # Not needed to make a map, but without it the road layout that squares
+        # built-up streets is about a hundred times slower: hours, or days on a city.
+        {"id": "road_router", "ok": rustsearch.available(),
+         "label": "Fast road router (knoxroute)",
+         "fix": "Without it, Road layout's \"Vanilla curves, built-up streets square\" "
+                "routes roads about a hundred times slower. Update KnoxMap to a release "
+                "that includes knoxroute, or build it: cargo build --release in "
+                "rust/knoxroute. The other road layouts don't need it."},
         {"id": "elevators", "ok": knoxpaths.elevators_mod_installed(),
          "label": "Elevators mod (optional)",
          "fix": "Subscribe to it on the Steam Workshop for working lifts in tall buildings."},
@@ -205,11 +303,21 @@ def _setup_report() -> dict:
                 "OpenStreetMap has not got. Install DuckDB into the Python inside "
                 "KnoxMap's own .venv folder: python -m pip install duckdb. Worth it "
                 "where your town is half missing from OSM; nothing else needs it."},
+        {"id": "room_solver", "ok": _ortools_ready(),
+         "label": "OR-Tools (optional)",
+         "fix": "Needed only for Planned house rooms, which lays each house out whole "
+                "with a constraint solver. Install it into the Python inside KnoxMap's "
+                "own .venv folder: python -m pip install ortools. Nothing else needs it."},
         {"id": "erikas_tiles", "ok": knoxpaths.erikas_tiles_ready(),
          "label": "Erika's Tiles (optional)",
          "fix": f"Subscribe to it on the Steam Workshop and run {setup} again for glass shop "
                 "fronts and signs, street signs, and far more varied pictures, posters and "
                 "plants. Maps made with it require it."},
+        {"id": "melos_tiles", "ok": knoxpaths.melos_tiles_ready(),
+         "label": "Melos Tiles (optional)",
+         "fix": f"Subscribe to Melos Tiles for Miles (2879745353) on the Steam Workshop and run "
+                f"{setup} again for hundreds more paintings, plants, shelves, shop fronts and "
+                "signs alongside Erika's Tiles. Maps made with it require it."},
     ]
     return {"ready": all(c["ok"] for c in checks), "checks": checks,
             "optional": optional, "setupCommand": setup,
@@ -307,19 +415,30 @@ def api_zomboid_folder():
                     "chosen": bool(knoxpaths.load_config().get("zomboid_dir"))})
 
 
-def _has_road_rules(tools) -> bool:
-    if not tools:
-        return False
-    rules = tools / "config" / "Rules.txt"
-    try:
-        text = rules.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    # The newest rule, so tools patched before street furniture existed are
-    # sent back through Setup - and no blank litter tile, so are the ones
-    # patched while the litter rule still named trash_01_13 and 14, which the
-    # game draws as a question mark.
-    return "KnoxMap road Yard bed_soil" in text and "trash_01_13" not in text
+# Parts of Python itself that KnoxMap cannot do without: the .tbx and paper
+# map readers (xml), the compressed download beside each map (zlib), the
+# release downloads (ssl, zipfile, tarfile, hashlib) and the Windows folder
+# lookups (ctypes). pip cannot put any of them back - they come with Python -
+# so a copy that is missing one has to be mended or replaced, and saying
+# which one it is turns "No module named 'xml.etree.ElementTree'" halfway
+# through a build into something a person can act on.
+NEEDED_FROM_PYTHON = ("xml.etree.ElementTree", "xml.sax.saxutils", "zlib",
+                      "hashlib", "zipfile", "tarfile", "struct", "socket",
+                      "ssl", "ctypes", "unicodedata")
+
+
+def _missing_from_python() -> list[str]:
+    """Which of them this Python cannot import, in the order above."""
+    import importlib.util
+
+    missing = []
+    for name in NEEDED_FROM_PYTHON:
+        try:
+            if importlib.util.find_spec(name) is None:
+                missing.append(name)
+        except (ImportError, ValueError):
+            missing.append(name)
+    return missing
 
 
 def _overture_ready() -> bool:
@@ -329,6 +448,15 @@ def _overture_ready() -> bool:
         from generator import overture
         return overture.available()
     except Exception:  # noqa: BLE001 - a broken optional extra is just absent
+        return False
+
+
+def _ortools_ready() -> bool:
+    """Whether the room solver (Settings.room_solver) can run here."""
+    import importlib.util
+    try:
+        return importlib.util.find_spec("ortools") is not None
+    except (ImportError, ValueError):
         return False
 
 
@@ -351,8 +479,11 @@ def api_settings():
         # JSON writes 1.0 as 1, so the page cannot tell a float whose default
         # happens to be whole from an int - and a woodland slider built as an
         # integer can only reach 0, 1, 2 or 3. Say which is which.
-        "types": {f.name: ("enum" if f.name in ("building_alignment", "arch_style",
-                                                "height_mix")
+        "types": {f.name: ("enum" if f.name in (
+                              "building_alignment", "arch_style", "project_russia_tiles", "height_mix",
+                              "landcover", "elevation", "hospitals", "winter_look",
+                              "apartment_layout", "apartment_ground_floor")
+                           else "text" if f.name in ("region_override", "building_mix")
                            else "int" if f.type in (int, "int") else "float")
                   for f in fields(Settings)},
         "options": {
@@ -360,18 +491,200 @@ def api_settings():
                 [value, value.capitalize()]
                 for value in BUILDING_ALIGNMENT_OPTIONS],
             "arch_style": [["auto", "Auto"], ["cn", "Chinese"], ["off", "Default"]],
-            "straight_roads": [[0, "As mapped"], [1, "Knox County roads"],
-                               [2, "Knox County, grid where buildings are"]],
+            "project_russia_tiles": [["auto", "Auto"], ["on", "On"], ["off", "Off"]],
+            "apartment_layout": [["classic", "Classic"], ["auto", "Auto"],
+                                 ["landing", "Landing"], ["corridor", "Corridor"]],
+            "apartment_stair_balcony": [[2, "Auto"], [0, "Off"], [1, "On"]],
+            "apartment_ground_floor": [["auto", "Auto"],
+                                       ["residential", "Residential"],
+                                       ["mixed", "Mixed use"]],
+            "straight_roads": [[0, "As mapped"], [5, "Vanilla 45° grid"],
+                               [4, "Knox County straight"],
+                               [2, "Vanilla curves"], [3, "Vanilla curves, built-up streets square"],
+                               [-1, "Knox County, grid where buildings are"]],    # KnoxMap UK
+            "fill_frontage": [[0, "Off"],
+                              [1, "Fill gaps and extend row ends"],
+                              [2, "Fill gaps between buildings only"]],
             "height_mix": [["auto", "As the place is"],
                            ["low", "Mostly low, a few taller"],
                            ["middle", "Mostly middling"],
                            ["tall", "Mostly tall, a few smaller"],
                            ["even", "Every height equally"]],
+            # Enrichment layers (knoxdata/).
+            "landcover": [["worldcover", "ESA WorldCover"],
+                          ["osm", "OpenStreetMap only"], ["off", "Off"]],
+            "elevation": [["3dep", "USGS 3DEP"], ["flat", "Flat"]],
+            "hospitals": [["hifld", "HIFLD"],
+                          ["osm", "OpenStreetMap only"], ["off", "Off"]],
+            "winter_look": [["auto", "Auto"], ["on", "On"], ["off", "Off"]],
         },
         "limits": {k: list(v) for k, v in LIMITS.items()},
         "presets": {name: s.to_dict() for name, s in PRESETS.items()},
     })
 
+
+@bp.route("/api/servers")
+def api_servers():
+    """The dedicated servers on this PC, so the window can offer them.
+
+    A server is a <name>.ini in Zomboid/Server. `save` says a world has
+    already been played there, which is the one thing about adding a map to
+    a server that cannot be undone.
+    """
+    from knoxbuild import serverconf
+
+    try:
+        return jsonify({"servers": serverconf.servers(),
+                        "folder": str(serverconf.server_dir())})
+    except OSError as exc:
+        return failed(f"The server folder could not be read: {exc}", 500, exc)
+
+
+@bp.route("/api/server-setup", methods=["POST"])
+def api_server_setup():
+    """Put an installed map on one of those servers.
+
+    The mod already ships a SERVER SETUP.txt saying what to add; people get
+    it wrong anyway, because the editing is the hard part. Adding one mod to
+    a line of forty without dropping a semicolon, putting the map at the
+    front of Map= while leaving Muldraugh at the back, and naming the spawn
+    regions file for the server rather than the map - which is why players
+    spawn in Muldraugh and nobody knows why (knoxbuild/serverconf.py).
+    """
+    from knoxbuild import serverconf
+    from tools import make_map_mod
+
+    data = _json_body()
+    map_dir = _map_dir(data.get("mapName", ""))
+    if map_dir is None:
+        return jsonify({"error": "Unknown map."}), 404
+    server = str(data.get("server") or "").strip()
+    if not server or any(c in server for c in r'\/:*?"<>|'):
+        return jsonify({"error": "Which server? Give the name of one of the "
+                                 ".ini files in Zomboid/Server."}), 400
+
+    rec = mapstate.installed(str(map_dir)) or {}
+    if not rec.get("modId"):
+        return jsonify({"error": "Install this map first: a server needs the "
+                                 "mod it is going to load."}), 400
+    title = str(rec.get("title") or map_dir.name)
+    mod_id = str(rec["modId"])
+    folder = make_map_mod.folder_name(title, mod_id)
+
+    from knoxbuild import placement as _placement
+    standalone = bool(_placement.standalone(str(map_dir)))
+    extra, workshop = [], []
+    if rec.get("needsErika") or _mod_uses_erika(rec.get("modRoot")):
+        extra.append(knoxpaths.ERIKAS_TILES_MOD_ID)
+        workshop.append(knoxpaths.ERIKAS_TILES_WORKSHOP_ID)
+    if rec.get("needsMelos") or _mod_uses_melos(rec.get("modRoot")):
+        extra.append(knoxpaths.MELOS_TILES_MOD_ID)
+        workshop.append(knoxpaths.MELOS_TILES_WORKSHOP_ID)
+    if _mod_uses_russia(rec.get("modRoot")):
+        extra.append(knoxpaths.PROJECT_RUSSIA_MOD_ID)
+        workshop.append(knoxpaths.PROJECT_RUSSIA_WORKSHOP_ID)
+    if _mod_requires_airport(rec.get("modRoot")):
+        for req_mod, req_wid in knoxpaths.AIRPORT_REQUIRED_MODS:
+            extra.append(req_mod)
+            workshop.append(req_wid)
+    try:
+        report = serverconf.apply(server, mod_id, folder, title=title,
+                                  standalone=standalone, extra_mods=extra,
+                                  workshop=workshop)
+    except FileNotFoundError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except OSError as exc:
+        return failed(f"The server's files could not be written: {exc}", 500, exc)
+    log.info("server setup %s on %s: %s", map_dir.name, server,
+             "; ".join(report["changed"]) or "nothing to change")
+    return jsonify(report)
+
+
+def _mod_requires_airport(mod_root) -> bool:
+    """Whether the installed mod's mod.info requires the Wingsmith aircraft mods."""
+    from pathlib import Path
+
+    if not mod_root:
+        return False
+    want = {m for m, _w in knoxpaths.AIRPORT_REQUIRED_MODS}
+    try:
+        info = Path(str(mod_root)) / "mod.info"
+        if not info.is_file():
+            return False
+        for line in info.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.lower().startswith("require="):
+                reqs = {p.strip().lstrip("\\") for p in line.split("=", 1)[1].split(",")}
+                if reqs & want:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _mod_uses_erika(mod_root) -> bool:
+    """Whether the installed mod's cells carry Erika's tiles, read from the
+    mod rather than remembered: a map installed by an older version has no
+    note of it either way."""
+    return _mod_uses_tile_prefix(mod_root, b"_erika_")
+
+
+def _mod_uses_melos(mod_root) -> bool:
+    """Whether the installed mod's cells carry Melos tiles."""
+    return _mod_uses_tile_prefix(mod_root, b"melos_tiles_")
+
+
+def _mod_uses_russia(mod_root) -> bool:
+    """Whether the installed mod's cells carry Project Russia tiles."""
+    from knoxbuild.catalog import uses_project_russia
+    return _mod_uses_tile_prefix(mod_root, uses_project_russia)
+
+
+def _mod_uses_tile_prefix(mod_root, prefix) -> bool:
+    """`prefix` is bytes to find in a lot header, or a predicate on its bytes."""
+    from pathlib import Path
+
+    if not mod_root:
+        return False
+    found = prefix if callable(prefix) else (lambda data: prefix in data)
+    try:
+        for header in Path(str(mod_root)).rglob("*.lotheader"):
+            if found(header.read_bytes()):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+@bp.route("/api/forest-preview")
+def api_forest_preview():
+    """A sample of forest drawn with these forest settings, for the sliders."""
+    import math
+
+    from generator.rendering.forest_preview import preview_png
+    from knoxbuild.settings import LIMITS
+
+    defaults = Settings()
+
+    def value(key):
+        default = float(getattr(defaults, key))
+        try:
+            v = float(request.args.get(key, default))
+        except (TypeError, ValueError):
+            v = default
+        if not math.isfinite(v):
+            v = default
+        lo, hi = LIMITS[key]
+        return min(max(v, lo), hi)
+
+    from generator.rendering.forest_params import FIELD_FOR_SETTING, ForestParams
+
+    whole = {"forest_seed", "forest_stand_m", "forest_edge_m", "forest_house_clearing_m"}
+    params = ForestParams(**{
+        field: (int(round(value(key))) if key in whole else round(value(key), 2))
+        for key, field in FIELD_FOR_SETTING.items()})
+    png = preview_png(round(value("tree_density"), 2), round(value("forest_density"), 2),
+                      params)
+    return send_file(io.BytesIO(png), mimetype="image/png", max_age=3600)
 
 @bp.route("/api/install", methods=["POST"])
 def api_install():
@@ -393,6 +706,10 @@ def api_install():
     # Both end up in folder names and mod.info, so they are text of a sane
     # length whatever the page sent.
     raw_title, raw_id = data.get("title"), data.get("modId")
+    # An update names neither: it goes back in as what is installed now.
+    before = mapstate.installed(str(map_dir)) or {}
+    raw_title = raw_title or before.get("title")
+    raw_id = raw_id or before.get("modId")
     title = (raw_title if isinstance(raw_title, str) and raw_title.strip()
              else map_dir.name).strip()[:80]
     mod_id = SAFE_NAME.sub("_", raw_id if isinstance(raw_id, str) and raw_id.strip()
@@ -408,18 +725,40 @@ def api_install():
                                  f"{need // 2**20} MB and {free // 2**20} MB is free. Choose a "
                                  "folder with more room under Where maps are installed, or free "
                                  "some space."}), 400
+    # The copy is the long part - a city is gigabytes - so the window can
+    # follow it on /api/progress like the other steps, instead of a greyed-out
+    # button and nothing else until it was over.
+    from web.jobs import _set_progress
+    t0 = time.time()
+    _set_progress(map_dir.name, stage="install", done=0, total=0)
     try:
         mod_root, n_cells, extras = make_map_mod.package(
-            str(map_dir), title, mod_id)
+            str(map_dir), title, mod_id,
+            on_progress=lambda done, total: _set_progress(
+                map_dir.name, stage="install", done=done, total=total))
     except FileNotFoundError as exc:
+        _set_progress(map_dir.name, stage="install-failed")
         return failed(str(exc), 400, exc)
     except Exception as exc:
+        _set_progress(map_dir.name, stage="install-failed")
         return failed(f"Install failed: {exc}", 500, exc)
-    mapstate.stamp(str(map_dir), "install")
-    mapstate.record_install(str(map_dir), str(mod_root), mod_id)
+    _set_progress(map_dir.name, stage="installed")
+    mapstate.stamp(str(map_dir), "install", took=time.time() - t0)
+    mapstate.record_install(str(map_dir), str(mod_root), mod_id, title)
     log.info("install %s: %d cells as %s, extras %s", map_dir.name, n_cells, mod_id, extras)
+    # The in-game map (M) is drawn from worldmap.xml.bin and nothing else: Build
+    # 42 cannot read the XML (knoxbuild/worldmap_bin.py). A map without it still
+    # plays, so the install succeeds - the page says the map will be blank, which
+    # is the one symptom a player cannot tell from a broken map.
+    paper_map = os.path.exists(os.path.join(
+        str(mod_root), "common", "media", "maps",
+        make_map_mod.folder_name(title, mod_id), "worldmap.xml.bin"))
+    if not paper_map:
+        log.warning("install %s: no worldmap.xml.bin, so the in-game map will be blank",
+                    map_dir.name)
     return jsonify({"modRoot": str(mod_root), "cells": n_cells,
-                    "extras": extras, "modId": mod_id, "title": title})
+                    "extras": extras, "modId": mod_id, "title": title,
+                    "paperMap": paper_map})
 
 
 @bp.route("/api/uninstall", methods=["POST"])

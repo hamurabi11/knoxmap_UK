@@ -40,12 +40,13 @@ from .settings import LIMITS, Settings
 #   rotate_degrees  the same
 #   straight_roads  the roads are drawn once, before any zone is read
 #   fill_gaps       the download happens before there are zones to read
+#   fill_frontage   the buildings are added while the ground is drawn
 #   building_alignment  a footprint is squared up before its centre is known
 OVERRIDABLE = (
     # --- what is built ---
     "max_levels", "apartment_chance", "apartment_footprint", "true_map",
     "min_size", "max_size", "room_size", "neighbourhood_tiles",
-    "style_oddity", "vanilla_tiles",
+    "style_oddity", "vanilla_tiles", "room_solver",
     # --- who is in it ---
     "spawn_density", "zombies_per_resident", "m2_per_person",
     # --- what is around it ---

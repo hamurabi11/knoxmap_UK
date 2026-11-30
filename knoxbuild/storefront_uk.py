@@ -52,7 +52,24 @@ def _kit() -> dict:
 
 def place_storefronts(out_dir: str, map_name: str, bdir: str, occupied, decided: list) -> list:
     """Every superstore's front outside (`decided`: Build's buildings, a superstore's style
-    carrying `superstore_front`); its lots' placements."""
+    carrying `superstore_front`), then the small shops' and pubs' fronts (shopfront_uk.py);
+    their lots' placements."""
+    from .structures import pack_loose
+    placements = _superstores(out_dir, map_name, bdir, occupied, decided)
+    from .shopfront_uk import place_shop_decor
+    tiles, counts = place_shop_decor(out_dir, map_name, bdir, occupied, decided)
+    if counts:
+        print("shop and pub fronts   : " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
+    from .shopfront_uk import SHORT
+    for line in SHORT:
+        print(f"  inn short: {line}")
+    if tiles:
+        # (the pieces on a building's own squares are in its .tbx: shopfront_uk.own_lot)
+        placements = placements + pack_loose(bdir, map_name, "shopfronts", tiles)
+    return placements
+
+
+def _superstores(out_dir: str, map_name: str, bdir: str, occupied, decided: list) -> list:
     from .structures import pack_loose
     stores = [d for d in decided if (d[11] or {}).get("superstore") and (d[11] or {}).get("superstore_front")]
     bmp = os.path.join(out_dir, f"{map_name}.bmp")

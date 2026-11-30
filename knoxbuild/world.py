@@ -66,29 +66,74 @@ def _project_box(pzw_path: str) -> tuple[int, int, int, int] | None:
     return int(o.group(1)), int(o.group(2)), int(w.group(1)), int(w.group(2))
 
 
+def _map_folders(roots) -> list:
+    """Every compiled map folder under these mod roots.
+
+    A mod from the Zomboid folder is `<mod>/common/media/maps/<map>`; one
+    from the Workshop has the Steam item's own folder over the top of that,
+    and some put the mod in a `mods/` folder inside it again.
+    """
+    out = []
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+        except OSError:
+            continue
+        for pattern in ("*/common/media/maps/*",
+                        "*/mods/*/common/media/maps/*",
+                        "*/*/common/media/maps/*"):
+            try:
+                out.extend(root.glob(pattern))
+            except OSError:
+                continue
+    return out
+
+
 def _installed_boxes() -> list[tuple[int, int, int, int]]:
     """Where the maps already installed on this PC sit, from the names of
-    their compiled cells (<base>_<cell x>_<cell y>.lotheader). Compiled cells
-    are 256 tiles, not 300, so they are converted back."""
+    their compiled cells. Compiled cells are 256 tiles, not 300, so they are
+    converted back.
+
+    A cell is named `<x>_<y>.lotheader`, the way the game's own maps are and
+    the way this one writes them. The pattern used to require a base name in
+    front of it, which nothing produces, so this found nothing at all and
+    every map was laid down on 70,0 on top of whatever was already there -
+    which is the one thing the packing below exists to prevent.
+    """
     import os
     import re
 
+    roots = []
     try:
         import knoxpaths
-        mods = knoxpaths.zomboid_user_dir() / "mods"
+        roots.append(knoxpaths.zomboid_user_dir() / "mods")
+        # And the ones Steam downloaded. A map mod from the Workshop sits
+        # outside the Zomboid folder entirely, so looking only there missed
+        # every subscribed map and laid this one on top of it. The aircraft
+        # mods are the reason this came up: [RKC]BOEING 737-200 carries a
+        # cabin map at cell 100,9, which is inside the run a second or third
+        # KnoxMap map would otherwise be given.
+        for library in knoxpaths._steam_libraries():
+            workshop = library / "steamapps" / "workshop" / "content" / "108600"
+            if workshop.is_dir():
+                roots.append(workshop)
     except Exception:      # noqa: BLE001 - no Zomboid folder, nothing installed
-        return []
+        if not roots:
+            return []
     boxes = []
-    if not mods.is_dir():
-        return []
-    for maps in mods.glob("*/common/media/maps/*"):
+    for maps in _map_folders(roots):
         cells = []
         try:
             entries = os.listdir(maps)
         except OSError:
             continue
         for entry in entries:
-            m = re.fullmatch(r".*_(\d+)_(\d+)\.lotheader", entry)
+            # <base>_<x>_<y>.lotheader or, as the Rust compiler names them, <x>_<y>.lotheader:
+            # with the prefix required no map compiled that way was seen, and every new map
+            # was packed in at the first cell east of the vanilla map - on top of each other
+            # (KnoxMap UK, 2026-10-29: Alton rebuilt onto Odiham's cells)
+            m = re.fullmatch(r"(?:.*_)?(\d+)_(\d+)\.lotheader", entry)
             if m:
                 cells.append((int(m.group(1)), int(m.group(2))))
         if not cells:
@@ -161,16 +206,23 @@ GENERATE_LOTS_THREADS = 4
 ZONE_GROUPS = [
     ("ParkingStall", "#ff007f"),
     ("TownZone", "#aa0000"),
+    ("Forest", "#00aa00"),
+    ("DeepForest", "#006600"),
+    ("Vegitation", "#55aa00"),
+    ("Farm", "#aaaa00"),
+    ("Nav", "#00aaaa"),
+    ("Ranch", "#8b5a2b"),          # farm animals (knoxbuild/animals_uk.py)
 ]
 
 
 @dataclass
 class Zone:
-    kind: str          # "ParkingStall" | "TownZone"
+    kind: str          # "ParkingStall" | "TownZone" | "Forest" | "DeepForest" | "Vegitation" | "Farm" | "Nav" | "Ranch"
     tile_x: int        # absolute tile coords
     tile_y: int
     width: int
     height: int
+    name: str = ""     # a Ranch zone's RanchZoneDefinitions key
 
     @property
     def cell_x(self) -> int:
@@ -206,6 +258,9 @@ class Placement:
     # one's upper-floor wall with them when it was laid first (a wall missing over a
     # neighbour's roof). Laid after, its wall is added to what is there.
     levels: int = 1
+    # The level its first floor stands on: below 0 for a basement
+    # (knoxbuild/basements.py), whose top floor is at -1.
+    base_level: int = 0
 
     @property
     def cell_x(self) -> int:
@@ -250,15 +305,19 @@ def _wall_safe_order(lots: list) -> list:
         east = bx0 <= ax1 < bx1 and ay0 < by1 and by0 < ay1
         south = by0 <= ay1 < by1 and ax0 < bx1 and bx0 < ax1
         return east or south
-    out, left = [], list(lots)
-    while left:
-        for i, a in enumerate(left):
-            if not any(under(a, b) for b in left if b is not a):
-                out.append(left.pop(i))
-                break
-        else:                                   # a ring: keep the order as it was
-            out.append(left.pop(0))
-    return out
+    def ordered(group: list) -> list:
+        out, left = [], list(group)
+        while left:
+            for i, a in enumerate(left):
+                if not any(under(a, b) for b in left if b is not a):
+                    out.append(left.pop(i))
+                    break
+            else:                               # a ring: keep the order as it was
+                out.append(left.pop(0))
+        return out
+    # on-top lots ordered on their own and after the rest: picked from one list, an
+    # on-top lot (never under anything) could be taken first while buildings waited
+    return ordered([l for l in lots if not l.on_top]) + ordered([l for l in lots if l.on_top])
 
 
 def render_pzw(cells_x: int, cells_y: int, bmp_name: str,
@@ -380,12 +439,12 @@ def render_pzw(cells_x: int, cells_y: int, bmp_name: str,
         for p in _wall_safe_order(sorted(by_cell.get((cx, cy), []),
                                          key=lambda q: (q.on_top, q.levels, q.offset_y, q.offset_x))):
             out.append(
-                f'  <lot x="{p.offset_x}" y="{p.offset_y}" level="0"'
+                f'  <lot x="{p.offset_x}" y="{p.offset_y}" level="{p.base_level}"'
                 f' width="{p.width}" height="{p.height}"'
                 f' map={quoteattr(p.tbx_path)}/>')
         for z in zones_by_cell.get((cx, cy), []):
             out.append(
-                f'  <object name="" group={quoteattr(z.kind)}'
+                f'  <object name={quoteattr(z.name)} group={quoteattr(z.kind)}'
                 f' type={quoteattr(z.kind)}'
                 f' x="{z.offset_x}" y="{z.offset_y}" level="0"'
                 f' width="{z.width}" height="{z.height}"/>')

@@ -31,8 +31,10 @@ pieces), with a crossing signal each side. So here:
   pavement, building or water; what Generate painted as the bed (gravel,
   where the real line ran) and no longer is goes back to the ground beside it.
   Nothing grows on the bed.
-- Where a straight leg crosses a road, a crossing signal stands each side,
-  on diagonally opposite corners as vanilla's do (US crossbucks: a stand-in).
+- Where a leg crosses a road, a crossing signal stands each side, on
+  diagonally opposite corners as vanilla's do (US crossbucks: a stand-in) - a
+  diagonal leg's as for a line square across the road there - and never on or
+  beside another line's track (outside a double track, not between).
 - The railway's own bridges Generate lifted come back to the ground (user,
   2026-10-18): deck, ramps, railings and posts out, the road beneath a level
   crossing. A road's bridge over the line stays, the track under it.
@@ -70,6 +72,7 @@ sys.path.insert(0, ukpaths.assets("Tile_creator", "src") or "")
 
 from generator import pz_colors as C  # noqa: E402
 
+UPSTREAM_RAIL = [getattr(C, k) for k in dir(C) if k.startswith("RAIL_") and isinstance(getattr(C, k), tuple)]
 TABLE = os.path.normpath(os.path.join(HERE, "..", "..", "data", "vanilla_rail.json"))
 SHEET = "industry_railroad_"
 TRACK_LAYER, SIGNAL_LAYER = "FloorFurniture", "Furniture"
@@ -93,6 +96,10 @@ SAMPLE_M = 2.0       # metres between the points a line's offset from the spine 
 CROSS_M = 100        # metres: a line shorter than this between two others is a crossover
 JOIN_M = 2.0         # metres: a line ending this near another starts or ends on it
 SIGNAL_OUT = (4, 3, 5, 6, 7, 8)   # squares from the centre line, first that is free (vanilla: 3-5, mostly 4)
+SIGNAL_PAST = (9, 10, 11, 12)    # ...then past another line beside it (none on or beside its track)
+SIGNAL_CLEAR = 2     # squares a signal keeps from another line's track (no signal squeezed between two)
+SIGNAL_APART = 2     # squares: a signal this near one already placed is the same corner's
+SIGNAL_BACK = 4      # squares along the line from the road's edge a signal may stand back (a road at an angle)
 LAND_GAP = 11        # squares: land narrower than this between lines (or in a bend) is the railway's
 
 # The four steady patterns, from vanilla: a line's squares at one step along it,
@@ -818,7 +825,7 @@ def _setup(map_dir):
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     b = info["bbox"]
     proj = Projector.build(b["south"], b["west"], b["north"], b["east"], info["meters_per_tile"],
-                           info.get("rotation") or 0.0)
+                           info.get("rotation") or 0.0, warp=info.get("warp"))
     return name, info, proj
 
 
@@ -876,7 +883,7 @@ def layout(map_dir) -> int:
     lowered = np.isin(parts, list(rail_decks))
     overhead = (deck | ramp) & ~lowered
 
-    track, owner, legs_of = {}, {}, []
+    track, owner, legs_of, line_of = {}, {}, [], []
     not_laid = collections.Counter()
     worst = 0.0
     from shapely.geometry import LineString, Point
@@ -945,6 +952,7 @@ def layout(map_dir) -> int:
                 if 0 <= p[0] < w and 0 <= p[1] < h:
                     worst = max(worst, line.distance(Point(p)))
         legs_of.append(legs)
+        line_of.append(i)
         for sq, spr in lay(legs, table).items():
             x, y = sq
             if not (0 <= x < w and 0 <= y < h):
@@ -1006,13 +1014,18 @@ def layout(map_dir) -> int:
     land = ndimage.binary_closing(np.pad(on | bed, pad), np.ones((LAND_GAP, LAND_GAP), bool))[pad:-pad, pad:-pad]
     land &= ~street & ~building & ~water
 
-    # Crossing signals where a straight leg crosses a road at its own level.
+    # Crossing signals where a leg crosses a road at its own level. Vanilla's stand by
+    # lines along the grid; a diagonal leg's (a line on its curve: Lower Turk Street,
+    # Alton, PLAN H 3b) are set as for a line square across the road there (road_family).
     signals = []
-    for legs in legs_of:
+
+    def beside_other(x, y, i):
+        # within SIGNAL_CLEAR of another line's track: a signal between two lines fouls one
+        r = range(-SIGNAL_CLEAR, SIGNAL_CLEAR + 1)
+        return any(owner.get((x + dx, y + dy), i) != i for dx in r for dy in r)
+    for i, legs in zip(line_of, legs_of):
         for anchor, d, n in legs:
             fam = FAMILY[d]
-            if fam not in ("NS", "EW"):
-                continue
             centre = [(anchor[0] + s * d[0], anchor[1] + s * d[1]) for s in range(n + 1)]
             inside = [0 <= x < w and 0 <= y < h for x, y in centre]
             on_road = [ok and road[y, x] and not overhead[y, x] for ok, (x, y) in zip(inside, centre)]
@@ -1028,15 +1041,27 @@ def layout(map_dir) -> int:
                     e += 1
                 while s - 1 >= 0 and inside[s - 1] and street[centre[s - 1][1], centre[s - 1][0]]:
                     s -= 1
-                ends = sorted([centre[max(0, s - 1)], centre[min(len(centre) - 1, e + 1)]])
-                # Diagonally opposite corners: the + side at the low end, the - side at the high end.
-                for (cx, cy), side in ((ends[0], 1), (ends[1], -1)):
-                    for out in SIGNAL_OUT:
-                        x, y = (cx + side * out, cy) if fam == "NS" else (cx, cy + side * out)
-                        if (0 <= x < w and 0 <= y < h and not street[y, x] and not building[y, x]
-                                and not water[y, x] and (x, y) not in track):
-                            signals.append([x, y, 0, SIGNAL_LAYER, SHEET + SIGNAL[(fam, side)]])
+                # each end with the way along the leg away from the road
+                ends = sorted([(centre[max(0, s - 1)], -1), (centre[min(len(centre) - 1, e + 1)], 1)])
+                sig = fam if fam in ("NS", "EW") else road_family(road, centre[(s + e) // 2])
+                # Diagonally opposite corners: the + side at the low end, the - side at the high end;
+                # where the road crosses at an angle the corner square is still street, so up to
+                # SIGNAL_BACK squares further along the line from it.
+                for ((cx, cy), away), side in ((ends[0], 1), (ends[1], -1)):
+                    put = None
+                    for back in range(SIGNAL_BACK + 1):
+                        bx, by = cx + away * back * d[0], cy + away * back * d[1]
+                        for out in SIGNAL_OUT + SIGNAL_PAST:
+                            x, y = (bx + side * out, by) if sig == "NS" else (bx, by + side * out)
+                            if (0 <= x < w and 0 <= y < h and not street[y, x] and not building[y, x]
+                                    and not water[y, x] and (x, y) not in track and not beside_other(x, y, i)):
+                                put = (x, y)
+                                break
+                        if put:
                             break
+                    # (two lines crossing one road together: one signal a corner)
+                    if put and all(max(abs(put[0] - q[0]), abs(put[1] - q[1])) > SIGNAL_APART for q in signals):
+                        signals.append([put[0], put[1], 0, SIGNAL_LAYER, SHEET + SIGNAL[(sig, side)]])
                 s = e + 1
 
     out = {"track": [[x, y, spr] for (x, y), spr in sorted(track.items())], "signals": signals,
@@ -1052,6 +1077,20 @@ def layout(map_dir) -> int:
           f"({int(lowered.sum())} squares); furthest from the real line {worst:.1f} tiles; "
           f"not laid {dict(not_laid)}")
     return 0
+
+
+ROAD_LOOK = 8        # squares round a diagonal leg's crossing read for the way the road runs
+
+
+def road_family(road, at) -> str:
+    """The grid family of a line square across the road at `at` (a diagonal leg's
+    crossing): "EW" where the road runs along y there, else "NS" - the way its
+    squares within ROAD_LOOK spread most."""
+    x, y = at
+    h, w = road.shape
+    ys, xs = np.nonzero(road[max(0, y - ROAD_LOOK):min(h, y + ROAD_LOOK + 1),
+                             max(0, x - ROAD_LOOK):min(w, x + ROAD_LOOK + 1)])
+    return "EW" if len(ys) and np.ptp(ys) > np.ptp(xs) else "NS"
 
 
 def apply(map_dir) -> int:
@@ -1091,6 +1130,11 @@ def apply(map_dir) -> int:
         bed[y, x] = True
     bed &= ~is_colour(ground, STREET + (C.WATER,))
     old = is_colour(ground, [C.LIGHT_ASPHALT]) & _near_lines([(p, None) for p in rl["lines"]], h, w) & ~bed
+    # ...and upstream's own track (KnoxMap 1.8.5.5, generator/rendering/rails.py paints vanilla
+    # rail colours along the straightened lines): a second railway up to 85 squares off the real
+    # one, through Alton's car parks by Sainsbury's (LOG 2026-11-13). This step lays the track.
+    ghost = is_colour(ground, UPSTREAM_RAIL) & ~bed
+    old |= ghost
     if old.any():
         # From the nearest square that is neither old bed nor new (the new bed
         # is still Generate's gravel until painted below).
@@ -1127,7 +1171,8 @@ def apply(map_dir) -> int:
         state[os.path.basename(f)] = _digest(f)
     json.dump(state, open(state_path, "w"))
     print(f"{name}: track squares {len(rl['track'])}, signals {len(rl['signals'])}, bed painted {int(bed.sum())}, "
-          f"old bed returned to the ground beside it {int(old.sum())}; bridge tiles taken out {len(head) - len(kept)}")
+          f"old bed returned to the ground beside it {int(old.sum())} (upstream's track {int(ghost.sum())}); "
+          f"bridge tiles taken out {len(head) - len(kept)}")
     return 0
 
 

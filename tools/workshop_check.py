@@ -70,12 +70,19 @@ def check(mod_root: str, project_dir: str | None = None) -> list[dict]:
         add("bad", "ATTRIBUTION.txt is missing.",
             "Install again: it writes the file, and the map may not be published without it.")
     else:
-        low = attribution.lower()
+        # The file wraps its lines, and "Open Database" / "License" are on two.
+        low = " ".join(attribution.lower().split())
         if "openstreetmap contributors" in low and "open database license" in low:
             add("ok", "ATTRIBUTION.txt credits OpenStreetMap under the ODbL.")
         else:
             add("bad", "ATTRIBUTION.txt does not credit OpenStreetMap under the ODbL.",
                 "Install again to rewrite it, and keep the credit in whatever you publish.")
+        from knoxbuild import credits
+        if "made with knoxmap" in low and credits.MAKER.lower() in low:
+            add("ok", "ATTRIBUTION.txt credits KnoxMap and the people who made it.")
+        else:
+            add("warn", "ATTRIBUTION.txt does not credit KnoxMap and its makers.",
+                "Install again to rewrite it, and keep the credit on the Workshop page.")
         overture = project_dir and os.path.isdir(project_dir) and any(
             e.endswith("_overture.json.gz") for e in os.listdir(project_dir))
         if overture:
@@ -136,6 +143,24 @@ def check(mod_root: str, project_dir: str | None = None) -> list[dict]:
         add("bad", "The map has no map.info.", "Install again.")
     else:
         add("ok", f"{cells} compiled cell{'s' if cells != 1 else ''} are in the mod.")
+
+    # ---- the paper map the in-game map (M) is drawn from ------------------------
+    # Build 42 reads worldmap.xml.bin and cannot read worldmap.xml, so a mod with
+    # neither, or with only the XML, opens the in-game map on nothing - and the
+    # XML alone throws on every outline it draws (knoxbuild/worldmap_bin.py).
+    # Everything else about such a map works, which is why it is worth saying.
+    paper = False
+    if os.path.isdir(maps):
+        for folder in os.listdir(maps):
+            path = os.path.join(maps, folder)
+            if os.path.isdir(path) and os.path.exists(os.path.join(path, "worldmap.xml.bin")):
+                paper = True
+    if paper:
+        add("ok", "The paper map is in the binary form Build 42 reads (worldmap.xml.bin).")
+    else:
+        add("bad", "There is no worldmap.xml.bin, so the in-game map (M) will be blank.",
+            "Install the map again with this version of KnoxMap: older ones wrote only "
+            "worldmap.xml, which Build 42 cannot read.")
 
     # ---- the picture the Workshop page shows -----------------------------------
     preview = os.path.join(mod_root, "preview.png")

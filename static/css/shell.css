@@ -1,0 +1,469 @@
+/* The workspace: a menu bar, the tool's options, tools on the left, the open
+   maps as tabs with one row of steps over the map, and the panels on the right.
+   shell.js arranges the page's own controls into it; this file only lays it
+   out. KnoxMap's palette and font come from app.css. */
+
+/* A column: the bars take what they need and the work area takes the rest,
+   whether or not the setup warning is showing. */
+/* Neutral greys and a blue accent, as people expect a desktop tool to look;
+   KnoxMap's green stays in its logo. Warnings and errors keep their colours. */
+body.ws {
+  --bg: #1e1f22;
+  --panel: #26272b;
+  --field: #2f3136;
+  --hover: #35373c;
+  --text: #e4e4e6;
+  --muted: #a8aab0;
+  --faint: #7c7f86;
+  --line: #36383e;
+  --line-strong: #474a51;
+  --accent: #3d8bfd;
+  --accent-ink: #ffffff;
+  --accent-soft: #1d3352;
+}
+.ws .btn-primary:hover:not(:disabled) { background: #5a9cff; }
+.ws .btn-primary:disabled { background: var(--field); border-color: var(--line); color: var(--faint); }
+body.ws { display: flex; flex-direction: column; height: 100vh; min-height: 560px; overflow: hidden; }
+body.ws > * { flex: none; }
+body.ws > main { flex: 1 1 auto; min-height: 0; }
+.ws #basemaps { z-index: 800; }
+body.ws-loading > * { visibility: hidden; }
+
+.ws-clip, .ws-status #status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- menu bar ------------------------------------------------------------- */
+.ws .topbar { gap: 2px; padding: 0 10px; height: 34px; position: relative; z-index: 1200; flex-wrap: nowrap; }
+.ws .topbar h1 { flex: none; font-size: 14px; margin-right: 10px; }
+.ws .topbar .logo { flex: none; width: 22px; height: 22px; image-rendering: pixelated; }
+.ws-menus { display: flex; min-width: 0; }
+.ws-menu { position: relative; min-width: 0; }
+.ws-menu > button { display: block; width: 100%; background: none; border: 0; color: var(--text); font: inherit;
+  padding: 4px clamp(4px, .65vw, 9px); border-radius: 4px; cursor: pointer; }
+.ws-menu > button:hover, .ws-menu.open > button { background: var(--hover); }
+.ws-drop { position: absolute; top: 100%; left: 0; min-width: 270px; margin-top: 3px; padding: 5px;
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.55); display: none; max-height: 80vh; overflow-y: auto; z-index: 1300; }
+.ws-menu.open .ws-drop { display: block; }
+.ws-drop button { display: flex; width: 100%; align-items: center; gap: 8px; background: none; border: 0;
+  color: var(--text); font: inherit; padding: 5px 8px; border-radius: 4px; text-align: left; cursor: pointer; }
+.ws-drop button:not(:disabled):hover { background: var(--accent-soft); }
+.ws-drop button:disabled { opacity: .4; cursor: default; }
+.ws-drop kbd { margin-left: auto; padding-left: 16px; font: 11px var(--mono); color: var(--faint); }
+.ws-drop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+.ws-drop .label { padding: 4px 8px 2px; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.ws-drop .mark { width: 12px; text-align: center; flex: none; color: var(--accent); }
+
+/* The place search lives in the bar, always one click away. */
+.ws #search-box { position: relative; top: auto; left: auto; right: auto; transform: none; margin: 0 0 0 clamp(4px, 1vw, 14px);
+  flex: 3 0 min(220px, 26vw); min-width: 0; max-width: 440px; z-index: 1250; box-shadow: none; display: flex; align-items: center;
+  gap: 8px; height: 26px; padding: 0 4px 0 10px; border-radius: 13px; }
+.ws #search-box input[type="search"] { flex: 1; min-width: 0; width: auto; }
+.ws #search-box .search-scope { flex: 0 1 auto; min-width: 0; max-width: 55%; font-size: 11px; margin: 0; }
+.ws #search-box .search-scope input { flex: none; }
+.ws #map-hint { display: none; }
+.ws .topbar select.language { display: none; }
+.ws-langmenu { max-width: 16%; }
+.ws-langmenu > button { display: flex; align-items: center; gap: 5px; }
+.ws-langmenu > button > [aria-hidden] { flex: none; }
+.ws #search-results { position: absolute; top: calc(100% + 4px); left: 0; width: min(560px, 90vw); z-index: 1300;
+  margin: 0; background: var(--panel); border: 1px solid var(--line-strong); border-top-color: var(--line-strong);
+  border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.55); }
+.ws .byline { flex: 1 1 0; max-width: max-content; margin-left: auto; margin-right: 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws .topbar .version-wrap { flex: none; }
+@media (max-width: 1100px) { .ws .byline { display: none; } }
+
+/* ---- setup banner, options bar ------------------------------------------- */
+.ws #setupCard { margin: 0; border-radius: 0; border-width: 0 0 1px; padding: 6px 14px; display: flex;
+  gap: 10px; align-items: flex-start; flex-wrap: wrap; line-height: 20px; }
+.ws #setupCard[hidden] { display: none; }
+.ws #setupCard h2 { font-size: 13px; margin: 0; }
+.ws #setupCard p { margin: 0; }
+.ws #setupCard .setup-list { display: flex; gap: 6px 16px; margin: 0; padding: 0; flex-wrap: wrap; align-items: flex-start; }
+.ws #setupCard .setup-list li { padding: 0; }
+.ws #setupCard .setup-list summary { display: inline-flex; align-items: center; gap: 4px; }
+.ws #setupCard .setup-list details p { margin: 4px 0 2px 21px; max-width: 70ch; color: var(--muted); }
+.ws #setupCard .setup-list span { color: var(--bad); }
+.setup-dismiss { margin-left: auto; align-self: flex-start; background: none; border: 0; cursor: pointer;
+  color: var(--muted); font-size: 15px; line-height: 1; padding: 3px 6px; border-radius: 4px; }
+.setup-dismiss:hover { color: var(--text); background: var(--hover); }
+.ws-options { display: flex; align-items: center; gap: 12px; padding: 4px 12px; background: var(--panel);
+  border-bottom: 1px solid var(--line); color: var(--muted); height: 34px; }
+.ws-options b { flex: 0 0 auto; max-width: 26%; color: var(--text); font-weight: 600; }
+.ws-options .lock { flex: 0 0 auto; max-width: 42%; color: var(--warn); }
+
+/* ---- the work area --------------------------------------------------------- */
+.ws main { display: grid; grid-template-columns: var(--tools-w, 280px) minmax(0, 1fr) 5px
+    min(var(--dock-w, 340px), calc(100% - var(--tools-w, 280px) - 245px));
+  height: auto; min-height: 0; }
+/* At Home there is nothing to work on, and the Tools panel steps aside. */
+.ws.ws-at-home main { grid-template-columns: minmax(0, 1fr) 5px var(--dock-w, 340px); }
+.ws.ws-at-home .ws-tools-pnl { display: none; }
+/* Tools: the panel on the left (shell.js), a tab for each tool. */
+.ws-tools-pnl { background: var(--bg); border-right: 1px solid var(--line); display: flex;
+  flex-direction: column; min-width: 0; min-height: 0; }
+.ws-tools-head { display: flex; align-items: center; flex: 0 0 32px; padding: 0 10px; font-size: 12px; font-weight: 600; color: var(--text);
+  border-bottom: 1px solid var(--line); background: var(--panel); }
+.ws-tools-body { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 0 10px 10px; }
+.ws-tool-tabs { margin-bottom: 10px; }
+.ws-tool-pane { display: flex; flex-direction: column; gap: 8px; }
+.ws-tool-pane[hidden] { display: none; }
+.ws-tool-pane > .hint { margin: 0; }
+.ws-tool-pane > .pane-note { margin: 0; padding: 6px 9px; border-radius: 6px; font-size: 12px;
+  color: var(--text); background: var(--field); border-left: 3px solid var(--accent); }
+.ws-tool-pane > .pane-note:empty { display: none; }
+.ws-draw-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ws-draw-btns .btn { min-width: 0; min-height: 30px; gap: 4px; font-size: 13px;
+  justify-content: center; text-align: center; }
+.ws-draw-acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid var(--accent);
+  border-radius: 6px; background: var(--accent-soft); }
+.ws-draw-acts[hidden] { display: none; }
+.ws-draw-acts .btn { flex: 1 1 auto; justify-content: center; }
+.ws-tool-pane > .btn { align-self: stretch; }
+
+/* A column again: the tabs, steps and upgrade note come and go, and the map
+   takes whatever height they leave. */
+.ws-center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ws-center > * { flex: none; }
+.ws #map-pane { flex: 1 1 auto; min-height: 0; }
+/* Leaflet's own draw buttons show only with the Area tool. */
+/* The map's drawing buttons, and the Finish, Cancel and Save a drawing in
+   progress shows, are pressed from the Tools panel's Area tab (shell.js). */
+.ws .leaflet-draw, .ws .lasso-control { visibility: hidden; }
+
+/* tabs */
+.ws-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 4px 8px 0; background: var(--bg);
+  border-bottom: 1px solid var(--line); height: 32px; overflow-x: auto; scrollbar-width: none; }
+.ws-tabs.drop-here { background: var(--accent-soft); }
+.ws-tab { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid var(--line);
+  border-bottom: 0; border-radius: 5px 5px 0 0; background: var(--panel); color: var(--muted); cursor: pointer;
+  min-width: 44px; max-width: 260px; user-select: none; touch-action: none; position: relative; font-size: 13px; }
+.ws-tab[data-tab] { min-width: 64px; }
+.ws-tab.on { background: var(--hover); color: var(--text); border-color: var(--line-strong); }
+.ws-tab.home { padding-right: 10px; }
+.ws-tab button { flex: none; background: none; border: 0; color: var(--faint); cursor: pointer; width: 18px; height: 18px;
+  border-radius: 3px; display: grid; place-items: center; padding: 0; font-size: 12px; }
+.ws-tab button:hover { background: var(--line); color: var(--text); }
+.ws-tab .busy { position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: repeating-linear-gradient(-45deg, var(--warn) 0 7px, #26210f 7px 14px); }
+.ws-tabs .newtab { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 4px 8px; font-size: 15px; }
+.ws-tabs .view { margin-left: auto; margin-bottom: 4px; display: inline-flex; max-width: 55%; min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px; overflow: hidden; }
+.ws-tabs .view button { min-width: 0; background: none; border: 0; padding: 2px clamp(3px, .7vw, 10px);
+  cursor: pointer; color: var(--muted); font: inherit; font-size: 12px; }
+.ws-tabs .view .ws-clip { display: block; }
+.ws-tabs .view button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+/* the steps: one slim row, and one button that does the next thing */
+.ws-flow { display: flex; align-items: center; gap: 2px; padding: 5px 10px; background: var(--hover);
+  border-bottom: 1px solid var(--line); height: 40px; position: relative; z-index: 1100; container-type: inline-size; }
+.ws-flow[hidden] { display: none; }
+.ws-chip { flex: 0 1 auto; min-width: 36px; height: 26px; display: flex; align-items: center; gap: 5px; padding: 2px 10px; border-radius: 999px;
+  border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; position: relative;
+  overflow: hidden; font: inherit; font-size: 13px; }
+.ws-chip:hover { background: var(--field); }
+.ws-chip .ic { flex: none; width: 14px; text-align: center; font-weight: 700; }
+.ws-chip.done { color: var(--text); } .ws-chip.done .ic { color: var(--accent); }
+.ws-chip.error { color: var(--bad); border-color: var(--bad); }
+.ws-chip.next { color: var(--text); border-color: var(--accent); }
+.ws-chip.locked { opacity: .45; }
+.ws-chip.running { color: var(--text); border-color: var(--warn); }
+.ws-chip.running::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: repeating-linear-gradient(-45deg, var(--warn) 0 7px, #26210f 7px 14px); }
+.ws-flow .arrow { color: var(--faint); font-size: 11px; }
+.ws-flow .msg { flex: 1 1 0; margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; max-width: 46%; }
+.ws-flow .msg.bad { color: var(--bad); } .ws-flow .msg.ok { color: var(--accent); }
+.ws-flow .go { margin-left: 10px; width: auto; min-width: 0; max-width: 44%; white-space: nowrap; padding: 4px 14px; }
+.ws-flow .go.ws-clip { display: block; }
+.ws-flow .arrow { flex: none; }
+.ws-flow-sep { flex: none; color: var(--faint); padding: 0 4px; }
+/* The Standalone label and Auto button keep their width; the status message shrinks instead. */
+.ws-flow .ws-auto-standalone, .ws-flow [data-flow-auto] { flex: none; }
+.ws-auto-standalone input { flex: none; width: auto; }
+@container (min-width: 520px) {
+  .ws-flow .go[data-flow-go] { flex-shrink: 0; }
+}
+@container (max-width: 720px) {
+  .ws-chip { min-width: 26px; padding-inline: 5px; }
+  .ws-flow .arrow { display: none; }
+  .ws-flow .go { margin-left: 2px; padding-inline: 8px; }
+}
+@container (max-width: 490px) {
+  .ws-chip:not(.next, .running, .error) .step-label { position: absolute; width: 1px; clip-path: inset(50%); }
+}
+.ws-pop { position: absolute; top: calc(100% + 4px); z-index: 1150; width: min(560px, 92%); max-height: 70vh;
+  left: clamp(0px, var(--pop-left, 0px), calc(100% - min(560px, 92%) - 8px));
+  overflow-y: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.6); padding: 10px 12px; }
+.ws-pop .pipe-card { border: 0; padding: 0; margin: 0; background: none; }
+.ws-pop .pipe-title { display: none; }
+/* A step's note is a sentence to read, not a label. */
+.ws .step-note { text-transform: none; letter-spacing: normal; font-size: 12px; margin-left: 0; }
+.ws-pop .pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.ws-pop .pop-head b { font-size: 14px; }
+.ws-pop .pop-head .x { margin-left: auto; }
+.ws-pop #results-grid { grid-template-columns: 1fr; }
+.ws-upgrade { margin: 0; border-radius: 0; }
+
+/* ---- the stage: the map, Home over it, the game world ---------------------- */
+.ws-home { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); z-index: 1050; padding: 26px 30px 40px; }
+.ws-home[hidden] { display: none; }
+.ws-home-in { max-width: 960px; margin: 0 auto; display: grid; gap: 22px; }
+.ws-hero h1 { margin: 0 0 4px; font-size: 22px; text-wrap: balance; }
+.ws-hero p { margin: 0 0 12px; color: var(--muted); }
+/* Home's three ways to start: big buttons, each a picture of what it does. */
+.ws-starts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.ws-start { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 16px 16px;
+  text-align: center; font: inherit; color: var(--text); cursor: pointer; background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 10px; transition: border-color .12s, background .12s, transform .12s; }
+.ws-start:hover { border-color: var(--accent); background: var(--hover); transform: translateY(-2px); }
+.ws-start:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-start.primary { border-color: var(--accent); background: var(--accent-soft); }
+.ws-start svg { width: 120px; height: 80px; fill: none; stroke: var(--accent); stroke-width: 2.2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.ws-start b { font-size: 16px; }
+.ws-start span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+@media (max-width: 1100px) { .ws-starts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .ws-starts { grid-template-columns: 1fr; } }
+/* Find a place: the box and Nominatim's answers, in a dialog. */
+.ws-find { display: grid; gap: 8px; }
+.ws-find-row { display: flex; gap: 8px; }
+.ws-find-row input { flex: 1; min-width: 0; font-size: 15px; padding: 8px 12px; }
+.ws-find-row .btn { width: auto; flex: none; padding: 8px 20px; }
+.ws-find-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 50vh; overflow-y: auto; }
+.ws-find-results li { display: flex; gap: 6px; align-items: center; }
+.ws-find-results li.empty { color: var(--muted); font-size: 13px; padding: 4px 2px; }
+.ws-find-results [data-find] { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 1px; padding: 6px 10px; font: inherit; text-align: left; cursor: pointer; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.ws-find-results [data-find]:hover { border-color: var(--accent); }
+.ws-find-results [data-find] span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; max-width: 100%; }
+.ws-cols { display: grid; grid-template-columns: 3fr 2fr; gap: 22px; align-items: start; }
+.ws-home h2 { margin: 0 0 8px; font-size: 14px; display: flex; gap: 10px; align-items: baseline; }
+.ws-card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.ws-home .map-list > li { flex-wrap: wrap; }
+.ws-home #presetsPanel > summary { display: none; }
+.ws-home .credit { color: var(--faint); font-size: 12px; margin: 0; }
+.ws-world { position: absolute; inset: 0; background: var(--bg); z-index: 1050; overflow: auto; padding: 14px 18px; }
+.ws-world .place-standalone { display: flex; align-items: center; gap: 8px; }
+.ws-world .place-standalone input { width: auto; margin: 0; }
+.ws-world[hidden] { display: none; }
+.ws-world #placeCanvas { width: 100%; height: auto; max-height: calc(100% - 150px); }
+
+/* ---- 2.5D Isometric in-game viewer ---- */
+.ws-iso { position: absolute; inset: 0; background: #14180f; z-index: 1045; overflow: hidden; display: flex; flex-direction: column; }
+.ws-iso[hidden],
+.iso-overlay[hidden],
+#isoSectorBar[hidden],
+.iso-selection-layer[hidden],
+.iso-selection-popover[hidden],
+.iso-empty[hidden],
+.iso-bar[hidden],
+.iso-spinner[hidden] { display: none !important; }
+
+.iso-container { display: flex; flex-direction: column; width: 100%; height: 100%; position: relative; overflow: hidden; }
+.iso-bar { position: relative; display: grid; gap: 4px; padding: 6px 8px;
+  background: var(--panel); border-bottom: 1px solid var(--line); z-index: 10; }
+.iso-bar-row, .iso-bar-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.iso-bar-row { justify-content: space-between; min-height: 28px; }
+.iso-bar-group > .btn, .iso-disclosure > summary { min-width: 0; width: auto; height: 28px; white-space: nowrap; }
+.iso-bar-row .btn { font-size: 12px; }
+.iso-modes { display: inline-flex; min-width: 0; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.iso-modes .btn { min-width: 0; height: 26px; border-radius: 0; border: 0; border-right: 1px solid var(--line);
+  margin: 0; padding: 3px 8px; white-space: nowrap; }
+.iso-modes .btn:last-child { border-right: none; }
+.iso-modes .btn.is-on { background: var(--accent); color: #fff; font-weight: 600; }
+.btn-draw { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+.btn-draw.is-on { background: #ff9800; color: #fff; font-weight: 600; border-color: #f57c00; box-shadow: 0 0 10px rgba(255, 152, 0, 0.4); }
+.iso-disclosure { min-width: 0; }
+.iso-disclosure > summary { list-style: none; }
+.iso-disclosure > summary::-webkit-details-marker { display: none; }
+.iso-disclosure[open] > summary { background: var(--hover); border-color: var(--accent); }
+.iso-disclosure > .iso-more { width: 28px; padding: 0; font-size: 16px; }
+.iso-more::before { display: none; }
+.iso-flyout { position: absolute; top: calc(100% + 4px); max-width: calc(100% - 16px);
+  padding: 8px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
+.iso-image-menu { right: 8px; width: 280px; display: grid; justify-items: start; gap: 6px; }
+.iso-title { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.iso-sector-menu { left: 8px; width: 330px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+.iso-sector-menu label { display: inline-flex; align-items: center; gap: 4px; }
+.iso-sector-toggle { display: inline-flex; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.iso-sector-toggle .btn { border-radius: 0; border: none; border-right: 1px solid var(--line); margin: 0; padding: 3px 8px; font-size: 11px; }
+.iso-sector-toggle .btn:last-child { border-right: none; }
+.iso-sector-toggle .btn.is-on { background: var(--accent); color: #fff; font-weight: 600; }
+.iso-sector-menu input[type="number"] { width: 56px; padding: 2px 4px; background: var(--field); border: 1px solid var(--line);
+  color: var(--text); border-radius: 3px; font-size: 11px; }
+.iso-sector-menu select { max-width: 110px; padding: 2px 4px; background: var(--field); border: 1px solid var(--line); color: var(--text);
+  border-radius: 3px; font-size: 11px; }
+.iso-zoom-controls { flex: none; display: inline-flex; align-items: center; height: 28px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.iso-zoom-controls .btn { height: 26px; border-radius: 0; border: 0; border-right: 1px solid var(--line);
+  margin: 0; padding: 0 8px; font-size: 12px; }
+.iso-zoom-controls .btn:last-child { border-right: none; }
+.iso-zoom-badge { padding: 3px 8px; font-size: 11px; font-weight: 600; min-width: 44px; text-align: center;
+  color: var(--text); user-select: none; font-variant-numeric: tabular-nums; }
+.iso-viewport { flex: 1; position: relative; overflow: hidden; cursor: grab; background: #14180f; outline: none; touch-action: none; }
+.iso-viewport.is-dragging { cursor: grabbing; }
+.iso-viewport.is-dragging .iso-stage { transition: none; }
+.iso-viewport.is-drawing-tool { cursor: crosshair !important; }
+.iso-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; transition: transform 0.04s ease-out; }
+.iso-img { display: block; max-width: none; user-select: none; pointer-events: none; -webkit-user-drag: none;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges; }
+.btn-hd { background: var(--accent); color: #fff; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.btn-hd:hover { filter: brightness(1.1); }
+.btn-interiors { background: #8e24aa; color: #fff; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.btn-interiors:hover { filter: brightness(1.15); }
+.iso-tip { position: absolute; bottom: 12px; inset-inline: 12px; width: fit-content; max-width: min(440px, calc(100% - 24px));
+  margin: 0 auto; padding: 3px 8px; z-index: 5; pointer-events: none; user-select: none;
+  background: rgba(24, 26, 28, 0.9); border: 1px solid var(--line); border-radius: 9px;
+  color: var(--muted); font-size: 11px; line-height: 1.3; text-align: center; text-wrap: balance; }
+.iso-bar[hidden] + .iso-viewport .iso-tip { display: none; }
+
+/* Selection marquee layer & floating action popover */
+.iso-selection-layer { position: absolute; inset: 0; pointer-events: none; z-index: 12; overflow: hidden; }
+.iso-selection-marquee {
+  position: absolute; border: 2px dashed #4a9eff; background: rgba(74, 158, 255, 0.18);
+  border-radius: 4px; box-shadow: 0 0 16px rgba(74, 158, 255, 0.45), inset 0 0 10px rgba(74, 158, 255, 0.2);
+  pointer-events: none; will-change: left, top, width, height;
+}
+.iso-selection-badge {
+  position: absolute; top: -28px; left: 0; background: rgba(18, 22, 26, 0.94);
+  color: #fff; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 4px;
+  border: 1px solid #4a9eff; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+}
+.iso-selection-popover {
+  position: absolute; background: var(--panel); border: 1px solid var(--line-strong);
+  border-radius: 8px; padding: 10px 14px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  pointer-events: auto; z-index: 25; width: 270px; display: flex; flex-direction: column;
+  gap: 8px; backdrop-filter: blur(8px);
+}
+.iso-popover-head { display: flex; align-items: center; justify-content: space-between; }
+.iso-popover-title { font-size: 12px; font-weight: 700; color: var(--text); }
+.iso-popover-close { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 13px; padding: 2px 4px; border-radius: 3px; }
+.iso-popover-close:hover { color: var(--text); background: var(--hover); }
+.iso-popover-body { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+.iso-popover-dim { font-weight: 600; color: var(--text); }
+.iso-popover-coords { color: var(--faint); font-variant-numeric: tabular-nums; }
+.iso-popover-actions { display: flex; gap: 8px; margin-top: 4px; }
+.iso-popover-actions .btn { flex: 1; justify-content: center; font-size: 11px; padding: 6px 8px; }
+
+/* Progress & Loading overlay */
+.iso-overlay { position: absolute; inset: 0; background: rgba(10, 12, 9, 0.78); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center; z-index: 20; }
+.iso-progress-box { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; padding: 18px 22px;
+  width: 360px; max-width: 90vw; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); display: flex; flex-direction: column; gap: 8px; }
+.iso-progress-kicker { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); font-weight: 600; }
+.iso-progress-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.iso-progress-sub { font-size: 12px; color: var(--faint); min-height: 18px; }
+.iso-progress-box .bar { height: 8px; background: var(--field); border-radius: 4px; overflow: hidden; margin: 4px 0 2px; }
+.iso-progress-box .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s ease-out; }
+.iso-progress-footer { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.iso-progress-percent { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+.iso-progress-clock { font-variant-numeric: tabular-nums; }
+
+.iso-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 15; background: #14180f; }
+.iso-empty-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 28px 36px;
+  max-width: 440px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.5); }
+
+
+/* ---- panels on the right, which can float and be resized ------------------- */
+.ws-vsplit { cursor: col-resize; background: var(--line); }
+.ws-vsplit:hover, .ws-vsplit.on { background: var(--accent); }
+.ws #controls { padding: 0; gap: 0; overflow-y: auto; display: flex; flex-direction: column; border-left: 0; }
+.ws #controls.drop-here { outline: 2px dashed var(--accent); outline-offset: -4px; background: var(--accent-soft); }
+.ws-pnl { border-bottom: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; min-height: 0; }
+/* Docked, Properties fills the column, until its grip gives it a height. */
+.ws #controls > #wsProps:has(> .ws-pnl-body:not([style*="height"])) { flex: 1 1 auto; }
+.ws #controls > #wsProps > .ws-pnl-body:not([style*="height"]) { flex: 1 1 0; }
+.ws-pnl-head { display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 8px; background: var(--panel);
+  font-weight: 600; font-size: 12px; user-select: none; cursor: grab; touch-action: none; }
+.ws-pnl > .ws-pnl-head { flex: 0 0 32px; }
+.ws-pnl-head > .tw, .ws-pnl-head > .acts { flex: none; }
+.ws-pnl-head .tw { background: none; border: 0; cursor: pointer; color: var(--muted); padding: 0 2px; }
+.ws-pnl-head .acts { margin-left: auto; display: flex; gap: 2px; }
+.ws-pnl-head .acts button { background: none; border: 0; cursor: pointer; color: var(--muted);
+  width: 22px; height: 20px; border-radius: 3px; display: grid; place-items: center; }
+.ws-pnl-head .acts button:hover { background: var(--hover); color: var(--text); }
+.ws-pnl-head svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.ws-pnl-body { padding: 8px 10px 10px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.ws-pnl.shut .ws-pnl-body, .ws-pnl.shut .ws-grip { display: none; }
+
+.ws-grip { height: 5px; cursor: row-resize; border-top: 1px solid var(--line); flex: none; }
+.ws-grip:hover, .ws-grip.on { background: var(--accent); }
+.ws-float { position: absolute; z-index: 1000; border: 1px solid var(--line-strong); border-radius: 7px;
+  box-shadow: 0 12px 32px rgba(0,0,0,.6); overflow: hidden; resize: both; }
+.ws-pnl.ws-float { width: 340px; max-height: calc(100% - 20px); }
+.ws-pnl.ws-float .ws-pnl-body { flex: 1; }
+.ws-docwin { width: 380px; height: 300px; min-width: 220px; min-height: 160px; background: var(--panel);
+  display: flex; flex-direction: column; }
+.ws-docwin img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--bg); }
+.ws-docwin .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-guide { position: absolute; background: #ff5fd2; z-index: 1001; pointer-events: none; display: none; }
+.ws-guide.v { width: 1px; top: 0; bottom: 0; } .ws-guide.h { height: 1px; left: 0; right: 0; }
+.ws-sub-h { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); margin: 2px 0 -4px; }
+.ws #controls .panel { margin: 0; border: 0; padding: 0; background: none; box-shadow: none; }
+.ws #controls details > summary { cursor: pointer; }
+.ws-toolpanel > details { border: 0; }
+.ws-toolpanel > details > summary { display: none; }
+
+/* layers: a legend over the map's bottom-left corner (shell.js). Under Home,
+   the world and the 2.5D view (1045+), over the map's own panes. */
+.ws-legend { position: absolute; left: 10px; bottom: 22px; z-index: 900; min-width: 190px; max-width: 260px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow);
+  font-size: 12px; }
+.ws-legend-head { display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 4px; color: var(--muted);
+  font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.ws-legend-head .tw { background: none; border: 0; color: var(--muted); cursor: pointer; width: 18px; padding: 0; }
+.ws-legend-body { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
+.ws-legend.shut .ws-legend-body { display: none; }
+/* The fold buttons draw the app's chevron (app.css) rather than a ▾. */
+.ws-pnl-head .tw, .ws-legend-head .tw { font-size: 0; display: inline-grid; place-items: center;
+  width: 20px; height: 20px; }
+.ws-pnl-head .tw::before, .ws-legend-head .tw::before {
+  content: ''; box-sizing: border-box; width: 9px; height: 9px; margin-bottom: 3px;
+  border-right: 2.5px solid var(--accent); border-bottom: 2.5px solid var(--accent);
+  border-radius: 1px; transform: rotate(45deg); transition: transform .15s; }
+.ws-pnl.shut .tw::before, .ws-legend.shut .tw::before { transform: rotate(-45deg); margin: 0 3px 0 0; }
+.ws-legend .ws-layers li { padding: 1px 2px; }
+.ws-places { left: auto; bottom: auto; right: 10px; top: 52px; width: 250px; max-width: 250px; }
+.ws-places .count { margin-left: auto; color: var(--faint); font-family: var(--mono); text-transform: none; }
+.ws-places #landmarksBtn { font-size: 12px; padding: 4px 10px; }
+.ws-layers { list-style: none; margin: 0; padding: 0; }
+.ws-layers li { display: flex; align-items: center; gap: 7px; padding: 3px 4px; border-radius: 4px; }
+.ws-layers .eye { background: none; border: 0; color: var(--muted); cursor: pointer; width: 20px; padding: 0; font-size: 14px; }
+.ws-layers .eye.off { color: var(--line-strong); }
+.ws-layers .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.ws-layers .n { margin-left: auto; color: var(--faint); font-size: 12px; }
+
+/* status bar */
+.ws-status { display: flex; align-items: center; gap: 12px; padding: 3px 12px; background: var(--panel);
+  border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; height: 28px; }
+.ws-status #status { flex: 1 1 auto; margin: 0; }
+.ws-status #status:has(> .btn) { display: flex; align-items: center; gap: 6px; }
+.ws-status #status > .ws-clip { display: block; }
+.ws-status #status > .btn { flex: none; max-width: 50%; padding-block: 0; }
+.ws-status .right { flex: none; max-width: 44%; margin-left: auto; font-variant-numeric: tabular-nums; }
+.ws-status .right:empty { display: none; }
+
+/* dialogs */
+.ws-dialog { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 2000; }
+.ws-dialog[hidden] { display: none; }
+.ws-dialog .ws-card { width: min(640px, 94vw); max-height: 86vh; overflow-y: auto; display: grid; gap: 10px; }
+.ws-dialog h3 { margin: 0; font-size: 15px; display: flex; align-items: center; }
+.ws-dialog h3 .btn { margin-left: auto; }
+.ws-dialog details > summary { display: none; }
+.ws-holder { display: none !important; }
+
+@media (max-width: 860px) {
+  .ws main, .ws.ws-at-home main { grid-template-columns: minmax(0, 1fr); }
+  .ws-tools-pnl { display: none; }
+  .ws #controls, .ws-vsplit { display: none; }
+  .ws-cols { grid-template-columns: 1fr; }
+}

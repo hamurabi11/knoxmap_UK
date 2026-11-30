@@ -148,34 +148,75 @@ def _pieces(rings, cell_x, cell_y):
 # outline starts in it as a 16-bit number: past 32767 values - 16383 points -
 # the start wraps negative and every outline after it fails to load. Knox
 # County's densest cell has about 1600. A packed city centre can have more.
-CELL_POINT_BUDGET = 15000
+CELL_POINT_BUDGET = 4500
+# The triangles are kept the same way: every outline's triangles go into one
+# buffer per cell whose start the game also keeps as a 16-bit number
+# (WorldMapGeometry.triangulate), so past 32767 indices the start wraps
+# negative and WorldMapRenderer.fillPolygon throws IndexOutOfBoundsException.
+# A polygon of n points is ~3n indices and can be kept/triangulated up to 6
+# times across zoom levels (both highways and dense building/area layers in
+# WorldMap / Spawn Selector), so all polygons count 6x against the budget.
+# 24000 still crashed the paper map in Build 42 (Cambourne, cells at the cap);
+# 12000 and 18000 were tested in-game and open fine; the 6x copies are a guess,
+# so the real limit is unknown. Don't raise it without a new test.
+CELL_INDEX_BUDGET = 18000
+POLYGON_COPIES = 6
+HIGHWAY_COPIES = POLYGON_COPIES
 # What goes first when a cell is over it: the small things.
 KEEP_ORDER = ("water", "highway", "railway", "building", "natural")
+KEEP_WHOLE = {"water", "highway", "railway"}
 
 
 def _points(piece) -> int:
     return sum(len(ring) for ring in piece)
 
 
+def _indices(piece, props) -> int:
+    """Triangle indices the game will keep for this outline (see CELL_INDEX_BUDGET)."""
+    return 3 * _points(piece) * POLYGON_COPIES
+
+
+def _fits(features: list) -> bool:
+    return (sum(_points(p) for p, _ in features) <= CELL_POINT_BUDGET
+            and sum(_indices(p, props) for p, props in features) <= CELL_INDEX_BUDGET)
+
+
+def _simplified(features: list, tolerance: float) -> list:
+    simpler = []
+    for piece, props in features:
+        try:
+            shape = Polygon(piece[0], piece[1:]).simplify(tolerance, preserve_topology=True)
+        except Exception:  # noqa: BLE001
+            simpler.append((piece, props))
+            continue
+        if shape.is_empty or shape.geom_type != "Polygon" or len(shape.exterior.coords) < 4:
+            continue
+        for cleaned in _clean([r.coords for r in [shape.exterior, *shape.interiors]]):
+            simpler.append((cleaned, props))
+    return simpler
+
+
 def _within_budget(features: list) -> list:
-    """A cell's features, simplified and then thinned until they fit."""
-    if sum(_points(p) for p, _ in features) <= CELL_POINT_BUDGET:
+    """A cell's features, simplified and then thinned until they fit.
+
+    Roads, rails and water are left whole while buildings and areas can give
+    way: a thin road simplified at 3 tiles draws as wedges and spikes.
+    """
+    if _fits(features):
         return features
-    for tolerance in (0.75, 1.5, 3.0):
-        simpler = []
-        for piece, props in features:
-            try:
-                shape = Polygon(piece[0], piece[1:]).simplify(tolerance, preserve_topology=True)
-            except Exception:  # noqa: BLE001
-                simpler.append((piece, props))
-                continue
-            if shape.is_empty or shape.geom_type != "Polygon" or len(shape.exterior.coords) < 4:
-                continue
-            for cleaned in _clean([r.coords for r in [shape.exterior, *shape.interiors]]):
-                simpler.append((cleaned, props))
-        features = simpler
-        if sum(_points(p) for p, _ in features) <= CELL_POINT_BUDGET:
-            return features
+    lines = [f for f in features if any(k in KEEP_WHOLE for k, _ in f[1])]
+    if _fits(lines):
+        rest = [f for f in features if not any(k in KEEP_WHOLE for k, _ in f[1])]
+        for tolerance in (0.75, 1.5, 3.0):
+            rest = _simplified(rest, tolerance)
+            if _fits(lines + rest):
+                return lines + rest
+        features = lines + rest
+    else:
+        for tolerance in (0.75, 1.5, 3.0):
+            features = _simplified(features, tolerance)
+            if _fits(features):
+                return features
 
     def rank(item):
         piece, props = item
@@ -185,12 +226,13 @@ def _within_budget(features: list) -> list:
         ys = [y for _, y in piece[0]]
         return (kind, -(max(xs) - min(xs)) * (max(ys) - min(ys)))
 
-    kept, total = [], 0
+    kept, total, tris = [], 0, 0
     for item in sorted(features, key=rank):
-        n = _points(item[0])
-        if total + n <= CELL_POINT_BUDGET:
+        n, t = _points(item[0]), _indices(*item)
+        if total + n <= CELL_POINT_BUDGET and tris + t <= CELL_INDEX_BUDGET:
             kept.append(item)
             total += n
+            tris += t
     return kept
 
 
@@ -265,7 +307,8 @@ def write_bin(xml_path: str, bin_path: str) -> int:
 def read_bin(bin_path: str) -> dict:
     """The file read back the way the game reads it, for the self-test:
     {(cell x, cell y): [(rings, {key: value})]}."""
-    data = open(bin_path, "rb").read()
+    with open(bin_path, "rb") as f:
+        data = f.read()
     pos = 0
 
     def take(fmt):

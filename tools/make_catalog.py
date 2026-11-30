@@ -5,6 +5,12 @@ names come from the same data BuildingEd itself loads:
 
     python tools/make_catalog.py ../PZMappingTools/config /tmp/catalog_gen.py
 
+This is a starting point, not a round trip. The committed
+`knoxbuild/catalog.py` was generated here once and then extended by hand -
+GAME_WALL_STYLES, the escalators, the interior wall sets and others are not
+in this script's output - so running it over the committed file would drop
+those sections. Write somewhere else and diff, never in place.
+
 Entries are selected by tile NAME, never by position. An earlier version indexed
 into BuildingTemplates.txt numerically, which silently pointed at the wrong
 entries when run against a different revision of the file - and picked
@@ -18,6 +24,7 @@ import os
 import pprint
 import re
 import sys
+from pathlib import Path
 
 
 def parse_tile_entries(path: str) -> list[dict]:
@@ -250,9 +257,30 @@ def erika_roles(furniture: dict, layers: dict) -> dict:
     return out
 
 
+# The committed catalog is not this generator's output any more: whole sections
+# (GAME_WALL_STYLES, the escalators) were added by hand and nothing here writes
+# them. Regenerating straight over it would drop them without a word - which is
+# the trap knoxbuild/catalog.py's own header warns about, and a warning in a
+# docstring nobody reads is not a guard. So the one path that would do it has to
+# be asked for out loud.
+COMMITTED = Path(__file__).resolve().parent.parent / "knoxbuild" / "catalog.py"
+
+
 def main(argv: list[str]) -> int:
     global TILES_2X
-    cfg_dir, out_path = argv[1], argv[2]
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    if len(args) < 2:
+        print(__doc__)
+        return 2
+    cfg_dir, out_path = args[0], args[1]
+    if Path(out_path).resolve() == COMMITTED and "--force" not in argv:
+        print(f"refusing to write {out_path}", file=sys.stderr)
+        print("  It is the catalog KnoxMap builds with, and it carries sections this "
+              "generator does not write:\n  GAME_WALL_STYLES and the escalators are "
+              "hand-added, so a regeneration would drop them.\n  Write somewhere "
+              "else and merge by hand, or pass --force to start again from the "
+              "game's config.", file=sys.stderr)
+        return 2
     TILES_2X = os.path.join(os.path.dirname(os.path.abspath(cfg_dir)), "Tiles", "2x")
     if not os.path.isdir(TILES_2X):
         TILES_2X = None
@@ -473,10 +501,11 @@ def main(argv: list[str]) -> int:
         "washer": "appliances_laundry_01_001",
         "wall_cabinet": "fixtures_counters_01_027",     # above a counter
         "microwave": "appliances_cooking_01_068",
-        # On flat roofs (tbx.ROOFTOP): an air-conditioning unit, a vent, a hatch.
+        # On flat roofs (tbx.ROOFTOP): an air-conditioning unit. It is the only
+        # piece of rooftop_furniture that stands on the floor; the vents and the
+        # hatch are attachedCeiling, and the game hangs those from the ceiling of
+        # their level, which on a roof is a storey above it.
         "roof_ac": "rooftop_furniture_001",
-        "roof_vent": "rooftop_furniture_015",
-        "roof_hatch": "rooftop_furniture_022",
         # Pieces for the middle of a room (layout.CENTRE_GROUPS): a room
         # furnished only along its walls was an empty floor with a ring of
         # furniture round it.
@@ -494,7 +523,9 @@ def main(argv: list[str]) -> int:
         "shop_aisle_red": "location_shop_zippee_01_015",      # 1x4, W N
         "shop_shelf_wood": "location_shop_generic_01_047",    # 1x4, W N
         "shop_shelf": "location_shop_generic_01_075",         # 1x2
-        "shop_shelf_red": "location_shop_zippee_01_027",      # 1x2
+        # The seed is the piece against a west wall, so facing east: 027
+        # faces west and put every red shelf with its back to the shop.
+        "shop_shelf_red": "location_shop_zippee_01_033",      # 1x2
         "shop_shelf_white": "location_shop_generic_01_027",   # 1x2
         "shop_fridge_open": "location_shop_generic_01_069",   # 1x3, W N
         "shop_fridge": "appliances_refrigeration_01_023",
@@ -504,8 +535,10 @@ def main(argv: list[str]) -> int:
         "shop_counter": "location_shop_generic_01_019",
         "shop_counter_red": "location_shop_zippee_01_019",
         "register": "location_shop_accessories_01_000",
-        "shop_display": "location_shop_generic_01_085",       # 1x3, W N
-        "shop_case": "location_shop_generic_01_099",
+        "shop_display": "location_shop_generic_01_103",       # general display case
+        "shop_display_butcher": "location_shop_generic_01_085",  # 1x3, W N
+        "shop_display_bakery": "location_shop_generic_01_033",   # 1x2, W N
+        "shop_case": "location_shop_generic_01_103",          # faces E (099 faces W)
         "clothes_rack": "location_shop_generic_01_037",       # 1x2, W N
         "clothes_rack_small": "location_shop_generic_01_053",  # W N
         "mannequin": "location_shop_mall_01_065",
@@ -603,10 +636,34 @@ def main(argv: list[str]) -> int:
 
     layers: dict[str, str] = {}
     furniture = {role: find_furniture(a) for role, a in ROLES.items()}
+    # BuildingEd pairs the drinks machines' east and south entries with
+    # accessories_01_028-031, but the game tags all four Facing E: one against
+    # an east wall faced into it, one against a south wall faced sideways. The
+    # game draws no machine facing west or north, so they stand on west and
+    # north walls only (layout.NORTH_WEST_ONLY picks that up).
+    for role in ("vending", "vending_snacks"):
+        for orient in ("E", "S"):
+            furniture[role].pop(orient, None)
     # Which layer each piece lives on. A light switch, a painting or a mirror
     # belongs on the WallFurniture layer; written without a layer it becomes
     # floor furniture standing in the middle of the tile.
     furniture_layers = {role: layers[a] for role, a in ROLES.items()}
+    # A bedside chest of drawers, one tile and all four ways round: the game's
+    # "Bedroom" drawers, furniture_storage_01_48-51 (Facing S, E, W, N), keyed
+    # by the wall each stands against. The low table used for "sidetable" is
+    # two tiles with no east or south sprite, so a bed on those walls had none.
+    furniture["nightstand"] = {o: {"0,0": f"furniture_storage_01_{n:03d}"}
+                               for o, n in (("N", 48), ("W", 49), ("E", 50), ("S", 51))}
+    furniture_layers["nightstand"] = "Furniture"
+    # A parlour grand, for a big house's living room. Its four facings are not a
+    # four-tile block (recreational_01 8-9 face south, 12-13 east, 28-29 north,
+    # 30-31 west), so they are keyed by the wall each backs onto.
+    furniture["piano"] = {
+        "N": {"0,0": "recreational_01_008", "1,0": "recreational_01_009"},
+        "S": {"0,0": "recreational_01_028", "1,0": "recreational_01_029"},
+        "W": {"0,0": "recreational_01_013", "0,1": "recreational_01_012"},
+        "E": {"0,0": "recreational_01_031", "0,1": "recreational_01_030"}}
+    furniture_layers["piano"] = "Furniture"
     erika = erika_roles(furniture, furniture_layers)
 
     # Wall and floor palettes. Every building used to share one exterior wall
@@ -915,6 +972,9 @@ def main(argv: list[str]) -> int:
         f.write("SPECIAL_STYLES = " + pprint.pformat(special_styles, width=100, sort_dicts=False) + "\n")
         f.write("\nSPECIAL_STYLE_VARIANTS = "
                 + pprint.pformat(special_variants, width=100, sort_dicts=False) + "\n")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import game_pieces
+        f.write(game_pieces.block())
 
     print(f"wrote {out_path}: {len(tile_entries)} tile entries, "
           f"{len(furniture)} furniture roles, {len(colors)} room colours")

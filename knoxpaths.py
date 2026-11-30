@@ -23,6 +23,20 @@ CONFIG_PATH = BASE_DIR / "knoxmap_config.json"
 VENDOR_DIR = BASE_DIR / "vendor"
 
 
+def launch_dir() -> Path:
+    """Keep an ASCII Windows alias to the install directory when launched through one."""
+    if os.name == "nt" and not str(BASE_DIR).isascii():
+        # The Windows launchers start in the install directory. resolve() can
+        # lose an ASCII junction that libosmium can use to open the cache.
+        try:
+            here = Path.cwd()
+            if str(here).isascii() and here.samefile(BASE_DIR):
+                return here
+        except OSError:
+            pass  # The working directory may no longer be accessible.
+    return BASE_DIR
+
+
 # Several things read the settings file, change one key and write it back: Setup,
 # the language, the Steam folders, the version the player chose. Two at once
 # would each write back what they read, and the first one's change was lost.
@@ -109,6 +123,88 @@ def worlded_cli() -> Path | None:
 
 def worlded_gui() -> Path | None:
     return _tool("PZWorldEd", "PZWORLDED")
+
+
+def rules_text(tools: Path | None) -> str:
+    """The map tools' Rules.txt, or "" when there is not one to read."""
+    if not tools:
+        return ""
+    try:
+        return (Path(tools) / "config" / "Rules.txt").read_text(encoding="utf-8",
+                                                                  errors="replace")
+    except OSError:
+        return ""
+
+
+# --- what the tools' Rules.txt has to carry -------------------------------------
+#
+# Setup writes these rules (worlded/patch_rules_*.py) and the window's setup
+# card asks whether they are there. It is one question with one answer, so that
+# a run of Setup which says "set up" cannot leave a red row behind. A script
+# that exits 0 having written nothing - because the sheets it needs had not
+# been extracted yet - was exactly that, and only looking at the file showed it.
+
+def road_rules_ok(tools: Path | None) -> bool:
+    """Kerbs, road markings and street furniture, in their newest form.
+
+    The newest rule, so tools patched before street furniture - or before the
+    utility poles - are sent back through Setup, and no blank litter tile, so
+    are the ones patched while the litter rule still named trash_01_13 and 14,
+    which the game draws as a question mark.
+    """
+    text = rules_text(tools)
+    return (("KnoxMap road Utility pole" in text and "KnoxMap road Kerb W" in text)
+            and "trash_01_13" not in text)
+
+
+def tree_rules_ok(tools: Path | None) -> bool:
+    """Big trees, and trees the game grows.
+
+    Two things, one answer, because one run of Setup writes both: the rules for
+    the jumbo sheets, and ordinary trees moved off the sheet indices the game
+    has no tile definition for - which drew, and were scenery.
+    """
+    import re
+
+    text = rules_text(tools)
+    return ("KnoxMap tree Giant tree" in text and "KnoxMap tree Small tree" in text
+            and not re.search(r"\be_\w+_1_(?:[89]|1[0-5])\b", text))
+
+
+def lay_rule_blocks(text: str, marker: str, blocks: list[str]) -> str:
+    """Our rule blocks, laid where the first of ours already sits.
+
+    Both patchers used to strip their own rules and append the new ones to the
+    end of the file. Setup runs the trees first and the roads second, so by the
+    next run the trees' rules were no longer last: each patcher put its own back
+    at the end, past the other's, and the two swapped places on every run - so
+    Rules.txt changed even when not one rule was different.
+
+    Rules.txt is an input to every compile (tools/compile_state.py hashes it), so
+    that churn threw away every incremental compile after every Setup, and made
+    a map look like it had not been compiled again at all.
+
+    Laid in place, a run that changes nothing writes nothing. Blocks left over
+    somewhere else in the file - somebody hand-edited Rules.txt - are dropped,
+    so the file ends up with one run of ours rather than two.
+    """
+    import re
+
+    text = text.replace("\r\n", "\n")
+    body = "\n".join(blocks)
+    pattern = re.compile(rf"rule\s*\{{\s*label = {re.escape(marker)} .*?\n\}}", re.S)
+    found = list(pattern.finditer(text))
+    if not found:
+        # `body` ends in its own newline, and the file has always ended with
+        # one: adding a second here made the first run leave a blank line at
+        # the end of the file, which the run after it then took away again.
+        return text.rstrip("\n") + "\n\n" + body
+    first = found[0]
+    tail = text[first.end():]
+    if len(found) > 1:
+        tail = pattern.sub("", tail)
+    rest = tail.lstrip("\n")
+    return text[:first.start()] + body + ("\n" + rest if rest.strip() else "")
 
 
 def command_for(program: Path | str) -> list[str]:
@@ -832,6 +928,18 @@ def workshop_mod_installed(workshop_id: str, folder: str) -> bool:
 
 ERIKAS_TILES_WORKSHOP_ID = "3346506593"
 ERIKAS_TILES_MOD_ID = "Erikas_Tiles"
+MELOS_TILES_WORKSHOP_ID = "2879745353"
+MELOS_TILES_MOD_ID = "melos_tiles_for_miles_pack"
+PROJECT_RUSSIA_WORKSHOP_ID = "3832384016"
+PROJECT_RUSSIA_MOD_ID = "projectrussia_tiles_b42"
+WINGSMITH_WORKSHOP_ID = "3822736282"
+WINGSMITH_MOD_ID = "Wingsmith"
+LV200_AIRLINER_WORKSHOP_ID = "3824463369"
+LV200_AIRLINER_MOD_ID = "LV200Airliner"
+AIRPORT_REQUIRED_MODS = (
+    (WINGSMITH_MOD_ID, WINGSMITH_WORKSHOP_ID),
+    (LV200_AIRLINER_MOD_ID, LV200_AIRLINER_WORKSHOP_ID),
+)
 
 
 def erikas_tiles_media() -> Path | None:
@@ -852,6 +960,75 @@ def erikas_tiles_ready() -> bool:
     tools = mapping_tools_dir()
     return bool(erikas_tiles_media() and tools and
                 _exists(tools / "Tiles" / "2x" / "walls_decoration_paintings_erika_01.png"))
+
+
+def melos_tiles_media() -> Path | None:
+    """The media folder of Melos Tiles for Miles, if the mod is on this PC."""
+    for lib in _steam_libraries():
+        base = lib / "steamapps" / "workshop" / "content" / "108600" / MELOS_TILES_WORKSHOP_ID
+        if not _is_dir(base):
+            continue
+        for media in base.glob("mods/*/common/media"):
+            if _exists(media / "texturepacks" / "melos_tiles_for_miles1.pack"):
+                return media
+    return None
+
+
+def melos_tiles_ready() -> bool:
+    """Melos Tiles is installed and its sheets are in the map tools, so
+    buildings may use them (Setup extracts them)."""
+    tools = mapping_tools_dir()
+    return bool(
+        melos_tiles_media()
+        and tools
+        and _exists(tools / "Tiles" / "2x" / "melos_tiles_wall_deco_01.png")
+        and _exists(tools / "Tiles" / "2x" / "melos_tiles_walls_commercial_01.png")
+    )
+
+
+def project_russia_media() -> Path | None:
+    """The media folder of Project Russia Tiles, if the mod is on this PC.
+    Unlike Melos it has no common/ folder."""
+    for lib in _steam_libraries():
+        base = lib / "steamapps" / "workshop" / "content" / "108600" / PROJECT_RUSSIA_WORKSHOP_ID
+        media = base / "mods" / PROJECT_RUSSIA_MOD_ID / "media"
+        if _exists(media / "texturepacks" / "PRtiles.pack"):
+            return media
+    return None
+
+
+def project_russia_mod_dir() -> Path | None:
+    """The Workshop folder of Project Russia Tiles (the one holding mod.info)."""
+    media = project_russia_media()
+    return media.parent if media else None
+
+
+def project_russia_layout_bare() -> bool:
+    """The Workshop copy has neither 42/ nor common/, which Build 42 needs
+    before it lists a mod."""
+    mod = project_russia_mod_dir()
+    return bool(mod) and not _exists(mod / "42") and not _exists(mod / "common")
+
+
+def project_russia_shim_needed() -> bool:
+    """The mod is installed in that bare layout and there is no local copy of
+    it in the Zomboid mods folder yet (Setup makes a link-only one)."""
+    return (project_russia_layout_bare()
+            and not os.path.lexists(zomboid_user_dir() / "mods" / PROJECT_RUSSIA_MOD_ID))
+
+
+def project_russia_ready() -> bool:
+    """Project Russia Tiles is installed and its sheets are in the map tools.
+
+    One interior and one exterior sheet stand for the set: a partial Setup
+    extract can hold the first without the walls a building is drawn from."""
+    tools = mapping_tools_dir()
+    return bool(
+        project_russia_media()
+        and tools
+        and _exists(tools / "Tiles" / "2x" / "edit_ddd_RUS_Walls_house.png")
+        and _exists(tools / "Tiles" / "2x" / "podjezd_walls_outside_1.png")
+    )
 
 
 def elevators_mod_installed() -> bool:

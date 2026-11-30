@@ -2,10 +2,13 @@
 chain may read (PLAN U, stage 1).
 
     {"name": "Alton", "town": "alton", "council": "east_hampshire",
-     "data": "full" | "osm_lidar"}
+     "data": "full" | "osm_lidar" | "osm_only"}
 
-Two data levels:
+Three data levels:
 
+- `osm_only`: the map's OSM download and its extra Overpass queries, nothing else: no
+  LiDAR, point cloud or crop map, so it works outside England (Arran, ARRAN-1). The chain
+  leaves out the steps that have nothing to read without them (uk_pipeline.NEEDS_LIDAR).
 - `osm_lidar`: the map's OSM download, its extra Overpass queries (rail land,
   road nodes), the EA DSM/DTM and the point cloud. Nothing else is read, even
   where its file is in the area folder.
@@ -23,7 +26,7 @@ from __future__ import annotations
 import json
 import os
 
-LEVELS = ("full", "osm_lidar")
+LEVELS = ("full", "osm_lidar", "osm_only")
 # The files only the full level reads.
 EXTRA = ("os_roads.geojson", "uprn.csv", "nhle_points.geojson", "nhle_polygons.geojson",
          "nhle_monuments.geojson", "fsa.json", "inspire.geojson", "inspire_town.geojson")
@@ -41,6 +44,11 @@ def level(area: str) -> str:
     return lv
 
 
+def has_lidar(area: str) -> bool:
+    """Whether the area's level has the EA LiDAR, point cloud and crop map."""
+    return level(area) != "osm_only"
+
+
 def extra(area: str, name: str) -> str | None:
     """The path of one of the area's extra files (EXTRA), or None: not at this
     data level, or not there."""
@@ -51,7 +59,7 @@ def extra(area: str, name: str) -> str | None:
 
 def is_extra(path: str) -> bool:
     """A path a step was given on its command line (plots2's --inspire-attrs):
-    one of the extra files, of an area at the osm_lidar level?"""
+    one of the extra files, of an area below the full level?"""
     area = os.path.dirname(os.path.abspath(path))
     return os.path.basename(path) in EXTRA and level(area) != "full"
 

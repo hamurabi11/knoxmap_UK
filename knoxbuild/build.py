@@ -15,12 +15,14 @@ from __future__ import annotations
 import argparse
 import collections
 import csv
+from dataclasses import replace
 import json
 import math
 import random
 import re
 import os
 import sys
+import time
 
 import numpy as np
 from shapely.geometry import Polygon
@@ -31,16 +33,17 @@ import knoxfiles
 import knoxstop
 
 from .areas import AreaIndex
-from .bitmaps import read_gray, read_rgb, same_colour
 from .fences import build_fences
-from . import footprint
-from .footprint import place
-from .layout import build_building
-from .uses import USE_KEYS, is_hotel, uses_of
+from . import animals_uk, footprint
+from .footprint import FootprintSession, fill_notches, place
+from .layout import build_building, thin_building
+from .uses import is_hotel, uses_of
 from .context import Context, style_fits
+from .entrances import ground_entrance
 from .population import build_spawn_map, official_population, save_footprints
+from . import hospitals
 from .profile import BuildingProfile
-from .settings import PRESETS, Settings
+from .settings import APARTMENT_GROUND_FLOOR_OPTIONS, PRESETS, Settings
 from .tbx import render_tbx
 from .world import Placement, render_pzw
 from . import worldmap
@@ -72,6 +75,19 @@ SHED_VALUES = {
 # stay houses. Real square metres, so a map drawn at 4 m a tile does not turn
 # its houses into sheds.
 SHED_MAX_M2 = 30
+# A footprint with both sides this many tiles or fewer gets one room from the
+# layout, however it is tagged: a house of it would be a living room and
+# nothing else, no bedroom, bathroom or kitchen. Checked against the layout in
+# tests/test_small_houses_are_sheds.py. Tiles, not metres: it is the room
+# generator's limit, and it is in tiles.
+# Above this, in real square metres, a house keeps the wings it was drawn with.
+MANSION_M2 = 700
+SHED_HOUSE_SIDE_TILES = 6
+
+
+def too_small_for_rooms(width: int, height: int) -> bool:
+    """Whether a footprint this many tiles across is one room, not a house."""
+    return max(width, height) <= SHED_HOUSE_SIDE_TILES
 HOUSE_TAGS = ("house", "detached", "bungalow", "semidetached_house", "cabin")
 # An untagged building among tagged blocks of flats is taken for one when it
 # is at least this big, in square metres; smaller ones are the shops and
@@ -127,6 +143,15 @@ SPECIAL_BY_VALUE = {
     # department, furniture, gift, toy and book stores of 150 to 400 tiles.
     "mall": "mall", "department_store": "mall",
     "industrial": "industrial", "warehouse": "industrial",
+    # A hangar is one volume with nothing in it but what is parked there,
+    # and the game's own airfield builds it that way: a long shed with a
+    # roof over the whole span. Laid out as a warehouse it came out as a
+    # row of offices and stockrooms, which is what an airport looked like.
+    "hangar": "hangar",
+    # Airport passenger terminals have their own concourse/gate seating layout;
+    # control towers stay civic (tall tower core).
+    "terminal": "terminal", "airport_terminal": "terminal",
+    "concourse": "terminal", "control_tower": "civic",
     "factory": "industrial", "works": "industrial", "manufacture": "industrial",
     "garage": "garage", "garages": "garage", "car_repair": "garage",
     "barn": "barn", "farm": "barn", "farm_auxiliary": "barn",
@@ -163,6 +188,12 @@ SPECIAL_BY_VALUE = {
 SPECIAL_BY_NAME = [
     ("school", "school"), ("academy", "school"), ("college", "school"),
     ("university", "school"), ("church", "church"), ("chapel", "church"),
+    # Big airports do not tag their hangars: Louisville's are building=yes
+    # with the word in the name and nothing else, so three of them came out
+    # as brick houses with two hundred rooms in them.
+    ("hangar", "hangar"),
+    ("terminal", "terminal"), ("concourse", "terminal"),
+    ("fbo", "terminal"), ("airport", "terminal"), ("airfield", "terminal"),
     ("cathedral", "church"), ("hospital", "medical"), ("clinic", "medical"),
     ("pharmacy", "medical"), ("warehouse", "industrial"),
     ("factory", "industrial"), ("mill", "industrial"), ("plant", "industrial"),
@@ -170,9 +201,10 @@ SPECIAL_BY_NAME = [
     ("diner", "restaurant"), ("restaurant", "restaurant"), ("grill", "restaurant"),
     ("cafe", "restaurant"), ("bar ", "restaurant"), ("barn", "barn"),
     ("library", "library"), ("bibliot", "library"), ("kütüphane", "library"),
-    ("police", "police"), ("polizei", "police"), ("polic", "police"),
+    ("police", "police"), ("sheriff", "police"), ("polizei", "police"), ("polic", "police"),
     ("karakol", "police"), ("politie", "police"), ("gendarm", "police"),
-    ("fire station", "fire"), ("feuerwehr", "fire"), ("itfaiye", "fire"),
+    ("fire station", "fire"), ("fire department", "fire"), ("firehouse", "fire"),
+    ("fire hall", "fire"), ("feuerwehr", "fire"), ("itfaiye", "fire"),
     ("caserne de pompiers", "fire"), ("brandweer", "fire"),
     ("bank", "civic"), ("city hall", "civic"),
     ("apartment", "apartment"), ("apartmani", "apartment"),
@@ -182,11 +214,16 @@ SPECIAL_BY_NAME = [
 # Storeys, when OSM does not say and the area tables in regional.py do not
 # cover the kind either. A town of nothing but bungalows reads as a film set
 # - the skyline is what tells you whether you are downtown or in the suburbs.
+# Kinds that are one tall volume however high the mapper measured them.
+ONE_STOREY_WHATEVER_OSM_SAYS = {"hangar"}
+
 DEFAULT_LEVELS = {
     "industrial": (1, 1),
     "garage": (1, 1),
     "barn": (1, 1),
     "shed": (1, 1),
+    "hangar": (1, 1),
+    "terminal": (1, 2),
     "church": (1, 1),
     "apartment": (3, 5),
     "civic": (2, 3),
@@ -198,6 +235,7 @@ DEFAULT_LEVELS = {
     "police": (1, 2),
     "library": (1, 2),
     "fire": (1, 1),
+    "fire_police": (1, 2),
     # A keep is tall and a stand is not. Kept short because the mix is dealt
     # again on every storey: at four levels a castle had four chapels.
     "castle": (2, 3),
@@ -230,30 +268,6 @@ SHOP_FRONTAGE_M = 13.0
 TERRACE_TAGS = {"terrace", "terraced", "semidetached_house", "row_house"}
 
 # OpenStreetMap room= and amenity= values the game furnishes under a name of
-# their own. Rooms a mapper drew inside a building (indoor=room) arrive with
-# their tags, and where the tag names something Knox County knows, the room is
-# built as that instead of guessed from its size (layout._mapped_rooms).
-MAPPED_ROOM_KINDS = {
-    "bedroom": "bedroom",
-    "bathroom": "bathroom",
-    "toilet": "bathroom",
-    "kitchen": "kitchen",
-    "living_room": "livingroom",
-    "corridor": "hall",
-    "hallway": "hall",
-    "hall": "hall",
-    "lobby": "lobby",
-    "classroom": "classroom",
-    "office": "office",
-    "storage": "storage",
-    "utility": "storage",
-    "laundry": "laundry",
-    "closet": "closet",
-    "wardrobe": "closet",
-    "library": "library",
-    "laboratory": "schoollab",
-    "stairs": "hall",
-}
 
 
 # And a building too big to be one building whatever it is.
@@ -270,6 +284,41 @@ BIG_BUILDING_M2 = 6000.0
 # out as a building of its own, and is a campus or an airfield mapped as one
 # building rather than a building. Past it the old answer stands: left out.
 MAX_OVERSIZE_TILES = 1_200_000
+# ...except a mall. A real one is 10,000-60,000 m2, and cut at the blocks
+# above Piqua Center came out as eleven mini-malls side by side, each with
+# a concourse of its own and nothing joining them. Up to this it is one
+# building (layout._mall_plan); past it it is a campus mapped as one outline.
+MALL_MAX_M2 = 60000.0
+# A mall mapped with no mall tag on it: "Piqua Center" with the shops drawn
+# as points inside. The name alone is not enough - a medical centre has a
+# pharmacy, an office tower called a Plaza has a cafe in its lobby, and a
+# strip of shops is a Plaza too - so it takes this many different shops or
+# places to eat, no offices, a low building and a real mall's floor area.
+MALL_NAME_MIN_SHOPS = 3
+MALL_NAME_MIN_M2 = 10000.0
+MALL_NAME_MAX_LEVELS = 2
+MALL_NAME = re.compile(r"\b(center|centre|plaza)\s*$", re.I)
+
+
+def mall_by_name(special: str | None, tags: dict,
+                 uses: list[tuple[str, str]], real_m2: float) -> str | None:
+    """"mall" for a Center, Centre or Plaza with shops in it, else `special`."""
+    from .uses import FOOD_FRONTS, OFFICE_USE, SHOP_USES
+
+    if special not in (None, "shop", "civic"):
+        return special
+    if not MALL_NAME.search(tags.get("name") or "") or real_m2 < MALL_NAME_MIN_M2:
+        return special
+    if OFFICE_USE in uses or tags.get("building") == "office":
+        return special
+    try:
+        if float(tags.get("building:levels") or 0) > MALL_NAME_MAX_LEVELS:
+            return special
+    except ValueError:
+        pass
+    retail = {front for front, _back in SHOP_USES.values()} | FOOD_FRONTS
+    shops = sum(1 for front, _back in uses if front in retail)
+    return "mall" if shops >= MALL_NAME_MIN_SHOPS else special
 
 
 def _cut_big(units: list, metres_per_tile: float,
@@ -310,40 +359,102 @@ def _cut_big(units: list, metres_per_tile: float,
 
 
 def row_units(fp, special: str | None, btag: str, n_uses: int,
-              metres_per_tile: float, max_side: int | None = None):
+              metres_per_tile: float, max_side: int | None = None,
+              split: bool = True, region: str | None = None):
     """One footprint per unit of a row, or the footprint as it stands.
+
+    On a British map (`region` "gb") houses are cut at a terraced house's
+    width, and a terrace- or semi-tagged outline only needs room for two.
 
     `max_side` (see _cut_big) is passed only for a footprint that was too
     wide for settings.max_size and placed anyway, to be cut into units that
     fit rather than dropped.
+
+    `split` is off when the map is being held to a number of buildings
+    (settings.max_buildings): a mapped terrace is one footprint that would
+    otherwise become a dozen buildings, and a ceiling that counts footprints
+    while the map counts shopfronts is not the number anybody asked for. A
+    row then stays the one building the survey drew.
     """
     from .footprint import split_row
 
+    if not split:
+        return _cut_big([fp], metres_per_tile, max_side)
+
+    if special == "mall" and max_side is None and \
+            fp.tiles * metres_per_tile * metres_per_tile <= MALL_MAX_M2:
+        return [fp]
+    if region in ("gb", "ru") and special == "garage" and btag == "garages":
+        # A block of lock-up garages (GB) or a garage cooperative (RU): one
+        # door each, side by side.
+        from .footprint import MIN_ROOM_SIDE
+        from .regional import GB_LOCKUP_FRONTAGE_M, RU_GARAGE_FRONTAGE_M
+        frontage = {"gb": GB_LOCKUP_FRONTAGE_M, "ru": RU_GARAGE_FRONTAGE_M}[region]
+        unit = max(1, int(round(frontage / metres_per_tile)))
+        # split_at drops any piece under MIN_ROOM_SIDE, so a 3.5 m cut at a
+        # metre a tile (4 tiles) would drop them all; RU holds the cut to a
+        # room's width instead. GB keeps its 5 m cut exactly as it was.
+        return _cut_big(split_row(fp, unit,
+                                  min_unit=MIN_ROOM_SIDE if region == "ru" else 1),
+                        metres_per_tile, max_side)
     if special not in ROW_KINDS and btag not in TERRACE_TAGS:
         return _cut_big([fp], metres_per_tile, max_side)
     long_side = max(fp.width, fp.height) * metres_per_tile
     short_side = min(fp.width, fp.height) * metres_per_tile
-    if short_side < ROW_MIN_DEPTH_M or long_side < ROW_MIN_LENGTH_M:
-        return _cut_big([fp], metres_per_tile, max_side)
     terrace = btag in TERRACE_TAGS
+    gb_house = region == "gb" and (special or "house") == "house"
+    from .regional import GB_TERRACE_FRONTAGE_M
+    min_length = (2 * GB_TERRACE_FRONTAGE_M if gb_house and terrace
+                  else ROW_MIN_LENGTH_M)
+    if short_side < ROW_MIN_DEPTH_M or long_side < min_length:
+        return _cut_big([fp], metres_per_tile, max_side)
     if not terrace:
         if short_side > ROW_MAX_DEPTH_M or long_side < short_side * ROW_RATIO:
             return _cut_big([fp], metres_per_tile, max_side)
-    frontage = UNIT_FRONTAGE_M.get(special or "house", SHOP_FRONTAGE_M)
+    frontage = (GB_TERRACE_FRONTAGE_M if gb_house
+                else UNIT_FRONTAGE_M.get(special or "house", SHOP_FRONTAGE_M))
     if n_uses > 1:
         # The shops mapped inside it say how many units there really are;
         # keep the frontage sane so two shops in a long parade do not become
         # two units of fifty metres.
         frontage = min(max(frontage, long_side / n_uses), frontage * 2)
-    return _cut_big(split_row(fp, max(5, int(round(frontage / metres_per_tile)))),
+    # A British terrace too shallow for a flight front to back has its stairs
+    # across the house, so no house is cut narrower than the flight: Anfield's
+    # 5-deep rows had a 5-wide house left over at one storey.
+    from .layout.core import STAIR_RUN
+    flight = STAIR_RUN + 1                  # the flight and its top landing
+    shallow = gb_house and min(fp.width, fp.height) < flight
+    return _cut_big(split_row(fp, max(5, int(round(frontage / metres_per_tile))),
+                              min_unit=flight if shallow else 1),
                     metres_per_tile, max_side)
+
+
+# A British terrace drawn as one outline, and cut into houses, with nothing
+# to say how tall: a row of two-storey terraced houses.
+GB_TERRACE_ROW_STOREYS = 2
+
+
+def terrace_row(fp, special: str | None, btag: str, n_uses: int,
+                metres_per_tile: float, split: bool, region: str | None) -> bool:
+    """Whether this outline is a British terrace that row_units cuts into houses.
+
+    Its height is drawn once for the whole row, and the storey tables read a
+    footprint as one house. Drawn for the whole outline, a 385 m2 row of
+    Victorian two-up two-downs fell in the 300+ m2 band and came out three
+    storeys one time in three; drawn for one house, 72 m2 rows came out
+    bungalows one time in six and 30 m2 ones three storeys one time in eight
+    (Anfield: whole rows of 4 to 13 houses each way).
+    """
+    if region != "gb" or special not in (None, "house"):
+        return False
+    units = row_units(fp, special, btag, n_uses, metres_per_tile, split=split, region=region)
+    return len(units) > 1
 
 
 # Kinds with no walls and windows of their own (knoxbuild/catalog.py
 # SPECIAL_STYLES), dressed as the nearest kind that has: an army base is
 # built like a works, a station or a library like any other public building.
-STYLE_AS = {"military": "industrial", "fire": "industrial",
-            "garage": "industrial", "police": "civic", "library": "civic"}
+STYLE_AS = {"military": "industrial", "garage": "industrial", "library": "civic"}
 
 
 # A footprint this big, with nothing but building=yes on it, is a block of
@@ -374,6 +485,18 @@ def looks_like_apartment(tags: dict, area_tiles: int, rng,
     if (tags.get("building") or "").lower() in ("house", "detached", "bungalow"):
         return False
     return rng.random() < settings.apartment_chance
+
+
+def flats_by_height(special: str | None, levels: int, btag: str, area_tiles: int,
+                    settings: Settings) -> bool:
+    """Whether a building left a house turns out a block of flats once its
+    storeys are known. looks_like_apartment rolls for a big untagged building
+    with no height, and one the roll left a house still got its storeys from
+    its footprint: Piqua had 154 houses three and four storeys up, the
+    biggest 54 x 35, each floor sixteen offices, sixteen storerooms and eight
+    laundries. Three storeys up is flats, as a measured height already is."""
+    return (special is None and levels >= 3 and btag not in HOUSE_TAGS
+            and area_tiles >= settings.apartment_footprint)
 
 
 # Metres of building per storey, for turning a height= into a floor count.
@@ -452,6 +575,11 @@ def building_levels(tags: dict, kind: str | None, area_tiles: int,
     from .regional import area_level_pool
 
     measured = levels_from_tags(tags, settings)
+    if kind in ONE_STOREY_WHATEVER_OSM_SAYS:
+        # A height tag on a hangar measures the roof over one tall space,
+        # not two floors: eight metres came out as a hangar with a first
+        # floor in it, which is not a building anything can be rolled into.
+        return 1, measured is not None
     if measured is not None:
         return measured, True
     lo, hi = DEFAULT_LEVELS.get(kind or "", (1, 2))
@@ -501,28 +629,35 @@ def _mixed_levels(draw, settings: Settings, rng) -> int:
 
 def classify_building(tags: dict) -> str | None:
     """The special kind for this building, or None for an ordinary one."""
+    matched: list[str] = []
     for key in ("amenity", "shop", "healthcare", "leisure", "tourism",
                 "office", "industrial", "craft", "military", "historic",
-                "building"):
-        value = (tags.get(key) or "").strip().lower()
-        if not value:
+                "aeroway", "building"):
+        raw = (tags.get(key) or "").strip().lower()
+        if not raw:
             continue
-        if value in SPECIAL_BY_VALUE:
-            return SPECIAL_BY_VALUE[value]
-        # shop=* with an unlisted value is still a shop.
-        if key == "shop" and value not in ("no", "vacant"):
-            return "shop"
-        if key == "healthcare":
-            return "medical"
-        # military=* is the key mappers use for everything on a base -
-        # armory, barracks, checkpoint, office, hangar, depot - and it was
-        # not read at all, so an armoury came out as somebody's house.
-        if key == "military" and value != "no":
-            return "military"
+        for value in (part.strip() for part in raw.split(";") if part.strip()):
+            if value in SPECIAL_BY_VALUE:
+                matched.append(SPECIAL_BY_VALUE[value])
+            # shop=* with an unlisted value is still a shop.
+            elif key == "shop" and value not in ("no", "vacant"):
+                matched.append("shop")
+            elif key == "healthcare":
+                matched.append("medical")
+            # military=* is the key mappers use for everything on a base -
+            # armory, barracks, checkpoint, office, hangar, depot - and it was
+            # not read at all, so an armoury came out as somebody's house.
+            elif key == "military" and value != "no":
+                matched.append("military")
     name = (tags.get("name") or "").lower()
-    for needle, kind in SPECIAL_BY_NAME:
-        if needle in name:
-            return kind
+    name_kinds = [kind for needle, kind in SPECIAL_BY_NAME if needle in name]
+    all_kinds = set(matched) | set(name_kinds)
+    if "fire" in all_kinds and "police" in all_kinds:
+        return "fire_police"
+    if matched:
+        return matched[0]
+    if name_kinds:
+        return name_kinds[0]
     return None
 
 
@@ -536,7 +671,8 @@ def _business_kind(special: str | None, uses: list[tuple[str, str]]) -> str | No
 # A public building has no wall style of its own, so it fell through to the
 # house styles and a police station could come out in clapboard. These borrow
 # another kind's, which is what such a building is built of.
-BORROWED_STYLE = {"police": "civic", "library": "civic", "fire": "civic",
+STATION_KINDS = {"fire", "police", "fire_police"}
+BORROWED_STYLE = {"library": "civic",
                   "military": "civic",
                   # Stone, not clapboard: a castle has no style of its own and
                   # the house styles would have built one out of weatherboard.
@@ -560,6 +696,8 @@ MORE_INSIDE = {
     "shop": ("painted", "panel"),
     "apartment": ("brick", "painted", "stucco", "render"),
     "industrial": ("panel", "stucco"),
+    "hangar": ("panel", "stucco"),
+    "terminal": ("stucco", "panel"),
     "barn": ("timber", "panel"),
     "medical": ("painted", "stucco"),
     "restaurant": ("painted", "panel"),
@@ -582,7 +720,7 @@ def _wall_pool(kind: str | None) -> list[dict]:
     from . import catalog as C
 
     kind = BORROWED_STYLE.get(kind or "", kind)
-    if not kind or kind not in C.SPECIAL_STYLES:
+    if not kind or (kind not in C.SPECIAL_STYLES and kind not in STATION_KINDS):
         return []
     return wall_variants(kind)
 
@@ -631,13 +769,97 @@ def style_named(name: str, kind: str | None) -> dict | None:
     return None
 
 
+def _melos_house_styles() -> list[dict]:
+    """House styles built from Melos exterior and interior wall sheets."""
+    from . import catalog as C
+
+    ext_groups = getattr(C, "MELOS_EXTERIOR_WALLS", {}) or {}
+    int_walls = getattr(C, "MELOS_INTERIOR_WALLS", []) or []
+    by_name = {s["name"]: s for s in C.HOUSE_STYLES}
+    clapboard = by_name.get("clapboard", C.HOUSE_STYLES[0])
+    donor_map = {
+        "siding": clapboard,
+        "brick": by_name.get("brick", C.HOUSE_STYLES[0]),
+        "wood": by_name.get("timber", C.HOUSE_STYLES[0]),
+        "plaster": by_name.get("stucco", C.HOUSE_STYLES[0]),
+    }
+    out: list[dict] = []
+    for grp, default_donor in donor_map.items():
+        for i, item in enumerate(ext_groups.get(grp, ())):
+            donor = by_name.get(item.get("donor", ""), default_donor)
+            style = dict(donor)
+            style["name"] = item["name"]
+            style["exterior"] = item["entry"]
+            if int_walls:
+                style["interior"] = int_walls[(len(out) + i) % len(int_walls)]["entry"]
+            out.append(style)
+    return out
+
+
+def _erika_house_styles() -> list[dict]:
+    """House styles built from Erika's exterior walls, interior walls, and windows."""
+    from . import catalog as C
+
+    ext_walls = getattr(C, "ERIKA_EXTERIOR_WALLS", ()) or ()
+    int_walls = getattr(C, "ERIKA_INTERIOR_WALLS", ()) or ()
+    windows = getattr(C, "ERIKA_WINDOWS", ()) or ()
+    clapboard = next((s for s in C.HOUSE_STYLES if s["name"] == "clapboard"), C.HOUSE_STYLES[0])
+    out: list[dict] = []
+    for i, item in enumerate(ext_walls):
+        style = dict(clapboard)
+        style["name"] = item["name"]
+        style["exterior"] = item["entry"]
+        if int_walls:
+            style["interior"] = int_walls[i % len(int_walls)]["entry"]
+        if windows:
+            style["window"] = windows[i % len(windows)]
+        out.append(style)
+    return out
+
+
+MELOS_STYLE_PCT = 18
+ERIKA_STYLE_PCT = 15
+
+
+_MELOS_SPECIAL_GROUPS = {
+    "industrial": ("industrial", "plaster", "brick"),
+    "hangar": ("industrial", "plaster"),
+    "terminal": ("plaster", "industrial"),
+    "church": ("church", "brick", "plaster"),
+    "barn": ("wood",),
+}
+
+
 def wall_variants(kind: str) -> list[dict]:
     """Every style a building of this kind may be built in."""
     from . import catalog as C
+    from .layout import _erika_ready, _melos_ready, uk_map_on
+
+    houses = {s["name"]: s for s in C.HOUSE_STYLES}
+    if kind in STATION_KINDS:
+        base = C.SPECIAL_STYLES["civic"]
+        brick = houses.get("brick")
+        exteriors = []
+        if kind in ("fire", "fire_police") and brick:
+            exteriors.append(("brick", brick["exterior"]))
+        exteriors.append(("civic", base["exterior"]))
+        if kind == "police" and brick:
+            exteriors.append(("brick", brick["exterior"]))
+        interiors = [("civic", base["interior"])]
+        if "school" in C.SPECIAL_STYLES:
+            interiors.append(("hall", C.SPECIAL_STYLES["school"]["interior"]))
+        out = []
+        for ext_name, ext_tile in exteriors:
+            for int_name, int_tile in interiors:
+                variant = dict(base)
+                variant["exterior"] = ext_tile
+                variant["interior"] = int_tile
+                variant["name"] = f"{kind}_{ext_name}~{int_name}"
+                out.append(variant)
+        return out
 
     base = C.SPECIAL_STYLES[kind]
     out = list(getattr(C, "SPECIAL_STYLE_VARIANTS", {}).get(kind) or [base])
-    houses = {s["name"]: s for s in C.HOUSE_STYLES}
     for name in MORE_WALLS.get(kind, ()):
         donor = houses.get(name)
         if not donor:
@@ -658,6 +880,31 @@ def wall_variants(kind: str) -> list[dict]:
                 other["name"] = f"{variant['name']}~{name}"
                 grown.append(other)
         out = grown
+    if _erika_ready() and not uk_map_on():
+        erika_ext = getattr(C, "ERIKA_EXTERIOR_WALLS", ()) or ()
+        erika_int = getattr(C, "ERIKA_INTERIOR_WALLS", ()) or ()
+        erika_win = getattr(C, "ERIKA_WINDOWS", ()) or ()
+        for i, item in enumerate(erika_ext):
+            variant = dict(base)
+            variant["exterior"] = item["entry"]
+            if erika_int:
+                variant["interior"] = erika_int[i % len(erika_int)]["entry"]
+            if erika_win:
+                variant["window"] = erika_win[i % len(erika_win)]
+            variant["name"] = f"{kind}_{item['name']}"
+            out.append(variant)
+    if _melos_ready():
+        ext_groups = getattr(C, "MELOS_EXTERIOR_WALLS", {}) or {}
+        int_walls = getattr(C, "MELOS_INTERIOR_WALLS", []) or []
+        groups = _MELOS_SPECIAL_GROUPS.get(kind, ("brick", "siding", "plaster"))
+        melos_ext = [item for g in groups for item in ext_groups.get(g, ())]
+        for i, item in enumerate(melos_ext):
+            variant = dict(base)
+            variant["exterior"] = item["entry"]
+            if int_walls:
+                variant["interior"] = int_walls[i % len(int_walls)]["entry"]
+            variant["name"] = f"{kind}_{item['name']}"
+            out.append(variant)
     return out
 
 
@@ -675,11 +922,26 @@ def pick_style(kind: str | None, tile_x: int, tile_y: int, rng,
     are the last things a regional pool should flatten.
     """
     from . import catalog as C
-    from . import regional
+    from .layout import _erika_ready, _melos_ready, uk_map_on
+
+    mod_roll = ((tile_x * 2654435761 ^ tile_y * 2246822519) >> 8) % 100
+    use_melos = _melos_ready() and mod_roll < MELOS_STYLE_PCT
+    use_erika = not uk_map_on() and _erika_ready() and MELOS_STYLE_PCT <= mod_roll < MELOS_STYLE_PCT + ERIKA_STYLE_PCT
 
     kind = BORROWED_STYLE.get(kind or "", kind)
-    if kind and kind in C.SPECIAL_STYLES:
-        variants = wall_variants(kind)
+    # A Russian block is built from the ru pool, not the apartment's own walls.
+    if (kind and (kind in C.SPECIAL_STYLES or kind in STATION_KINDS)
+            and not (region == "ru" and kind == "apartment")):
+        all_variants = wall_variants(kind)
+        if use_melos:
+            pool = [v for v in all_variants if "melos_tiles_walls_" in v.get("name", "")]
+        elif use_erika:
+            pool = [v for v in all_variants if "erika_" in v.get("name", "")]
+        else:
+            pool = [v for v in all_variants
+                    if "melos_tiles_walls_" not in v.get("name", "")
+                    and "erika_" not in v.get("name", "")]
+        variants = pool or all_variants
         if profile:
             picker = random.Random(profile.seed ^ 0xA37E)
             weights = [profile.style_weight(variant["name"]) for variant in variants]
@@ -690,8 +952,26 @@ def pick_style(kind: str | None, tile_x: int, tile_y: int, rng,
 
     if region == "cn" and not (profile and profile.dated
                                and profile.era == "prewar"):
+        from . import regional
         pool = regional.cn_house_styles()
         styles = [s for s in pool if style_fits(s["name"], density)] or pool
+    elif region == "gb":
+        # Dated ones too: a Victorian terrace is brick as well.
+        from . import regional
+        styles = regional.gb_house_styles()
+    elif region == "ru":
+        from . import regional
+        styles = regional.ru_house_styles(kind)
+        if kind == "apartment":
+            # The walls, roof and trim are Russian; the shop fronts and floors
+            # the apartment style carries stay.
+            styles = [{**C.SPECIAL_STYLES["apartment"], **s} for s in styles]
+            for s in styles:
+                s.pop("shutters", None)
+    elif use_melos:
+        styles = _melos_house_styles() or C.HOUSE_STYLES
+    elif use_erika:
+        styles = _erika_house_styles() or C.HOUSE_STYLES
     else:
         styles = [s for s in C.HOUSE_STYLES if style_fits(s["name"], density)] \
             or C.HOUSE_STYLES
@@ -715,43 +995,106 @@ def pick_style(kind: str | None, tile_x: int, tile_y: int, rng,
     return styles[idx]
 
 
-STALL_W, STALL_H = 3, 5
-CAR_PARK_LANE = 17            # two rows of 5, and a 7-tile lane
+from .zones_detect import (  # noqa: F401
+    CAR_PARK_LANE,
+    STALL_H,
+    STALL_W,
+    car_park_stalls,
+)
 
 
-def car_park_stalls(bounds: tuple[int, int, int, int], w: int, h: int):
-    """Where a stall could go in a car park with these bounds, as (x, y, sw, sh),
-    in the order they are tried - only the ones that lie on the map.
-
-    This used to walk the whole bounding box of the car park and throw away what
-    was off the map afterwards. A car park a few hundred metres past the edge
-    costs nothing; a polygon of the whole country mapped as one (it happens) was
-    hundreds of millions of steps. Starting each run at the first position that
-    can be on the map visits the same stalls in the same order."""
-    x0, y0, x1, y1 = bounds
-    across = (x1 - x0) >= (y1 - y0)          # rows run along the long side
-    sw, sh = (STALL_W, STALL_H) if across else (STALL_H, STALL_W)
-    # b runs along the rows, a across them; a + row is the offset of a stall's row.
-    b_origin, b_len, b_map = (x0, x1 - x0, w) if across else (y0, y1 - y0, h)
-    a_origin, a_len, a_map = (y0, y1 - y0, h) if across else (x0, x1 - x0, w)
-    lane = CAR_PARK_LANE
-    a_lo = max(0, -a_origin - STALL_H)
-    a_start = -(-a_lo // lane) * lane
-    a_stop = min(a_len, a_map - STALL_H - a_origin + 1)
-    b_lo = max(0, -b_origin)
-    b_start = -(-b_lo // STALL_W) * STALL_W
-    b_stop = min(b_len, b_map - STALL_W - b_origin + 1)
-    for a in range(a_start, a_stop, lane):
-        for row in (0, STALL_H):
-            for b in range(b_start, b_stop, STALL_W):
-                x, y = (x0 + b, y0 + a + row) if across else (x0 + a + row, y0 + b)
-                if 0 <= x and x + sw <= w and 0 <= y and y + sh <= h:
-                    yield x, y, sw, sh
+from .street_context import (  # noqa: F401
+    free_way_side,
+    MAPPED_ROOM_KINDS,
+    RETAIL_DENSITY,
+    SHORE_LOOK_TILES,
+    STREET_LOOK_TILES,
+    YARD_AREAS,
+    _drawn_features,
+    _entrances_by_unit,
+    _entrances_inside,
+    _load_road_hierarchy,
+    _party_walls,
+    _point_of_use_key,
+    _points_inside,
+    _points_of_use,
+    _ring_points,
+    _road_weight,
+    _rooms_by_unit,
+    mapped_rooms_by_floor,
+)
 
 
+# KnoxMap UK (the rest of this block - zones, streets, points, rooms, party walls - lives in
+# zones_detect.py and street_context.py since 1.8.6; our _detect_zones and _street_finder below).
+# Kinds a regional step's knox_dwelling may replace (the guesses: house, shed,
+# flats, a shop from a stray point or the land around it); a church, school,
+# surgery or anything else its own tags make it keeps that.
+DWELLING_OVERRIDES = {None, "house", "shed", "apartment", "shop", "civic"}
+# A "works" (no home, no shop point: shops.py) stays a shop or civic building
+# when its building tag is one of these (else it is industrial).
+WORKS_KEEP = {"office", "commercial", "retail", "supermarket", "shop", "kiosk", "hotel", "civic", "public",
+              "government", "townhall", "bank"}
+ANNEX_SHED_M2 = 60
+ROOMS_PER_FLOOR = 4      # rooms a storey of a small home is sized for...
+MIN_HOME_ROOM = 12       # ...none smaller than this many tiles
+
+
+def _row_sizes(owner: np.ndarray, homes) -> dict:
+    """KnoxMap UK (SR10 2026-11-17): {building: homes in its row} for the buildings `homes`
+    (indices into owner) that stand wall to wall with another of them, side by side on the map:
+    2 is a semi's pair, more a terrace."""
+    homes = set(homes)
+    parent: dict = {}
+
+    def find(a):
+        while parent.get(a, a) != a:
+            parent[a] = parent.get(parent[a], parent[a])
+            a = parent[a]
+        return a
+    for a, b in ((owner[:, :-1], owner[:, 1:]), (owner[:-1], owner[1:])):
+        m = (a != b) & (a >= 0) & (b >= 0)
+        if not m.any():
+            continue
+        for x, y in np.unique(np.stack([a[m], b[m]], 1), axis=0).tolist():
+            if x in homes and y in homes:
+                parent.setdefault(x, x)
+                parent.setdefault(y, y)
+                parent[find(x)] = find(y)
+    roots = collections.Counter(find(j) for j in parent)
+    return {j: roots[find(j)] for j in parent}
+
+
+def _party_sides(owner: np.ndarray, me: int, x0: int, y0: int, mask: np.ndarray) -> set[str]:
+    """KnoxMap UK: the sides ("N", "S", "W", "E") of building `me` that stand mostly (half their
+    outside edge or more) against another building's tiles - a terrace's or a block's party walls.
+    A front given there (a whole building's front_of / knox_front handed to every unit of a row, or
+    the nearest paving seen past the house next door) left the layout no wall on that side, and it
+    put the door on any outside wall: the back, into a courtyard or a fenced garden with no way out
+    (Alton's courtyard flats, an office in a terrace; LOG 2026-11-13)."""
+    h, w = mask.shape
+    mh, mw = owner.shape
+    edge = {"N": [0, 0], "S": [0, 0], "W": [0, 0], "E": [0, 0]}      # [outside edges, shared]
+    for ly, lx in zip(*np.nonzero(mask)):
+        for name, dx, dy in (("N", 0, -1), ("S", 0, 1), ("W", -1, 0), ("E", 1, 0)):
+            nx, ny = lx + dx, ly + dy
+            if 0 <= nx < w and 0 <= ny < h and mask[ny, nx]:
+                continue
+            edge[name][0] += 1
+            gx, gy = x0 + nx, y0 + ny
+            if 0 <= gx < mw and 0 <= gy < mh and owner[gy, gx] >= 0 and owner[gy, gx] != me:
+                edge[name][1] += 1
+    return {name for name, (out, shared) in edge.items() if out and shared * 2 >= out}
+
+
+# KnoxMap UK: our own _detect_zones and _street_finder, over the ones imported above
+# (zones_detect.py / street_context.py, where 1.8.6 moved them): whole stalls on hard
+# standing (LOG 2026-10-19) and a street finder that can skip party-wall sides. The rest of
+# _detect_zones is upstream 1.8.6's (veg_path, highway pileups, forage/nav zones).
 def _detect_zones(landscape_path: str, placements, rng_seed: int = 7,
                   settings: Settings | None = None, areas=None, drives=(),
-                  keep_clear=(), road_hierarchy: np.ndarray | None = None):
+                  keep_clear=(), road_hierarchy: np.ndarray | None = None,
+                  veg_path: str | None = None, region: str | None = None):
     """Parking stalls along the roads, town zones over built-up ground.
 
     Without these the streets are bare: vehicles only ever spawn inside
@@ -767,7 +1110,13 @@ def _detect_zones(landscape_path: str, placements, rng_seed: int = 7,
 
     from generator import pz_colors as C
 
+    from .layout import uk_map_on
     from .world import Zone
+    if not uk_map_on():              # KnoxMap UK: upstream's own rules on every other map
+        from . import zones_detect
+        return zones_detect._detect_zones(landscape_path, placements, rng_seed, settings=settings, areas=areas,
+                                          drives=drives, keep_clear=keep_clear, road_hierarchy=road_hierarchy,
+                                          veg_path=veg_path, region=region)
 
     ASPHALT = {C.MEDIUM_ASPHALT, C.DARK_ASPHALT, C.DARKEST_ASPHALT,
                C.DARK_POTHOLE, C.LIGHT_POTHOLE}
@@ -776,7 +1125,8 @@ def _detect_zones(landscape_path: str, placements, rng_seed: int = 7,
     rng = random.Random(rng_seed)
     zones: list[Zone] = []
 
-    img = Image.open(landscape_path).convert("RGB")
+    with Image.open(landscape_path) as source:
+        img = source.convert("RGB")
     w, h = img.size
     px = img.load()
     if road_hierarchy is not None:
@@ -898,35 +1248,21 @@ def _detect_zones(landscape_path: str, placements, rng_seed: int = 7,
         if x1 - x0 > 4 and y1 - y0 > 4:
             zones.append(Zone("TownZone", x0, y0, x1 - x0, y1 - y0))
 
+    # 1.8.6: pileups on the highways and forage/nav zones (zones_detect.py)
+    from .zones_detect import _forage_and_nav_zones, _highway_traffic_jams
+    veg_arr = None
+    if veg_path:
+        with Image.open(veg_path) as v_src:
+            veg_arr = np.asarray(v_src.convert("RGB"))
+    town_boxes = [(z.tile_x, z.tile_y, z.tile_x + z.width, z.tile_y + z.height)
+                  for z in zones if z.kind == "TownZone"]
+    if road_hierarchy is not None and settings.parking_density > 0:
+        zones.extend(_highway_traffic_jams(
+            is_asphalt, road_hierarchy, w, h, town_boxes, keep_clear, taken,
+            settings.parking_density, rng))
+    zones.extend(_forage_and_nav_zones(np.asarray(img), veg_arr, w, h, town_boxes))
+
     return zones
-
-
-def _ring_points(geom: dict) -> list[list[float]]:
-    """Every [lon, lat] in a Polygon or MultiPolygon outer ring."""
-    if geom["type"] == "Polygon":
-        return geom["coordinates"][0]
-    pts: list[list[float]] = []
-    for poly in geom["coordinates"]:
-        pts.extend(poly[0])
-    return pts
-
-
-STREET_LOOK_TILES = 40
-# Kinds a regional step's knox_dwelling may replace (the guesses: house, shed,
-# flats, a shop from a stray point or the land around it); a church, school,
-# surgery or anything else its own tags make it keeps that.
-DWELLING_OVERRIDES = {None, "house", "shed", "apartment", "shop", "civic"}
-# A "works" (no home, no shop point: shops.py) stays a shop or civic building
-# when its building tag is one of these (else it is industrial).
-WORKS_KEEP = {"office", "commercial", "retail", "supermarket", "shop", "kiosk", "hotel", "civic", "public",
-              "government", "townhall", "bank"}
-ANNEX_SHED_M2 = 60
-ROOMS_PER_FLOOR = 4      # rooms a storey of a small home is sized for...
-MIN_HOME_ROOM = 12       # ...none smaller than this many tiles
-# How far off a wall counts as standing at the water's edge. A building this
-# close to water on one side has its door on another.
-SHORE_LOOK_TILES = 6
-RETAIL_DENSITY = 0.28
 
 
 def _street_finder(out_dir: str, map_name: str,
@@ -934,9 +1270,10 @@ def _street_finder(out_dir: str, map_name: str,
     """A function giving the side ("N", "S", "W" or "E") of a footprint that
     faces the nearest pavement or road, or None if none is near."""
     import numpy as np
-    from PIL import Image
 
     from generator import pz_colors as PC
+
+    from .bitmaps import read_rgb, same_colour
 
     path = os.path.join(out_dir, f"{map_name}_ground_base.bmp")
     if not os.path.exists(path):
@@ -950,10 +1287,13 @@ def _street_finder(out_dir: str, map_name: str,
     water = same_colour(g, PC.WATER)
     H, W = paved.shape
 
-    def side(x0: int, y0: int, w: int, h: int) -> str | None:
+    def side(x0: int, y0: int, w: int, h: int, skip: set | frozenset = frozenset()) -> str | None:
+        # `skip`: sides not to look from (KnoxMap UK: a unit's party walls, _unit_party_sides)
         best, best_score = None, STREET_LOOK_TILES + 1
         wet = {}
         for name, (dx, dy) in (("N", (0, -1)), ("S", (0, 1)), ("W", (-1, 0)), ("E", (1, 0))):
+            if name in skip:
+                continue
             if dx == 0:
                 starts = [(x0 + w * f // 4, y0 if dy < 0 else y0 + h - 1) for f in (1, 2, 3)]
             else:
@@ -981,264 +1321,173 @@ def _street_finder(out_dir: str, map_name: str,
         # is not water; without this every door on a pier faced the lake,
         # because a building with no street found gets its door on the south
         # wall by default.
-        if min(wet.values()) <= SHORE_LOOK_TILES:
+        if wet and min(wet.values()) <= SHORE_LOOK_TILES:
             away = {"N": "S", "S": "N", "W": "E", "E": "W"}[
                 min(wet, key=lambda name: (wet[name], name))]
             return max(wet, key=lambda name: (wet[name], name == away, name))
         return None
 
+    def paved_near(x0: int, y0: int, w: int, h: int) -> list:
+        """KnoxMap UK (drains package): the paved squares (road, pavement) in a footprint's box
+        and the ring of squares round it, in the footprint's own coordinates ([x, y], x0 y0 its 0 0),
+        so a soil stack keeps off the street (tbx._lay_soil_stack)."""
+        xa, ya, xb, yb = max(0, x0 - 1), max(0, y0 - 1), min(W, x0 + w + 1), min(H, y0 + h + 1)
+        if xa >= xb or ya >= yb:
+            return []
+        ys, xs = np.nonzero(paved[ya:yb, xa:xb])
+        return [[int(px) + xa - x0, int(py) + ya - y0] for py, px in zip(ys, xs)]
+
+    side.paved_near = paved_near
+    # KnoxMap UK (garages package): the same with a car park's or a court's tarmac, two squares
+    # out (a lock-up row's access side: regional_uk.lockup_layout)
+    surfaced = paved | same_colour(g, PC.DARK_ASPHALT)
+
+    def surfaced_near(x0: int, y0: int, w: int, h: int) -> list:
+        xa, ya, xb, yb = max(0, x0 - 2), max(0, y0 - 2), min(W, x0 + w + 2), min(H, y0 + h + 2)
+        if xa >= xb or ya >= yb:
+            return []
+        ys, xs = np.nonzero(surfaced[ya:yb, xa:xb])
+        return [[int(px) + xa - x0, int(py) + ya - y0] for py, px in zip(ys, xs)]
+
+    side.surfaced_near = surfaced_near
     return side
 
 
-def _load_road_hierarchy(out_dir: str, map_name: str, proj) -> np.ndarray | None:
-    from PIL import Image
+STAIRS3_ROOM = 8     # squares round a deck-access block its outside stair may use (six out, a rail past)
 
-    path = os.path.join(out_dir, f"{map_name}_road_hierarchy.bmp")
-    if not os.path.exists(path):
+
+def _stairs3_room(owner, plot, j: int, x0: int, y0: int, w: int, h: int) -> tuple[list, list]:
+    """KnoxMap UK (stairs3real package, 2026-11-19): where building j's outside stair may not go, as
+    [x, y] in its own coordinates within STAIRS3_ROOM of its box: `taken`, the other buildings'
+    squares; `blocked`, those, every square touching one or no nearer this building than another
+    (so two blocks' stairs never meet), and, where the plots (plots2.py) give it a plot, every square
+    outside it (tbx._s3_clear). On Alton two stair towers stood inside the next block."""
+    import numpy as np
+    from scipy import ndimage
+    R = STAIRS3_ROOM
+    H, W = owner.shape
+    wx0, wy0 = max(0, x0 - 2 * R), max(0, y0 - 2 * R)       # a window R wider: a building past the box counts
+    wx1, wy1 = min(W, x0 + w + 2 * R), min(H, y0 + h + 2 * R)
+    win = owner[wy0:wy1, wx0:wx1]
+    mine, other = win == j, (win >= 0) & (win != j)
+    far = np.full(win.shape, 4 * R, dtype=np.int32)
+    d_other = ndimage.distance_transform_cdt(~other, metric="chessboard") if other.any() else far
+    d_mine = ndimage.distance_transform_cdt(~mine, metric="chessboard") if mine.any() else far
+    blocked = other | (d_other <= 1) | (d_other <= d_mine)
+    if plot is not None and plot.shape == owner.shape:
+        pw = plot[wy0:wy1, wx0:wx1]
+        ids = pw[mine]
+        ids = ids[ids > 0]
+        if ids.size:
+            blocked |= pw != np.bincount(ids).argmax()
+    bx0, by0 = max(0, x0 - R), max(0, y0 - R)
+    bx1, by1 = min(W, x0 + w + R), min(H, y0 + h + R)
+    box = (slice(by0 - wy0, by1 - wy0), slice(bx0 - wx0, bx1 - wx0))
+
+    def listed(m):
+        ys, xs = np.nonzero(m[box])
+        return [[int(x) + bx0 - x0, int(y) + by0 - y0] for y, x in zip(ys, xs)]
+    return listed(other), listed(blocked)
+
+
+def _tbx_size(path: str, w: int, h: int) -> tuple[int, int]:
+    """KnoxMap UK (stairs3real): a .tbx's own width and height (a block's balconies or outside stair
+    pad it S / E past its footprint: tbx._walkbal_pad, _stairs3_pad), at least the footprint's."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = re.search(r'<building version="[^"]*" width="(\d+)" height="(\d+)"', f.read(4096))
+    except OSError:
+        return w, h
+    return (max(w, int(m.group(1))), max(h, int(m.group(2)))) if m else (w, h)
+
+
+# A job's fields up to its party walls; a BasementSpec (or None) follows.
+# (KnoxMap UK: then the roof planned part by part, or None, at JOB_FIELDS + 1.)
+JOB_FIELDS = 21
+PROFILE_FIELD = 16               # a job's BuildingProfile
+
+
+def _uk_basement_kind(style: dict | None, kind: str) -> str:
+    """The kind basements.reserve sees. KnoxMap UK (user, 2026-11-09): on a UK map only
+    big buildings for now - schools, clinics, civic, big churches, works. A house or a
+    block of flats gets no cellar (few English ones have one, and the room solver plans
+    houses without a stair down), nor does a landmark or a superstore, built to their
+    own plans. A rule for houses consistent with the room solver is PLAN G."""
+    if style and style.get("uk_map") and (kind in ("house", "apartment")
+                                          or style.get("landmark") or style.get("superstore")):
+        return "uk_no_basement"     # no tier in basements.tier
+    return kind
+
+
+def _uk_rooms(style: dict | None) -> bool:
+    """KnoxMap UK: a UK map's building, laid out by rooms_uk (our copy of the room
+    solver) while it is on, so never by room_solver as well."""
+    from . import rooms_uk
+    return bool(style and style.get("uk_map")) and rooms_uk.enabled()
+
+
+def _layout_problems(plan, kind, below) -> dict | None:
+    """What knoxbuild/audit.py finds wrong with this building, for the census.
+
+    A room with no way in, a door onto the stairs, a flat with no front door:
+    the things a player meets first. Build reports the totals beside the map so
+    a town that came out wrong is known before it is compiled, which is where
+    the hours go.
+
+    None means "not checked" and {} means "checked and clean", so a check that
+    falls over reads as missing rather than as a perfect town - and never as a
+    failed building, since a diagnostic must not cost a town its house.
+    """
+    try:
+        from .audit import audit as layout_audit, basement_unreached
+
+        found = {k: v for k, v in layout_audit(plan, kind).items()
+                 if v and not k.startswith("stat:")}
+        if below is not None:
+            unreached, _rooms = basement_unreached(below)
+            if unreached:
+                found["basement room with no way in"] = unreached
+        return found
+    except Exception:  # noqa: BLE001 - a check that breaks must not break a build
         return None
-    return read_gray(path, crop=(proj.height, proj.width))
 
 
-# Land whose ground is painted in a road's colours but is not a road: an
-# industrial estate's gravel yard. A car park is left out - a building in the
-# middle of one is a kiosk nobody mapped, and keeping footprints off car parks
-# is right.
-YARD_AREAS = {"industrial"}
+def _audit_report(results) -> dict:
+    """The layout audit's totals over the buildings one build holds.
 
-
-def _road_weight(out_dir: str, map_name: str, proj,
-                 road_hierarchy: np.ndarray | None = None,
-                 areas=None) -> np.ndarray | None:
-    """2 on carriageway, 1 on pavement, 0 elsewhere, from the ground as the
-    renderer drew it.
-
-    The ground alone cannot always tell a road from a yard: an industrial
-    estate is painted in the same beige gravel as a track bed, so every
-    footprint inside one was refused as standing on the road and the estate
-    came out as empty gravel in the exact shape of its polygon. Where the land
-    is what made the ground look like that, and no real road runs over it, it
-    is ground a building may stand on.
+    `results` are the tuples _make_one returns. A building that failed, or one
+    the checks could not read (None), is left out rather than counted as clean,
+    so "0 of 0" says the audit did not run instead of claiming a perfect town.
     """
-    from PIL import Image
-
-    from generator import pz_colors as C
-
-    path = os.path.join(out_dir, f"{map_name}_ground_base.bmp")
-    if not os.path.exists(path):
-        path = os.path.join(out_dir, f"{map_name}.bmp")
-    if not os.path.exists(path):
-        return None
-    ground = read_rgb(path, crop=(proj.height, proj.width))
-    weight = np.zeros(ground.shape[:2], dtype=np.int8)
-    for colour in (C.PALE_CONCRETE,):
-        weight[same_colour(ground, colour)] = 1
-    for colour in (C.DARK_ASPHALT, C.MEDIUM_ASPHALT, C.LIGHT_ASPHALT,
-                   C.DARKEST_ASPHALT, C.DARK_POTHOLE, C.LIGHT_POTHOLE):
-        weight[same_colour(ground, colour)] = 2
-    classified = None
-    if road_hierarchy is not None:
-        # The mask includes each road's sidewalk width. Larger road classes
-        # carry a stronger cost so footprints settle behind local streets.
-        classified = road_hierarchy[:proj.height, :proj.width]
-        weight[classified > 0] = classified[classified > 0]
-    if areas is not None:
-        yards = areas.mask(YARD_AREAS, weight.shape[1], weight.shape[0])
-        if classified is not None:
-            yards = yards & (classified == 0)
-        weight[yards] = 0
-    return weight
+    checked = [r_ for r_ in results if r_ and not r_[3] and r_[6] is not None]
+    found = collections.Counter()
+    for r_ in checked:
+        found.update(r_[6])
+    return {"buildings": len(checked),
+            "flagged": sum(1 for r_ in checked if r_[6]),
+            "problems": dict(found.most_common())}
 
 
-def _drawn_features(out_dir: str, map_name: str) -> list:
-    """What was drawn by hand for this map, as OSM features.
-
-    The sheet from the drawing board, if there is one, and whatever was drawn
-    over the world map. Both are stored as drawn so they can be drawn on
-    again, and converted here the same way the generator converts them.
-    """
-    from generator import sketch
-
-    # The sheet first, and only the sheet where there is one: building from a
-    # sheet writes the drawing it becomes out as well, so reading both counted
-    # every drawn thing twice - one petrol station came out as two.
-    # A half-written one of these is said out loud rather than skipped: the
-    # drawing is the whole map on a hand-drawn one, and a build that quietly
-    # left it out handed back empty ground with no word of why.
-    for name, convert, what in (
-            (f"{map_name}_design.json", sketch.design_to_drawn, "the map you drew"),
-            (f"{map_name}_sketch.geojson", lambda d: d, "what you added to the area")):
-        drawn = knoxfiles.read(os.path.join(out_dir, name), what)
-        if drawn is None:
-            continue
-        return sketch.features(convert(drawn))
-    return []
-
-
-def _points_of_use(out_dir: str, info: dict, map_name: str, proj) -> dict:
-    """Point features from OSM, bucketed by tile for nearby-footprint lookup."""
-    from generator import osm
-    bbox = info.get("bbox") or {}
-    cache = os.path.join(out_dir, info["osm_cache"]) if info.get("osm_cache")         else osm.cache_path(out_dir, map_name)
-    wanted = tuple(info["osm_bbox"]) if info.get("osm_bbox") else         (bbox.get("south"), bbox.get("west"), bbox.get("north"), bbox.get("east"))
-    grid: dict = {}
-    # As the paper map does: this reads the download, it never fetches one.
-    feats = osm.load_cache(cache, wanted, filters=None) or []
-    # Points drawn by hand count too. They are kept beside the map rather than
-    # in the download (web/mapfiles.py, _save_sketch), so reading only the cache left a
-    # petrol station somebody placed themselves with no forecourt and no
-    # pumps: "0 pumps at 0 stations, 0 canopies and 0 points".
-    feats = feats + _drawn_features(out_dir, map_name)
-    if info.get("straight_roads") and feats:
-        # Where the renderer moved them to, with the roads straightened.
-        from generator.octilinear import straighten_roads
-        from generator.renderer import _is_polygon, classify
-        straighten_roads(feats, proj, classify, _is_polygon, map_dir=out_dir)
-    for feat in feats:
-        if feat.kind != "node" or not (
-            any(k in feat.tags for k in USE_KEYS) or "entrance" in feat.tags):
-            continue
-        lat, lon = feat.geometry[0]
-        x, y = proj.to_px(lat, lon)
-        grid.setdefault((int(x) // 16, int(y) // 16), []).append((x, y, feat.tags))
-    return grid
-
-
-def _points_inside(grid: dict, px: list, taken: set) -> list[dict]:
-    """The tags of the points inside a footprint (or just outside its wall,
-    where a mapper put the shop's entrance), each point used once."""
-    if not grid:
-        return []
-    from shapely.geometry import Point
-    poly = Polygon(px)
-    if not poly.is_valid:
-        poly = poly.buffer(0)
-    zone = poly.buffer(1.0)
-    minx, miny, maxx, maxy = zone.bounds
-    out = []
-    for gx in range(int(minx) // 16, int(maxx) // 16 + 1):
-        for gy in range(int(miny) // 16, int(maxy) // 16 + 1):
-            for x, y, tags in grid.get((gx, gy), ()):
-                key = (x, y)
-                if (any(k in tags for k in USE_KEYS) and key not in taken
-                        and zone.contains(Point(x, y))):
-                    taken.add(key)
-                    out.append((x, y, tags))
-    return [tags for _x, _y, tags in out]
-
-
-def _entrances_inside(grid: dict, px: list) -> list[tuple[float, float, dict]]:
-    """Entrance nodes on or just outside a building outline, in map tiles."""
-    if not grid:
-        return []
-    from shapely.geometry import Point
-    poly = Polygon(px)
-    if not poly.is_valid:
-        poly = poly.buffer(0)
-    zone = poly.buffer(1.5)
-    minx, miny, maxx, maxy = zone.bounds
-    out = []
-    for gx in range(int(minx) // 16, int(maxx) // 16 + 1):
-        for gy in range(int(miny) // 16, int(maxy) // 16 + 1):
-            for x, y, tags in grid.get((gx, gy), ()):
-                if "entrance" in tags and zone.contains(Point(x, y)):
-                    out.append((x, y, tags))
-    return out
-
-
-def _entrances_by_unit(entrances: list[tuple[float, float, dict]], units
-                       ) -> list[list[tuple[float, float, dict]]]:
-    """Assign each mapped entrance to its closest unit and make it local."""
-    assigned = [[] for _ in units]
-    for x, y, tags in entrances:
-        closest = None
-        for i, unit in enumerate(units):
-            lx, ly = x - unit.x0, y - unit.y0
-            ix0, iy0 = math.floor(lx), math.floor(ly)
-            distance = float("inf")
-            for iy in range(max(0, iy0 - 1), min(unit.height, iy0 + 2)):
-                for ix in range(max(0, ix0 - 1), min(unit.width, ix0 + 2)):
-                    if not unit.mask[iy, ix]:
-                        continue
-                    dx = max(ix - lx, 0.0, lx - ix - 1)
-                    dy = max(iy - ly, 0.0, ly - iy - 1)
-                    distance = min(distance, dx * dx + dy * dy)
-            if closest is None or distance < closest[0]:
-                closest = (distance, i, lx, ly)
-        if closest is not None and closest[0] <= 2.25:
-            _distance, i, lx, ly = closest
-            assigned[i].append((lx, ly, tags))
-    return assigned
-
-
-def _rooms_by_unit(entries, fp, units, proj) -> list:
-    """The building's mapped rooms (renderer._buildings_geojson), moved with
-    the placed footprint and shared out between the units it was cut into.
-
-    Returns one list per unit of (ring, kind): the ring in that unit's own
-    tiles, kind from the OSM room tag where the game knows it (None = cut as
-    drawn but furnished by the usual rules). A room whose centre falls in no
-    unit - outside the footprint after squaring up - is left out.
-    """
-    out: list = [[] for _ in units]
-    if not entries:
-        return out
-    turned = fp.point_rotation or fp.point_offset != (0.0, 0.0)
-    for entry in entries:
-        ring = entry.get("ring") or []
-        if len(ring) < 3:
-            continue
-        pts = [proj.to_px(lat, lon) for lon, lat in ring]
-        if turned:
-            pts = [fp.transform_point(x, y) for x, y in pts]
-        room = str(entry.get("room") or "").strip().lower()
-        amenity = str(entry.get("amenity") or "").strip().lower()
-        kind = MAPPED_ROOM_KINDS.get(room) or MAPPED_ROOM_KINDS.get(amenity)
-        cx = sum(p[0] for p in pts) / len(pts)
-        cy = sum(p[1] for p in pts) / len(pts)
-        for n, unit in enumerate(units):
-            if unit.x0 <= cx < unit.x0 + unit.width \
-                    and unit.y0 <= cy < unit.y0 + unit.height:
-                local = [(int(round(x - unit.x0)), int(round(y - unit.y0)))
-                         for x, y in pts]
-                out[n].append((local, kind))
-                break
-    return out
-
-
-def _party_walls(owner: np.ndarray, me: int, x0: int, y0: int, mask: np.ndarray,
-                 levels: list[int]) -> dict:
-    """{(x, y, "N" or "W"): storeys of the neighbour} for each outside wall
-    of building `me` with another building's tile beyond it, in the
-    building's own coordinates, as doors and windows name wall edges."""
-    out: dict = {}
-    h, w = mask.shape
-    mh, mw = owner.shape
-    for ly in range(h):
-        for lx in range(w):
-            if not mask[ly, lx]:
-                continue
-            for dx, dy, edge in ((0, -1, (lx, ly, "N")), (0, 1, (lx, ly + 1, "N")),
-                                 (-1, 0, (lx, ly, "W")), (1, 0, (lx + 1, ly, "W"))):
-                nx, ny = lx + dx, ly + dy
-                if 0 <= nx < w and 0 <= ny < h and mask[ny, nx]:
-                    continue
-                wx, wy = x0 + nx, y0 + ny
-                if 0 <= wx < mw and 0 <= wy < mh:
-                    other = owner[wy, wx]
-                    if other >= 0 and other != me:
-                        out[edge] = max(out.get(edge, 0), levels[other])
-    return out
-
-
-def _make_one(job: tuple) -> tuple:
+def _make_one(job: tuple, room_limit: int | None = None) -> tuple:
     """Lay out one building and write its .tbx. Returns (storeys, rooms,
-    furniture, error): a building that cannot be laid out is left out with the
-    reason, instead of stopping the other two thousand."""
+    furniture, error, escalators, basement, problems, entrances): a building that cannot be
+    laid out is left out with the reason, instead of stopping the other two
+    thousand.
+    `basement` is what basements.plan_basement made of the job's element after
+    its party walls (a BasementSpec), written beside the building as
+    <name>_bsmt.tbx, or None.
+    `problems` is what knoxbuild/audit.py found wrong with it (_layout_problems):
+    None when it could not be checked, {} when it is clean.
+    `room_limit`, when given, is how many rooms this building may have: the
+    map needed thinning to fit the game's save buffer (layout.thin_building)."""
     (w, h, levels, commercial, seed, kind, mask, settings, style, label, path, street, retail,
         uses, hotel, entrances, profile, mapped, garage_door, preset_file,
-        party, *planned) = job
-    # A roof planned part by part (knoxbuild/regional_uk.py), when there is one.
-    roof = planned[0] if planned else None
+        party, *rest) = job
+    basement = rest[0] if rest else None
+    # KnoxMap UK: a roof planned part by part (knoxbuild/regional_uk.py), when there is one
+    roof = rest[1] if len(rest) > 1 else None
+    site = rest[2] if len(rest) > 2 else None
+    job = job[:JOB_FIELDS]          # what the room solver reads, without the roof and the basement
     if preset_file:
         # A building somebody built by hand, used as it was built. Nothing is
         # re-rendered and nothing is stretched: the file that was saved is the
@@ -1251,20 +1500,27 @@ def _make_one(job: tuple) -> tuple:
         except OSError as exc:
             return (0, 0, 0, f"{os.path.basename(path)}: the preset "
                              f"{os.path.basename(preset_file)} could not be "
-                             f"read ({exc})", [])
+                             f"read ({exc})", [], None, None)
         from . import presets as P
         about = P.measure(text) or {"storeys": 1, "rooms": 0}
-        return (about["storeys"], about["rooms"], 0, None, [])
+        # A hand-built building is not checked: there is no plan here to check,
+        # only the file its author saved.
+        return (about["storeys"], about["rooms"], 0, None, [], None, None)
     if os.environ.get("KNOXMAP_ROOMS_DUMP"):
         # KnoxMap UK: each house as the room solver would get it (rooms_uk.dump_job)
         from . import rooms_uk
         rooms_uk.dump_job(os.environ["KNOXMAP_ROOMS_DUMP"], job, roof)
     try:
         plan = None
+        if site is not None:
+            from .layout.mixed_ground import build_site
+            plan = build_site(site, w, h, levels, settings, profile, party, seed, street)
         if style and style.get("uk_map"):
-            # KnoxMap UK: shop fittings their rooms' loot tables fill (loot_uk.py)
-            from . import loot_uk
+            # KnoxMap UK: shop fittings their rooms' loot tables fill (loot_uk.py); the pub,
+            # chippy and corner shop kits' pieces (fitout_uk.py)
+            from . import fitout_uk, loot_uk
             loot_uk.apply()
+            fitout_uk.register()
         if style and style.get("superstore"):
             # KnoxMap UK: a superstore's inside from the game's Gigamarts (superstore_uk.py)
             from . import superstore_uk
@@ -1291,6 +1547,16 @@ def _make_one(job: tuple) -> tuple:
                     # building, and without this every room-solver house got Build's own roof
                     # (turned_buildings LOG #D32)
                     plan.stepped = True
+        from . import room_solver, rooms_uk
+        if plan is None and not _uk_rooms(style) and room_solver.wanted(settings):
+            # a house planned whole by the room solver (Settings.room_solver), when it is
+            # on and the house fits. KnoxMap UK: not on a UK map's building while rooms_uk,
+            # our copy of the same solver, is on: one house is laid out by one of them
+            try:
+                plan = room_solver.plan_for_job(job, roof)
+            except Exception:  # noqa: BLE001 - that house keeps Build's own layout
+                plan = None
+        own_layout = plan is None             # (the room solver's plan has its fit-out: rooms_uk.to_building)
         if plan is None:
             plan = build_building(w, h, levels=levels, commercial=commercial, seed=seed,
                                   kind=kind, mask=mask, settings=settings, street=street,
@@ -1303,10 +1569,21 @@ def _make_one(job: tuple) -> tuple:
             from . import pillars_uk
             for storey in plan.storeys:
                 pillars_uk.add(storey)
+            if own_layout:
+                # KnoxMap UK: a pub's, chippy's or corner shop's ground floor fitted out (fitout_uk.py)
+                from . import fitout_uk
+                fitout_uk.fit_building(plan.storeys[0], street, style.get("pub_kind"), uses=uses or [],
+                                       shop_unit=style.get("fitout_shop_unit", True))
         if style and style.get("landmark"):
             # KnoxMap UK: a landmark built to its own description (landmark_uk.py)
             from . import landmark_uk
             plan, roof, style = landmark_uk.dress(plan, roof, style)
+            if style.get("uk_map"):
+                # KnoxMap UK: a listed pub's bars fitted out in the rooms its description calls bar
+                # (fitout_uk), its own walls and floors kept
+                from . import fitout_uk
+                fitout_uk.fit_building(plan.storeys[0], street, style.get("pub_kind"), uses=uses or [],
+                                       shop_unit=style.get("fitout_shop_unit", True), landmark=True)
         elif style and style.get("garage"):
             # KnoxMap UK: a house's garage door (regional_uk.garage_for)
             from . import regional_uk
@@ -1321,18 +1598,53 @@ def _make_one(job: tuple) -> tuple:
                 # KnoxMap UK: a big store's second lorry dock beside the first (superstore_uk)
                 from . import superstore_uk
                 superstore_uk.second_dock(plan, style["garage"])
+        if style and style.get("lockups") and not style.get("landmark"):
+            # KnoxMap UK (garages package): a lock-up row's or garage's up-and-over doors
+            from . import regional_uk
+            regional_uk.lay_lockups(plan, style["lockups"])
         if style and style.get("front_door"):
             style = dict(style, street_side=street)      # the UK front door on the street's side (tbx.py)
+        if room_limit:
+            # Fewer, larger rooms: the map would otherwise be past the buffer
+            # the game saves room state through, and none of it would be kept.
+            # Before the basement is planned, so its stair opens into a room
+            # that is still there. (KnoxMap UK: after the UK fit-out above, which
+            # may swap the plan for a landmark's, so the plan written is the one thinned.)
+            thin_building(plan, room_limit)
+        below = None
+        if basement is not None:
+            from . import basements
+            # Before the house is written: the stairs down open its ground floor.
+            below = basements.plan_basement(plan, basement, seed, settings)
+        # After thinning and the basement, so the rooms checked are the rooms
+        # that will be in the file.
+        problems = _layout_problems(plan, kind, below)
+        if site is not None and plan.unplaced_businesses and problems is not None:
+            problems["ground-floor venues without a suitable frontage"] = len(plan.unplaced_businesses)
         text = render_tbx(plan, label, style, roof_plan=roof)
+        below_text = (basements.render_basement(below, f"{label} basement", style)
+                      if below is not None else None)
     except Exception:  # noqa: BLE001
         import traceback
+        from .layout.mixed_ground import entrance_report
+
         return (0, 0, 0, f"{os.path.basename(path)} ({kind or 'house'}, {w}x{h}, "
-                         f"{levels} storeys): {traceback.format_exc()}", [])
+                         f"{levels} storeys): {traceback.format_exc()}", [], None, None,
+                entrance_report(site) if site is not None else ())
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
+    info = None
+    if below is not None:
+        below_path = path[:-len(".tbx")] + "_bsmt.tbx"
+        with open(below_path, "w", encoding="utf-8") as f:
+            f.write(below_text)
+        info = {"file": os.path.basename(below_path), "tier": basement.tier,
+                "dx": below.dx, "dy": below.dy, "w": below.building.width,
+                "h": below.building.height, "levels": below.levels,
+                "rooms": len(below.building.rooms)}
     return (len(plan.storeys), len(plan.rooms),
             sum(len(s.furniture) for s in plan.storeys), None,
-            list(plan.escalators))
+            list(plan.escalators), info, problems, plan.entrance_report if site is not None else ())
 
 
 # Below this many buildings, starting worker processes costs more than it saves.
@@ -1344,6 +1656,19 @@ PARALLEL_FROM = 60
 # random choice is seeded from it, see tbx._stable_seed) and on the code that
 # lays it out, so the same job under the same code gives the same file.
 CACHE_FILE = "build_cache.json"   # in the map folder, not buildings/: that is all .tbx
+# How often the cache is written while buildings are being made. A city's cache
+# is tens of megabytes, a second or two to write.
+CACHE_EVERY_S = 120
+
+
+def project_russia_wanted(setting: str, region: str | None, vanilla_tiles: int) -> bool:
+    """Whether this map is built with Project Russia Tiles (when it is installed).
+
+    "auto" follows the region, "on"/"off" force it; vanilla tiles beat all.
+    """
+    if vanilla_tiles or setting == "off":
+        return False
+    return setting == "on" or region == "ru"
 
 
 def _code_fingerprint() -> str:
@@ -1352,19 +1677,29 @@ def _code_fingerprint() -> str:
     out differently."""
     import hashlib
 
-    from .layout import _erika_ready
+    from .layout import _erika_ready, _melos_ready, _project_russia_ready
 
     h = hashlib.sha1()
     here = os.path.dirname(os.path.abspath(__file__))
     for name in sorted(os.listdir(here)):
-        # KnoxMap UK: the room solver's tables (rooms_uk.json) lay houses out too
-        if name.endswith(".py") or name == "rooms_uk.json":
+        # room_solver.json: the room solver's programmes lay houses out too
+        # (KnoxMap UK: and rooms_uk.json, our own copy's tables)
+        if name.endswith(".py") or name in ("room_solver.json", "rooms_uk.json"):
             h.update(name.encode())
             with open(os.path.join(here, name), "rb") as f:
                 h.update(f.read())
+    layout_dir = os.path.join(here, "layout")
+    for name in sorted(os.listdir(layout_dir)):
+        if name.endswith(".py"):
+            h.update(("layout/" + name).encode())
+            with open(os.path.join(layout_dir, name), "rb") as f:
+                h.update(f.read())
     h.update(b"erika" if _erika_ready() else b"vanilla")
-    from . import rooms_uk
-    h.update(b"rooms_uk" if rooms_uk.enabled() else b"build_rooms")
+    h.update(b"russia" if _project_russia_ready() else b"no_russia")
+    h.update(b"melos" if _melos_ready() else b"no_melos")
+    from . import room_solver, rooms_uk
+    h.update(b"rooms_uk" if rooms_uk.enabled() else b"build_rooms")   # KnoxMap UK
+    h.update(os.environ.get(room_solver.ENV, "").encode())     # it overrides the setting
     return h.hexdigest()
 
 
@@ -1375,6 +1710,27 @@ def _job_key(job: tuple) -> str:
     import pickle
 
     return hashlib.sha1(pickle.dumps(job[:10] + job[11:], protocol=4)).hexdigest()
+
+
+def _rooms_that_fit(buildings: int, info: dict, out_dir: str) -> int:
+    """How many rooms this map may have and still be saved by the game.
+
+    map_meta.bin is written through one 10 MB buffer and holds the whole
+    world: this map's cells, every room and every building in it - Knox
+    County's own rooms as well, unless this map stands alone
+    (tools/make_map_mod.py). What is left of the buffer is what this map's
+    rooms may take, in the 10 bytes a room costs.
+    """
+    from tools.make_map_mod import (KNOX_COUNTY_META, META_BUDGET, META_BUILDING,
+                                    META_CELL, META_EMPTY_GRID_RESERVE, META_ROOM)
+    from . import placement
+
+    left = META_BUDGET - META_BUILDING * buildings
+    left -= META_EMPTY_GRID_RESERVE
+    left -= META_CELL * int(info["cells_x"]) * int(info["cells_y"])
+    if not placement.standalone(out_dir):
+        left -= KNOX_COUNTY_META
+    return max(0, left // META_ROOM)
 
 
 def _read_cache(out_dir: str, code: str) -> dict:
@@ -1398,49 +1754,118 @@ def _write_cache(out_dir: str, code: str, entries: dict) -> None:
         pass          # no cache means the next build lays everything out again
 
 
-def _make_all(jobs: list[tuple], tick=None) -> list[tuple[int, int, int]]:
+# Buildings handed to a worker at a time. The jobs come largest first, so small
+# batches spread the big ones over every worker; one batch of a 48th of the
+# town left a single worker an hour of the largest buildings while five sat idle.
+MAKE_BATCH = 16
+
+
+def _make_batch(jobs: list[tuple]) -> list[tuple]:
+    return [_make_one(job) for job in jobs]
+
+
+def _make_thin_batch(pairs: list[tuple]) -> list[tuple]:
+    """Buildings that have to lose rooms to fit the game's save buffer:
+    each is (job, how many rooms it may have)."""
+    return [_make_one(job, limit) for job, limit in pairs]
+
+
+def _make_all(jobs: list[tuple], tick=None, should_stop=None,
+              on_result=None, make_batch=_make_batch,
+              prepare_solver: bool = True) -> list[tuple[int, int, int]]:
     """Every building, in order, across processes when there are enough.
 
     KNOXBUILD_WORKERS=1 forces one process. If worker processes cannot start
     at all - some locked-down PCs refuse them - the work simply runs here.
-    `tick(done, total)` is called as results come in, for a progress readout.
+    `tick(done, total)` is called as results come in, for a progress readout;
+    `on_result(i, result)` with each building's result as soon as it is made.
+    A stop asked for while it runs (`should_stop`) drops the work not yet
+    started and raises knoxstop.Stopped. `make_batch` makes a list of jobs;
+    the tests hand it something quicker than laying out buildings, and a
+    second run over buildings that must lose rooms hands `_make_thin_batch`
+    (`prepare_solver` is off then: they were solved on the first run).
     """
+    out: list = [None] * len(jobs)
+    done = 0
+
+    def keep(i: int, result) -> None:
+        nonlocal done
+        out[i] = result
+        done += 1
+        if on_result:
+            on_result(i, result)
+
     def run_here() -> list:
-        out = []
-        for job in jobs:
-            out.append(_make_one(job))
-            if tick and len(out) % 25 == 0:
-                tick(len(out), len(jobs))
+        for i, job in enumerate(jobs):
+            if out[i] is not None:
+                continue           # made before the pool gave out
+            knoxstop.check(should_stop, "the buildings")
+            keep(i, make_batch([job])[0])
+            if tick and done % 25 == 0:
+                tick(done, len(jobs))
         return out
 
-    # KnoxMap UK: the houses' room layouts solved before the pool starts
-    # (rooms_uk.prepare: the cache, so each worker only reads it)
-    from . import rooms_uk
-    rooms_uk.prepare(jobs)
+    # the room solver's houses solved before the pool starts, so each worker
+    # only reads its cache (nothing when the room_solver setting is off)
+    if prepare_solver:
+        from . import room_solver, rooms_uk
+        uk = [_uk_rooms(job[8] if len(job) > 8 else None) for job in jobs]
+        if any(uk):
+            # KnoxMap UK: a UK map's houses by our copy, rooms_uk (on unless the map has
+            # rooms_uk.off), each with its roof plan, which it lays houses out on
+            rooms_uk.prepare([job[:JOB_FIELDS] + job[JOB_FIELDS + 1:JOB_FIELDS + 2]
+                              for job, mine in zip(jobs, uk) if mine])
+        room_solver.prepare([job[:JOB_FIELDS] for job, mine in zip(jobs, uk) if not mine])
     workers = int(os.environ.get("KNOXBUILD_WORKERS") or
                   max(1, min(12, (os.cpu_count() or 2) - 2)))
     if workers <= 1 or len(jobs) < PARALLEL_FROM:
         return run_here()
-    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
     from concurrent.futures.process import BrokenProcessPool
 
+    pool = None
     try:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            out = []
-            for result in pool.map(_make_one, jobs,
-                                   chunksize=max(4, len(jobs) // (workers * 8))):
-                out.append(result)
-                if tick and len(out) % 25 == 0:
-                    tick(len(out), len(jobs))
-            return out
+        pool = ProcessPoolExecutor(max_workers=workers)
+        pending = {pool.submit(make_batch, jobs[s:s + MAKE_BATCH]): s
+                   for s in range(0, len(jobs), MAKE_BATCH)}
+        last_tick = 0
+        last_tick_at = time.monotonic()
+        while pending:
+            # Woken at least every second, so a stop is seen while the big
+            # buildings are still being made.
+            finished, _ = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+            for fut in finished:
+                start = pending.pop(fut)
+                for k, result in enumerate(fut.result()):
+                    keep(start + k, result)
+            if tick and done > last_tick and (
+                    done - last_tick >= 25 or time.monotonic() - last_tick_at >= 2.0):
+                last_tick = done
+                last_tick_at = time.monotonic()
+                tick(done, len(jobs))
+            knoxstop.check(should_stop, "the buildings")
+        pool.shutdown()
+        return out
     except (BrokenProcessPool, OSError) as exc:
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
         print(f"  (worker processes unavailable: {exc}; building in one process)")
         return run_here()
+    except BaseException:
+        # Stopped, or the window closed: the work not started is dropped
+        # rather than finished first, which on a city was hours.
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+        raise
 
 
 def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
           max_size: int | None = None, settings: Settings | None = None,
-          should_stop=None, progress=None) -> int:
+          should_stop=None, progress=None,
+          _proj_override=None, _skip_chunked: bool = False,
+          _stitch_out: dict | None = None,
+          _taken: list[tuple[int, int, np.ndarray]] | None = None,
+          _fence_core: tuple[int, int, int, int] | None = None) -> int:
     """Generate every building for a rendered map.
 
     The explicit seed/min_size/max_size arguments are kept so the command line
@@ -1468,6 +1893,10 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     # Before any building is laid out: the mod-tile check is asked once and
     # remembered, so saying this afterwards would be too late for the first.
     from .layout import use_mod_tiles
+    # KnoxMap UK: before the first is asked too (layout.uk_map_on; the workers inherit it)
+    os.environ.pop("KNOXMAP_UK_MAP", None)
+    if os.path.exists(os.path.join(out_dir, "regional.json")):
+        os.environ["KNOXMAP_UK_MAP"] = "1"
     use_mod_tiles(not settings.vanilla_tiles)
     seed = settings.seed
     min_size = settings.min_size
@@ -1496,16 +1925,28 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     uk_tiles = overlay is not None and not assets_uk.off(out_dir)
     uk.apply_palette(overlay)
     geo = uk.join_units(geo, overlay)          # KnoxMap UK: a landmark's units as one building
+    if settings.terrain_only:
+        geo = {**geo, "features": []}
 
     bbox = info["bbox"]
-    proj = Projector.build(bbox["south"], bbox["west"], bbox["north"],
-                           bbox["east"], info["meters_per_tile"],
-                           info.get("rotation") or 0.0)
+    proj = _proj_override or Projector.build(
+        bbox["south"], bbox["west"], bbox["north"],
+        bbox["east"], info["meters_per_tile"],
+        info.get("rotation") or 0.0, warp=info.get("warp"))
     geo = uk.extend_outlines(geo, overlay, proj)   # KnoxMap UK: a landmark's parts the outline misses
-    if (proj.width, proj.height) != (info["width_tiles"], info["height_tiles"]):
+    if _proj_override is None and (proj.width, proj.height) != (info["width_tiles"], info["height_tiles"]):
         print("projection does not match the rendered BMP - is this folder "
               "from a different Knoxify version?", file=sys.stderr)
         return 2
+    # KnoxMap UK: a UK map is built whole: its regional data, warp and road graph are of the whole map
+    if not (_skip_chunked or overlay is not None or info.get("warp") or info.get("road_graph")):
+        from .chunked_build import build_chunked, should_chunk_build
+        if should_chunk_build(int(info.get("cells_x") or 0), int(info.get("cells_y") or 0)):
+            return build_chunked(
+                out_dir, map_name, info, geo, proj,
+                seed=seed, min_size=min_size, max_size=max_size,
+                settings=settings, should_stop=should_stop, progress=progress,
+            )
     road_hierarchy = _load_road_hierarchy(out_dir, map_name, proj)
 
     # What part of the world the survey is of, read from the names on its own
@@ -1517,14 +1958,30 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     if settings.arch_style == "cn":
         region = "cn"
     elif settings.arch_style != "off":
-        region = regional.detect_region(geo, bbox)
+        region = regional.detect_region(geo, bbox,
+                                        regional.map_country(out_dir, map_name))
+    from .layout import uk_map_on, use_project_russia_tiles
+    if uk_map_on():
+        region = None            # KnoxMap UK: the chain's own data decides, not upstream's "gb" profile
+    # Same rule as use_mod_tiles above: before the first building is styled.
+    use_project_russia_tiles(project_russia_wanted(
+        settings.project_russia_tiles, region, settings.vanilla_tiles))
 
     # Where this map stands in the world, beside any other KnoxMap map on
     # this PC rather than on top of it (knoxbuild/world.py). Everything
     # below - the paper map, the zones, the compiled cells - is written from
-    # here on, so it is settled first.
-    from .world import choose_origin, origin, set_origin
-    set_origin(choose_origin(out_dir, info["cells_x"], info["cells_y"]))
+    # here on, so it is settled first. Quadrant sub-builds (_stitch_out)
+    # inherit the parent chunked build's origin rather than picking a fresh
+    # one for their temporary .quadrants/q* folder.
+    from .world import origin, set_origin
+    from . import placement as _placement
+    if _stitch_out is None:
+        set_origin(_placement.settled_origin(
+            out_dir, info.get("map_name") or os.path.basename(out_dir.rstrip("\\/")),
+            info["cells_x"], info["cells_y"]))
+        # Keep the saved choice in step with the project, so the window and the
+        # compiled cells never disagree about where the map is.
+        _placement.save(out_dir, origin())
 
     # Record what this build actually used, whoever started it. Without this
     # a map generated from the command line cannot be reproduced, and the app
@@ -1545,13 +2002,12 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     earlier_files = {f for f in os.listdir(bdir) if f.endswith(".tbx")}
     code = _code_fingerprint()
     earlier = _read_cache(out_dir, code)
-    # Gone until this build has finished and written it again. A build that
-    # stops half way leaves some files rewritten and some not, and a cache
-    # that still described the old ones would vouch for the wrong files.
-    try:
-        os.remove(os.path.join(out_dir, CACHE_FILE))
-    except OSError:
-        pass
+    # The cache stays as it is until the buildings start being written: nothing
+    # before that touches their files. Then it is cut down to what this build
+    # reuses and grows as each building is made (below), so a build that stops
+    # or crashes half way picks up where it was. Deleting it here instead - a
+    # half-written set of files must not be vouched for by the old record -
+    # cost a 232,000-building map its whole two and a half hours to a crash.
     # WorldEd writes into these but will not create them: BMP to TMX fails with
     # "Could not open file for writing" if the export directory is absent.
     os.makedirs(os.path.join(out_dir, "tmx"), exist_ok=True)
@@ -1563,7 +2019,34 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     placements: list[Placement] = []
     rows = []
     skipped = {"small": 0, "large": 0, "outside": 0, "taken": 0, "road": 0,
-               "not a building": 0}
+               "cut": 0, "not a building": 0}
+    # And which footprint each of those was. The counts say how many were left
+    # out; somebody looking at the hole where their house should be needs to
+    # know which building it was and why, and the counts cannot tell them.
+    # Written out as <map>_left_out.csv and read back by
+    # tools/why_no_building.py.
+    left_out: list[dict] = []
+
+    def note_left_out(feat: dict, reason: str) -> None:
+        pts = _ring_points(feat.get("geometry") or {})
+        if len(pts) < 3:
+            return
+        tags = feat.get("properties") or {}
+        px = [proj.to_px(lat, lon) for lon, lat in pts]
+        xs = [x for x, _ in px]
+        ys = [y for _, y in px]
+        left_out.append({
+            "reason": reason,
+            "tile_x": int(round(sum(xs) / len(xs))),
+            "tile_y": int(round(sum(ys) / len(ys))),
+            "lat": round(sum(p[1] for p in pts) / len(pts), 6),
+            "lon": round(sum(p[0] for p in pts) / len(pts), 6),
+            "tiles_wide": int(round(max(xs) - min(xs))),
+            "tiles_tall": int(round(max(ys) - min(ys))),
+            "building": str(tags.get("building") or ""),
+            "name": str(tags.get("name") or ""),
+            "osm_id": str(tags.get("osm_id") or tags.get("id") or ""),
+        })
     sheds = 0        # outbuildings given a single storage room
     from_near = 0    # storeys borrowed from tagged neighbours
     from_osm = 0   # buildings whose storey count came from the data
@@ -1580,7 +2063,8 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     with_uses = 0
     # (x0, y0, mask, storeys, kind) for the population estimate.
     peopled: list[tuple[int, int, np.ndarray, int, str]] = []
-    # Real outlines of the buildings placed, for the in-game paper map.
+    hifld_by_fname: dict = {}
+    # Outlines of the buildings as placed, for the in-game paper map.
     outlines: list[tuple[list[tuple[float, float]], str, str]] = []
     occupied = np.zeros((proj.height, proj.width), dtype=bool)
     # KnoxMap UK: ground held for buildings set in after the compile (turned rows, rotate.plan_step):
@@ -1594,6 +2078,17 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     # (footprint._clear_box). Lots may not overlap: WorldEd writes each of them
     # into the same cell layers, so where two cover a square only one survives.
     lots = np.zeros((proj.height, proj.width), dtype=bool)
+    # A quadrant sub-build starts with the buildings earlier parts kept, as
+    # (x0, y0, mask) in its own tiles. Built on empty ground, a house on the
+    # seam and its neighbour from the next part took the same tiles, and the
+    # compile let the later lot's rooms replace the earlier one's walls.
+    for tx0, ty0, mask in _taken or ():
+        th, tw = mask.shape
+        cx0, cy0 = max(0, tx0), max(0, ty0)
+        cx1, cy1 = min(proj.width, tx0 + tw), min(proj.height, ty0 + th)
+        if cx1 > cx0 and cy1 > cy0:
+            occupied[cy0:cy1, cx0:cx1] |= mask[cy0 - ty0:cy1 - ty0, cx0 - tx0:cx1 - tx0]
+            lots[cy0:cy1, cx0:cx1] = True
     # Knox County roads: every building upright, and stood clear of the roads.
     road_weight = _road_weight(out_dir, map_name, proj, road_hierarchy, areas)
 
@@ -1603,6 +2098,8 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     order = []
     jobs: list[tuple] = []       # what each building needs to lay itself out
     roof_plans: list = []        # and its roof planned part by part, if any
+    apartment_sites = {}
+    basement_roll_spans = {}
     street_side = _street_finder(out_dir, map_name, road_hierarchy)
     stations: list[tuple] = []   # petrol stations, for their pumps
     beer_gardens: list[tuple] = []   # KnoxMap UK: pubs, for their gardens' benches (beer_gardens.py)
@@ -1618,6 +2115,7 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         tags = feat.get("properties", {})
         if (tags.get("building") or "").strip().lower() in NOT_BUILDINGS:
             skipped["not a building"] += 1
+            note_left_out(feat, "not a building")
             if tags.get("amenity") == "fuel":
                 # A petrol station's canopy: its forecourt, pumps underneath.
                 canopies.append([proj.to_px(lat, lon) for lon, lat in pts])
@@ -1639,8 +2137,16 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     # police station needs is still free (knoxbuild/procedural.py). With
     # true_map on, nothing here runs and the order is the one it always was.
     thinning: dict = {}
-    if not settings.true_map:
-        from .procedural import HOUSING, Candidate, plan
+    # KnoxMap UK: with no_zonal_kinds.on (uk.json zonal_kinds false) a landuse zone does not
+    # say what a building is; a named site (amenity=school...) still does
+    zone_kind = areas.kind_for
+    if os.path.exists(os.path.join(out_dir, "no_zonal_kinds.on")):
+        def zone_kind(x, y, tiles):
+            return None if (areas.around(x, y) or {}).get("landuse") else areas.kind_for(x, y, tiles)
+    # The candidates are wanted for either job: laying the town out for the
+    # game, or holding it to the number of buildings somebody asked for.
+    if not settings.true_map or settings.max_buildings:
+        from .procedural import HOUSING, Candidate, cap, plan
         cands = []
         m2_per_tile = info["meters_per_tile"] ** 2
         for _neg_area, i, px in order:
@@ -1661,7 +2167,7 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
                     # for every candidate was Shapely done twice per building.
                     centre = centres.get(i)
                     if centre is not None:
-                        kind = areas.kind_for(centre[0], centre[1], int(-_neg_area))
+                        kind = zone_kind(centre[0], centre[1], int(-_neg_area))
             notable = is_notable(tags, kind)
             # Only housing can be thinned, so only housing has to be checked
             # for the shop or surgery mapped inside it; anything else is a
@@ -1670,8 +2176,78 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             has_use = (not notable and kind in HOUSING
                        and bool(_points_inside(points, px, set())))
             cands.append(Candidate(i, px, -_neg_area, kind, notable, has_use))
-        kept, thinning = plan(cands, max_size)
-        order = [(-c.area, c.index, c.px) for c in kept]
+        if not settings.true_map:
+            kept, thinning = plan(cands, max_size)
+            for i in thinning.pop("dropped", ()):
+                note_left_out(geo["features"][i], "thinned")
+            order = [(-c.area, c.index, c.px) for c in kept]
+            cands = kept
+        if settings.max_buildings:
+            # A ceiling on the whole map: the landmarks stay and the housing
+            # is spaced out until the count fits, so a big map can be one
+            # worth travelling across rather than one paved with houses.
+            def _mid(c):
+                # The polygon's centroid where there is one; the average of
+                # its corners for the handful whose centroid came back empty.
+                got = centres.get(c.index)
+                if got is not None:
+                    return got
+                return (sum(p[0] for p in c.px) / len(c.px),
+                        sum(p[1] for p in c.px) / len(c.px))
+
+            # Footprints that fall right off the map are not spent out of
+            # the ceiling: they were never going to be built, and counting
+            # them against it is how asking for 300 buildings gets 162. They
+            # stay in the order and the placement loop records them as
+            # "outside", exactly as it did before.
+            def _on_map(c) -> bool:
+                xs = [pt[0] for pt in c.px]
+                ys = [pt[1] for pt in c.px]
+                return (max(xs) > 0 and min(xs) < proj.width
+                        and max(ys) > 0 and min(ys) < proj.height)
+
+            on_map = [c for c in cands if _on_map(c)]
+            # The ceiling is shared out rather than applied to the map as
+            # one lump: by kind where a mix was asked for, and between the
+            # towns so a box with two cities and ten villages does not come
+            # back as two cities and ten hamlets (knoxbuild/mixer.py).
+            from . import mixer
+            mix = mixer.parse(settings.building_mix)
+            places = []
+            if settings.spread_buildings:
+                places = [pl for pl in knoxfiles.read(
+                    os.path.join(out_dir, f"{map_name}_places.json"),
+                    "the towns and villages on the map", default=[]) or []
+                    if pl.get("tile_x") is not None]
+            budgets = group_of = None
+            if mix or places:
+                where = {c.index: (mixer.nearest_place(*_mid(c), places)
+                                   if places else "") for c in on_map}
+                budgets, group_of = mixer.budgets(
+                    [(c.index, c.kind, where[c.index]) for c in on_map],
+                    int(settings.max_buildings), mix, bool(places))
+            keep = cap([(c.index, *_mid(c), c.width, c.landmark)
+                        for c in on_map], int(settings.max_buildings),
+                       budgets, group_of)
+            if mix:
+                asked = {cat: int(settings.max_buildings * share)
+                         for cat, share in mix.items()}
+                had = collections.Counter(mixer.category_of(c.kind) for c in on_map)
+                got = collections.Counter(mixer.category_of(c.kind)
+                                          for c in on_map if c.index in keep)
+                thinning["mix_report"] = [
+                    f"{cat}: {asked[cat]} asked, {got.get(cat, 0)} kept"
+                    + (f" (the map has {had.get(cat, 0)})"
+                       if had.get(cat, 0) < asked[cat] else "")
+                    for cat in sorted(asked, key=lambda c: -asked[c])]
+            if places:
+                thinning["places"] = len(places)
+            for c in on_map:
+                if c.index not in keep:
+                    note_left_out(geo["features"][c.index], "over the limit")
+            off_map = {c.index for c in cands} - {c.index for c in on_map}
+            order = [o for o in order if o[1] in keep or o[1] in off_map]
+            thinning["capped"] = len(on_map) - len(keep)
     metres_per_tile = info["meters_per_tile"]
     context = Context(proj.width, proj.height, surroundings, metres_per_tile,
                       road_hierarchy=road_hierarchy)
@@ -1712,16 +2288,41 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         if preset_kinds:
             print(f"presets for           : {', '.join(sorted(preset_kinds))}")
     used_presets = collections.Counter()
+    has_terminal = any(classify_building(f.get("properties") or {}) == "terminal"
+                       for f in geo["features"])
+    # KnoxMap UK: a UK map's outlines are placed one by one by footprint.place (`exact`), never
+    # by the compiled placer, which knows nothing of it.
+    fp_session = FootprintSession(occupied, avoid=road_weight, lots=lots) if overlay is None else None
+
+    def place_one(px, longest, exact, named, box_tiles):
+        if fp_session is None:
+            return place(px, occupied, min_side=min_size, max_side=longest,
+                         snap_degrees=settings.square_buildings, avoid=road_weight, lots=lots,
+                         alignment=settings.building_alignment, settle=False, exact=exact)
+        return fp_session.place(px, min_side=min_size, max_side=longest,
+                                snap_degrees=settings.square_buildings,
+                                alignment=settings.building_alignment,
+                                settle=not named, house_box_tiles=box_tiles)
+
 
     for placed_so_far, (_neg_area, i, px, retry) in enumerate(candidates()):
         # Between buildings: nothing is written to disk until the whole run
         # is laid out, so stopping here costs only the time spent.
         if placed_so_far % 64 == 0:
             knoxstop.check(should_stop, "the buildings")
+        # This loop is one process and, on a city, most of an hour: without a
+        # word from it the window sat on "Reading the map" at 0% the whole time.
+        if placed_so_far % 2000 == 0 and order:
+            say(f"Placing buildings: {min(placed_so_far, len(order)):,} of {len(order):,}",
+                0.04 * min(1.0, placed_so_far / len(order)))
         feat = geo["features"][i]
         # A footprint a regional step already laid on the tiles keeps them.
         exact = bool(feat.get("properties", {}).get("placed"))
         oversize = False
+        # A police station, a school: grown to the game's size later whatever
+        # is left of the outline, so a scrap of it is not a reason to lose it.
+        named = classify_building(feat.get("properties") or {}) not in (None, "house")
+        house_box_tiles = None if named else MANSION_M2 / metres_per_tile ** 2
         if retry:
             # A building past max_size is not thrown away any more: the
             # factory and the hangar are the landmarks a place is known by,
@@ -1731,36 +2332,36 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             # refusing) and cut into units that fit further down, in
             # row_units - which is what it is anyway, works of that size
             # being several blocks wall to wall.
-            fp, reason = place(px, occupied, min_side=min_size, max_side=1e9,
-                       snap_degrees=settings.square_buildings,
-                       avoid=road_weight, lots=lots,
-                       alignment=settings.building_alignment, exact=exact)
+            fp, reason = place_one(px, 1e9, exact, named, house_box_tiles)
             oversize = fp is not None
         else:
             # KnoxMap UK: a landmark is never deferred as too large - placed last,
             # its neighbours had taken its edges (Westminster Hall's west side)
             big_ok = bool((uk._entry(overlay, feat["properties"].get("osm_id")) or {}).get("landmark"))
-            fp, reason = place(px, occupied, min_side=min_size, max_side=1e9 if big_ok else max_size,
-                       snap_degrees=settings.square_buildings,
-                       avoid=road_weight, lots=lots,
-                       alignment=settings.building_alignment, exact=exact)
+            fp, reason = place_one(px, 1e9 if big_ok else max_size, exact, named, house_box_tiles)
             if fp is None and reason == "large":
                 if -_neg_area <= MAX_OVERSIZE_TILES:
                     deferred_large.append((_neg_area, i, px))
                 else:
                     skipped["large"] += 1
+                    note_left_out(feat, "large")
                     listed = (uk._entry(overlay, feat["properties"].get("osm_id")) or {}).get("listed")
                     if listed:
                         print(f"listed {listed.get('entry')} ({feat['properties'].get('osm_id')}): not placed - too large")
                 continue
         if fp is None:
             skipped[reason] += 1
+            note_left_out(feat, reason)
             # KnoxMap UK: a listed building left out is said by name, not only counted
             listed = (uk._entry(overlay, feat["properties"].get("osm_id")) or {}).get("listed")
             if listed:
                 print(f"listed {listed.get('entry')} ({feat['properties'].get('osm_id')}, "
                       f"{listed.get('name', '')[:40]}): not placed - {reason}")
             continue
+        if (overlay is None and not named and settings.building_alignment != "real"
+                and fp.tiles * metres_per_tile ** 2 < MANSION_M2):
+            # Houses are boxes: take the notches out of a traced L, U or T.
+            fill_notches(fp, occupied, road_weight, lots)
         x0, y0, w, h = fp.x0, fp.y0, fp.width, fp.height
         # KnoxMap UK: a landmark's courts stay open. place() draws the outer ring
         # only (Parliament's ten courts came out as offices): its inner rings are
@@ -1789,18 +2390,28 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         here = zoning.settings_at(cx, cy)
         real_m2 = fp.tiles * metres_per_tile * metres_per_tile
         special = classify_building(tags)
+        if region == "gb" and regional.british_house(
+                special, btag, real_m2, levels_from_tags(tags, here)):
+            special = None            # a British house tagged residential or terrace
+        if overlay is not None and special in ("hangar", "terminal"):
+            # KnoxMap UK: upstream's airports (1.8.7) are not England's: no class from either, as
+            # before ("airfield" in a cottage's name says nothing); the regional steps know the base's.
+            special = None
         # What is really in it: its own tags and the shops, restaurants and
         # offices mapped as points inside it.
         # A regional step that placed this building itself (and so knows
         # where its shops really are) lists them as knox_uses: the points
         # the straightening moved would miss it, or fall in the house next door.
+        points_in_building = [] if "knox_uses" in tags else \
+            _points_inside(points, px, points_taken, with_positions=True)
         if "knox_uses" in tags:
             inside = [tags] + list(tags.get("knox_uses") or [])
         else:
-            inside = [tags] + _points_inside(points, px, points_taken)
+            inside = [tags] + [t for _x, _y, t in points_in_building if not t.get("_knox_area_poi")]
         inside = uk.uses_with(overlay, tags.get("osm_id"), inside)   # KnoxMap UK: a Spiffo's the regional step chose
         uses = uses_of(inside)
         special = _business_kind(special, uses)
+        special = mall_by_name(special, tags, uses, real_m2)
         if special == "garage":
             sheds += 1
         entrance_points = _entrances_inside(points, px)
@@ -1820,6 +2431,11 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
                 btag in ("", "yes") and real_m2 <= SHED_MAX_M2)):
             special = "shed"
             sheds += 1
+        elif overlay is None and special in (None, "house") and too_small_for_rooms(w, h):
+            # Tagged a house, or drawn as one by the infill, but with no room for
+            # one: an outbuilding in the yard, not a one-room home.
+            special = "shed"
+            sheds += 1
         nearby = (context.neighbour_levels(cx, cy)
                   if levels_from_tags(tags, here) is None else None)
         if special is None and nearby is not None and nearby >= 3 \
@@ -1827,11 +2443,22 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             # Among tagged blocks of flats, a big untagged building is one more.
             special = "apartment"
         if special is None:
-            around = areas.kind_for(cx, cy, fp.tiles)
+            around = zone_kind(cx, cy, fp.tiles)
             # A tall building in a shopping street is flats over shops; the
             # mapper's height says so more reliably than the zoning does.
             if around == "shop" and (levels_from_tags(tags, here) or 0) >= 3:
                 around = None
+            # When an airfield has untagged buildings and no explicit terminal,
+            # promote the first compact medium/large building to a terminal so
+            # regional airfields get a proper concourse alongside their hangars.
+            # (KnoxMap UK: an aerodrome is a base, as its landuse=military made it before.)
+            if around == "hangar" and overlay is not None:
+                around = "military"
+            elif (around == "hangar" and not has_terminal
+                    and fp.tiles >= 200
+                    and max(fp.width, fp.height) <= 2.2 * max(1, min(fp.width, fp.height))):
+                around = "terminal"
+                has_terminal = True
             # A regional step that looked for this building's uses (shop
             # points, business rates, food ratings) and found none knows
             # better than the zoning: a retail area drawn over a High
@@ -1892,11 +2519,19 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             levels = max(1, min(top, int(round(nearby)) +
                                 style_rng.choice((-1, 0, 0, 1))))
             from_near += 1
+        elif terrace_row(fp, special, btag, len(uses), metres_per_tile,
+                         not settings.max_buildings, region):
+            levels = min(here.max_levels, GB_TERRACE_ROW_STOREYS)
         # Storeys a regional step measured (knoxbuild/regional_uk.py) win over
         # every guess above, and come before anything decided from them: flats
         # over a shop, a theatre's height, the building's profile.
         levels = uk.levels_for(overlay, tags.get("osm_id"), levels,
                                settings.max_levels)
+        # KnoxMap UK: not where a regional step decided the building from its
+        # addresses (knox_dwelling): a three-storey terrace house stays a house
+        if not dwelling and flats_by_height(special, levels, btag, fp.tiles, here):
+            special = "apartment"
+            commercial = True
         if hotel:
             special = "apartment"      # its flats are guest rooms
         elif any(back == "theatre" for _front, back in uses):
@@ -1918,6 +2553,9 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         local_density = context.density(cx, cy)
         profile = BuildingProfile.infer(tags, special, local_density, real_m2,
                                         levels, seed + i * 31)
+        if region == "gb" and (special or "house") == "house":
+            profile = replace(profile, garage_share=regional.GB_GARAGE_SHARE,
+                              narrow_stairs=True)
         # Hotels are dressed as the city's big buildings, army bases as works,
         # and the public buildings that have no walls of their own as civic.
         style = pick_style(STYLE_AS.get("civic" if hotel else special, special),
@@ -1925,6 +2563,14 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
                            density=local_density, profile=profile,
                            region=region)
         style = uk.style_for(overlay, tags.get("osm_id"), special, style)
+        if (uk._entry(overlay, tags.get("osm_id")) or {}).get("pub_kind"):
+            # KnoxMap UK: a pub's kind, inn or estate (export_regional.uk_pub_kinds; fitout_uk)
+            style = dict(style, pub_kind=uk._entry(overlay, tags.get("osm_id"))["pub_kind"])
+        if overlay is not None:
+            # KnoxMap UK: a split building's trade is fitted out in its shop's unit only (fitout_uk)
+            from . import fitout_uk
+            if not fitout_uk.is_shop_unit(overlay, tags.get("osm_id")):
+                style = dict(style, fitout_shop_unit=False)
         # A zone may pin its buildings to one set of walls - the estate on the
         # hill all the same brick - however many styles the rest of the map
         # has. A name nothing answers to leaves the style it would have had.
@@ -1946,35 +2592,100 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         # however big (the Palace of Westminster: 21,000 squares, 292 long) -
         # cut into units, none of them would carry its description.
         landmark = bool((uk._entry(overlay, tags.get("osm_id")) or {}).get("landmark"))
-        units = [fp] if (dwelling and not oversize) or landmark else \
-            row_units(fp, special, btag, len(uses), metres_per_tile,
-                      max_side=max_size if oversize else None)
+        placed_entrances = entrance_points
+        if fp.point_rotation or fp.point_offset != (0.0, 0.0):
+            placed_entrances = [(*fp.transform_point(x, y), tags_)
+                                for x, y, tags_ in entrance_points]
+        has_zone_presets = zoning.any_presets()
+        ground_override = tags.get("knoxmap:ground_floor")
+        if ground_override not in APARTMENT_GROUND_FLOOR_OPTIONS:
+            ground_override = None
+        ground_mode = ground_override or here.apartment_ground_floor
+        ground_rooms = [room for room in mapped if ground_entrance(room)]
+        indoor_by_floor = mapped_rooms_by_floor(mapped, levels)
+        # (KnoxMap UK: a UK map's flats are cut from their addresses, by the regional steps.)
+        planned_flats = (overlay is None
+                         and (here.apartment_layout != "classic" or ground_mode != "auto"
+                              or ground_override is not None)
+                         and special == "apartment"
+                         and not (hotel or oversize)
+                         and not (preset_library and (
+                             special in preset_kinds
+                             or (has_zone_presets and zoning.presets_at(cx, cy)))))
+        if planned_flats:
+            from .layout.mixed_ground import site_from_osm
+            layout_mode = "auto" if here.apartment_layout == "classic" else here.apartment_layout
+            apartment_sites[len(jobs)] = site_from_osm(
+                fp, tags, points_in_building, placed_entrances, indoor_by_floor, levels,
+                layout_mode, ground_mode, proj, street_side, profile,
+                commercial_area=areas.category_at(cx, cy) == "commercial",
+                dense_retail=levels >= 3 and local_density >= RETAIL_DENSITY,
+                stock_venues=levels >= 2 and bool(uses))
+            # The joined plan replaces these stock row placements. Keep
+            # their slots in the basement draw so later lots keep theirs.
+            stock_units = row_units(fp, special, btag, len(uses), metres_per_tile,
+                                    split=not settings.max_buildings)
+            if len(stock_units) > 1:
+                basement_roll_spans[len(jobs)] = len(stock_units)
+            units = [fp]
+        elif (dwelling and not oversize) or landmark:
+            units = [fp]
+        else:
+            units = row_units(fp, special, btag, len(uses), metres_per_tile,
+                              max_side=max_size if oversize else None,
+                              split=not settings.max_buildings, region=region)
         if oversize:
             split_large += 1
-        unit_mapped = _rooms_by_unit(mapped, fp, units, proj)
-        placed_entrances = [(x, y, tags) for x, y, tags in entrance_points]
-        if fp.point_rotation or fp.point_offset != (0.0, 0.0):
-            placed_entrances = [(*fp.transform_point(x, y), tags)
-                                for x, y, tags in entrance_points]
+        if overlay is None and (special == "apartment" or any(level > 0 for level in indoor_by_floor)):
+            unit_rooms = {z: _rooms_by_unit(entries, fp, units, proj,
+                                            round_points=special != "apartment")
+                          for z, entries in indoor_by_floor.items() if entries and not planned_flats}
+            unit_mapped = [{z: per_unit[n] for z, per_unit in unit_rooms.items() if per_unit[n]}
+                           for n in range(len(units))]
+        else:
+            unit_mapped = _rooms_by_unit(ground_rooms, fp, units, proj)
         entrances_by_unit = _entrances_by_unit(placed_entrances, units)
         if len(units) > 1:
             rows_split += 1
             units_made += len(units)
         base_style = style       # each piece starts from the building's own (a piece's garage,
                                  # front door or landmark stays its own: Alton, 2026-10-25)
+        # A real hospital's size shapes the people its spawn map holds.
+        hifld = hospitals.profile(tags)
         for n, unit in enumerate(units):
             style = base_style
             ux0, uy0 = unit.x0, unit.y0
             uw, uh = unit.width, unit.height
             umask = unit.mask_list()
+            # The street side a regional step found (the road, not a yard), else the nearest
+            # paving (moved off a party wall once every building has its tiles: _party_sides).
+            # Upstream: a garage's door faces the way a car can get to it, round the house in
+            # front if it stands at the back of a lot (not a UK map's, whose steps know its front).
+            front = (uk.front_of(overlay, tags.get("osm_id")) or tags.get("knox_front")
+                     or (free_way_side(ux0, uy0, uw, uh, occupied, road_weight)
+                         if overlay is None and (btag in ("garage", "garages") or special == "garage") else None)
+                     or street_side(ux0, uy0, uw, uh))
+            # KnoxMap UK (drains package): the paving round a house with a soil stack (tbx.py keeps it off)
+            # (flats package) ...and round a block with balconies (tbx._lay_flats_parts keeps them off it)
+            if (style.get("soil_stack") or style.get("flats_parts")) and (near := getattr(street_side, "paved_near", None)):
+                style = dict(style, paved_near=near(ux0, uy0, uw, uh))
+            # (stairs3 package, 2026-11-18) a deck-access block's stair reaches up to six squares out: the
+            # road, pavement and car-park tarmac that far round it (tbx._stairs3_deck keeps off them)
+            if (style.get("flats_parts") or {}).get("stairs3") and (wide := getattr(street_side, "surfaced_near", None)):
+                style = dict(style, paved_near=list(style.get("paved_near") or []) + [
+                    [x - 5, y - 5] for x, y in wide(ux0 - 5, uy0 - 5, uw + 10, uh + 10)])
             # Each unit keeps one of the uses found in the whole row, in the
             # order they were found, so a parade of shops is a parade and not
             # seven copies of the same one.
             unit_uses = [uses[n % len(uses)]] if uses and len(units) > 1 else uses
             fname = f"{map_name}_{i:04d}.tbx" if len(units) == 1 else \
                 f"{map_name}_{i:04d}_{n:02d}.tbx"
+            if hifld:
+                hifld_by_fname[fname] = hifld
             label = (f"{name} {n + 1}" if name and len(units) > 1 else
                      name or f"{map_name} building {i}")
+            if planned_flats and len(units) > 1 and not name:
+                label += f" ({n + 1})"
             if ("gunstore", "storage") in unit_uses:
                 gunshops.add(fname)
             # A roof planned part by part from regional data, with the storeys
@@ -1983,12 +2694,12 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             has30 = ("CapPeak30S1" in ((roof_tiles.get("caps") or {}).get("tiles") or {})
                      and "Slope30S1" in ((roof_tiles.get("slopes") or {}).get("tiles") or {}))
             roof = uk.roof_plan(overlay, tags.get("osm_id"), ux0, uy0, unit.mask,
-                                      roof30=has30)
+                                      roof30=has30, low_pitch=bool(style.get("low_pitch")),
+                                      front=front)
             if style.get("superstore"):
                 # KnoxMap UK: a superstore one storey, its staff floor over the back (superstore_uk)
                 from . import superstore_uk
-                side = (uk.front_of(overlay, tags.get("osm_id")) or tags.get("knox_front")
-                        or street_side(ux0, uy0, uw, uh))
+                side = front
                 roof = superstore_uk.roof(ux0, uy0, umask, uw, uh, side, roof)
                 style = dict(style, superstore_front=side)      # its outside (storefront_uk.py)
             roof_plans.append(roof)
@@ -2001,7 +2712,8 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             preset_file = None
             if preset_library:
                 pick = None
-                wanted = set(zoning.presets_at(ux0 + uw / 2, uy0 + uh / 2))
+                wanted = (set(zoning.presets_at(ux0 + uw / 2, uy0 + uh / 2))
+                          if has_zone_presets else set())
                 if wanted:
                     pick = P.choose([p for p in preset_library
                                      if p["name"] in wanted],
@@ -2047,14 +2759,25 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
                     # (a plain rectangle has no mask: the whole box is the unit)
                     garage = uk.loading_for(overlay, tags.get("osm_id"),
                                             umask if umask is not None else [[1] * uw for _ in range(uh)],
-                                            uk.front_of(overlay, tags.get("osm_id")) or tags.get("knox_front")
-                                            or street_side(ux0, uy0, uw, uh))
+                                            front)
                     if garage:
                         style = dict(style, garage=garage)
                         garages += 1
+                elif (special == "garage" and overlay is not None and len(units) == 1
+                      and (uk._entry(overlay, tags.get("osm_id")) or {}).get("lockup")):
+                    # KnoxMap UK (garages package): a garage's or a lock-up row's bays, each a
+                    # room of its own (laid out as mapped rooms), its door laid after (_make_one)
+                    near = getattr(street_side, "surfaced_near", None)
+                    lock = uk.lockup_layout(overlay, tags.get("osm_id"),
+                                            umask if umask is not None else [[1] * uw for _ in range(uh)],
+                                            front, near(ux0, uy0, uw, uh) if near else ())
+                    if lock:
+                        unit_mapped[n] = [([(a, b), (c, b), (c, d), (a, d)], "garage")
+                                          for a, b, c, d in lock["rooms"]]
+                        style = dict(style, lockups=lock)
+                        garages += 1
                 elif special in (None, "house") and not unit_uses:
-                    garage = uk.garage_for(overlay, tags.get("osm_id"), roof, umask,
-                                           uk.front_of(overlay, tags.get("osm_id")) or tags.get("knox_front") or street_side(ux0, uy0, uw, uh))
+                    garage = uk.garage_for(overlay, tags.get("osm_id"), roof, umask, front)
                     if garage:
                         gx0, gy0, gx1, gy1 = garage["rect"]
                         unit_mapped[n] = list(unit_mapped[n]) + [
@@ -2064,25 +2787,31 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             jobs.append((uw, uh, roof["levels"] if roof else levels, commercial,
                          seed + i * 31 + n, special, umask,
                          job_settings, style, label, os.path.join(bdir, fname),
-                         # The street side a regional step found (the road, not
-                         # a yard), else the nearest paving.
-                         uk.front_of(overlay, tags.get("osm_id")) or tags.get("knox_front") or street_side(ux0, uy0, uw, uh),
+                         front,
                          # Shops under flats where the town is built up - unless
                          # a regional step looked for this building's uses: then
                          # only where it found one (no shop is made up).
                          bool(unit_uses) if "knox_uses" in tags
-                         else context.density(cx, cy) >= RETAIL_DENSITY,
+                         else not planned_flats and local_density >= RETAIL_DENSITY,
                          # What the ground floor really is, and a hotel's rooms.
                          unit_uses, hotel, entrances_by_unit[n], profile,
                          unit_mapped[n],
                          btag in ("garage", "garages")
-                         or special in ("garage", "fire"),
+                         or special in ("garage", "fire", "fire_police")
+                         or (overlay is None and special in ("industrial", "barn", "hangar")),
                          preset_file))
-            outline = px if len(units) == 1 else [
-                (ux0, uy0), (ux0 + uw, uy0), (ux0 + uw, uy0 + uh), (ux0, uy0 + uh)]
+            if planned_flats:
+                outline = px if n == 0 else None
+            else:
+                outline = px if len(units) == 1 else [
+                    (ux0, uy0), (ux0 + uw, uy0), (ux0 + uw, uy0 + uh), (ux0, uy0 + uh)]
             decided.append((fname, label, ux0, uy0, uw, uh, unit, outline, special,
                             measured, commercial, style, umask,
-                            real_name if n == 0 else ""))
+                            real_name if n == 0 else "", btag))
+    if fp_session is not None:
+        fp_session.close()
+
+    say("Fitting the buildings together", 0.04)
 
     # Walls shared with the building next door, now every building has its
     # tiles: no window, shop window or door goes in one, up to the height of
@@ -2093,9 +2822,131 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         dx0, dy0, dw, dh, dfp = d[2], d[3], d[4], d[5], d[6]
         view = owner[dy0:dy0 + dh, dx0:dx0 + dw]
         view[dfp.mask[:view.shape[0], :view.shape[1]]] = j
+    if region == "gb":
+        # A terrace mapped house by house is one row of one height.
+        houses = np.array([d[8] in (None, "house") for d in decided] + [False])
+        pairs = set()
+        for a, b in ((owner[:, :-1], owner[:, 1:]), (owner[:-1, :], owner[1:, :])):
+            joined = (a != b) & houses[a] & houses[b]
+            pairs.update(zip(a[joined].tolist(), b[joined].tolist()))
+        for j, height in regional.row_storeys(
+                pairs, [job[2] for job in jobs], [d[9] for d in decided]).items():
+            jobs[j] = jobs[j][:2] + (height,) + jobs[j][3:]
+    # Read once: building this list inside the loop, once per building, took
+    # 45 minutes on a 232,000-building map.
+    storeys = [job[2] for job in jobs]
+    # KnoxMap UK: no front door on a party wall - a front that faces the building next door
+    # becomes the building's own street side, looked for past its other walls (_party_sides).
+    refronted = 0
     for j, d in enumerate(decided):
-        jobs[j] = jobs[j] + (_party_walls(owner, j, d[2], d[3], d[6].mask,
-                                          [job[2] for job in jobs]), roof_plans[j])
+        street = jobs[j][11]
+        if street is None or not uk_tiles:
+            continue
+        sides = _party_sides(owner, j, d[2], d[3], d[6].mask)
+        if street in sides:
+            new = street_side(d[2], d[3], d[4], d[5], skip=sides)
+            if new:
+                jobs[j] = jobs[j][:11] + (new,) + jobs[j][12:]
+                refronted += 1
+    if refronted:
+        print(f"{refronted} buildings' fronts moved off a party wall to their own street side")
+    def storeys_at(other, wx, wy):
+        """KnoxMap UK: a neighbour's storeys on one square, from its roof plan's storey masks."""
+        roof = roof_plans[other] if other < len(roof_plans) else None
+        masks = (roof or {}).get("level_masks")
+        if not masks:
+            return None
+        lx, ly = wx - decided[other][2], wy - decided[other][3]
+        if not (0 <= ly < len(masks[0]) and 0 <= lx < len(masks[0][0])):
+            return None
+        return max((i + 1 for i, lm in enumerate(masks) if lm[ly][lx]), default=0) or None
+
+    for j, d in enumerate(decided):
+        party = _party_walls(owner, j, d[2], d[3], d[6].mask, storeys, storeys_at)
+        job_profile = jobs[j][PROFILE_FIELD]
+        if party and region == "gb" and getattr(job_profile, "garage_share", None):
+            # A British house joined to the next is a terrace or a semi: no
+            # integral garage (docs/REGIONAL_PROFILES.md, GB step 8).
+            jobs[j] = (jobs[j][:PROFILE_FIELD] + (replace(job_profile, garage_share=0.0),)
+                       + jobs[j][PROFILE_FIELD + 1:])
+        jobs[j] = jobs[j] + (party,)
+    # KnoxMap UK (stairs3real package, 2026-11-19): a deck-access block's outside stair and walkway kept
+    # off the buildings round it and inside its own plot (tbx._s3_clear): those squares in its style
+    s3_jobs = [j for j, job in enumerate(jobs) if ((job[8] or {}).get("flats_parts") or {}).get("stairs3")]
+    if s3_jobs:
+        plots_path = os.path.join(out_dir, f"{map_name}_plots.npz")
+        plot_ids = None
+        if os.path.exists(plots_path):
+            with np.load(plots_path) as z_:
+                plot_ids = z_["plot"] if "plot" in z_ else None
+        for j in s3_jobs:
+            d = decided[j]
+            taken, blocked = _stairs3_room(owner, plot_ids, j, d[2], d[3], d[4], d[5])
+            jobs[j] = jobs[j][:8] + (dict(jobs[j][8], stairs3_taken=taken, stairs3_blocked=blocked),) + jobs[j][9:]
+    if uk_tiles:
+        # KnoxMap UK (SR10 2026-11-17; user: "semis mirror"): a semi - a row of exactly two homes
+        # (_row_sizes) - says so in its style (`row_units`), so its pair mirror their doors and
+        # windows about the party wall (tbx._centre_front_door); a terrace keeps the row's rhythm
+        semis = 0
+        for j, n in _row_sizes(owner, [j for j, job in enumerate(jobs)
+                                       if job[5] in (None, "house") and not job[3]]).items():
+            if n == 2 and jobs[j][8] is not None:
+                jobs[j] = jobs[j][:8] + (dict(jobs[j][8], row_units=2),) + jobs[j][9:]
+                semis += 1
+        print(f"semi-detached homes (rows of two): {semis}")
+    if any(roof_plans):
+        # KnoxMap UK: the planned roofs' gable caps settled against the buildings next
+        # door as well (regional_uk.settle_caps): a terrace house's range is not capped
+        # where the roof goes on over the house beside it (a loose gable at every party
+        # line), and is where its end stands above a lower or narrower neighbour.
+        from . import regional_uk as _ruk
+        # terrace neighbours' ranges evened to one depth first (regional_uk.even_rows): a range
+        # a row or two deeper stood its gable up over the next house's roof
+        evened = _ruk.even_rows([(d[2], d[3], roof) for d, roof in zip(decided, roof_plans)])
+        print(f"terrace ranges evened to their neighbour's depth: {evened}")
+        moved = _ruk.settle_caps([(d[2], d[3], roof) for d, roof in zip(decided, roof_plans)])
+        print(f"gable caps settled against the buildings next door: {moved} ends changed")
+
+    mapped_fences = None
+    if apartment_sites:
+        from .fences import mapped_fence_lines
+        from .pedestrian_access import pedestrian_context
+
+        say("Checking pedestrian approaches to apartment entrances", 0.04)
+        mapped_fences = mapped_fence_lines(out_dir, map_name, proj,
+                                         [(decided[j][6], decided[j][7]) for j in apartment_sites])
+        context_access = pedestrian_context(out_dir, map_name, proj, occupied, road_hierarchy,
+                                            road_weight, areas, mapped_fences)
+        if context_access is not None:
+            for j, site in apartment_sites.items():
+                knoxstop.check(should_stop, "the buildings")
+                approaches = context_access.approaches(decided[j][6])
+                if approaches is not None:
+                    apartment_sites[j] = replace(site, approaches=approaches)
+
+    # Basements, in build order from their own random stream, so a town keeps
+    # the same ones (knoxbuild/basements.py). A building somebody made by
+    # hand gets none: its ground floor is not ours to cut stairs into.
+    from . import basements
+    from tools.compile_map import default_backend
+    if default_backend() != "rust":
+        print("basements            : none - only knoxlots compiles them, and it is not built")
+    specs = [None] * len(jobs) if default_backend() != "rust" else basements.reserve(
+        [{"kind": "preset" if job[19] else _uk_basement_kind(job[8], d[8] or "house"),
+          "x0": d[2], "y0": d[3], "w": d[4], "h": d[5],
+          "mask": d[6].mask, "roll_span": basement_roll_spans.get(i, 1)}
+         for i, (job, d) in enumerate(zip(jobs, decided))],
+        # KnoxMap UK: no site areas on a UK map - each basement under its own building, never
+        # an installation's bunker under a whole site (RAF Odiham's ran past its building and,
+        # planned by two maps of one region in their shared strip, was cut at the seam)
+        settings, region, None if any((job[8] or {}).get("uk_map") for job in jobs) else areas,
+        random.Random(f"{settings.seed}:basements"),
+        (proj.width, proj.height), metres_per_tile * metres_per_tile)
+    jobs = [job + (spec,) for job, spec in zip(jobs, specs)]
+    # KnoxMap UK: then each building's roof planned part by part, if any (_make_one)
+    # ...and a block of flats' joined plan, if it has one
+    jobs = [job + (roof,) + ((apartment_sites[j],) if j in apartment_sites else ())
+            for j, (job, roof) in enumerate(zip(jobs, roof_plans))]
 
     # Every decision above is made in order, from one random stream, so the
     # town comes out the same each time. What is left - laying out rooms and
@@ -2108,11 +2959,19 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     todo = []
     for j, d in enumerate(decided):
         old = earlier.get(d[0])
+        below = (old or {}).get("result", [None] * 5)[4:5]
+        below = below[0] if below else None
         if (old and old.get("key") == keys[j] and d[0] in earlier_files
-                and os.path.exists(os.path.join(bdir, d[0]))):
-            storeys, rooms, furniture, escalators = old["result"]
+                and os.path.exists(os.path.join(bdir, d[0]))
+                and (jobs[j][JOB_FIELDS] is None
+                     or (below is not None and below["file"] in earlier_files))):
+            storeys, rooms, furniture, escalators = old["result"][:4]
+            # A cache written before the audit carries no problems for this
+            # building: it reads as unchecked rather than as clean.
+            cached = old["result"][5] if len(old["result"]) > 5 else None
+            mapped_doors = old["result"][6] if len(old["result"]) > 6 else ()
             results[j] = (storeys, rooms, furniture, None,
-                          [tuple(e) for e in escalators])
+                          [tuple(e) for e in escalators], below, cached, mapped_doors)
         else:
             todo.append(j)
     reused = len(jobs) - len(todo)
@@ -2124,12 +2983,144 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     def laid_out(done: int, total: int) -> None:
         say(f"Laying out buildings: {done:,} of {total:,}", 0.05 + 0.55 * done / total)
 
-    for j, result in zip(todo, _make_all([jobs[j] for j in todo], laid_out)):
-        results[j] = result
+    def entry(j: int, r_: tuple) -> dict:
+        return {"key": keys[j],
+                "result": [r_[0], r_[1], r_[2], r_[4], r_[5], r_[6], *r_[7:]]}
 
+    # From here the files are written, so the cache keeps only what is true of
+    # them: the buildings reused, then each one as it is made.
+    kept = {decided[j][0]: entry(j, r_) for j, r_ in enumerate(results)
+            if r_ is not None and not r_[3]}
+    _write_cache(out_dir, code, kept)
+    saved_at = time.time()
+
+    def made(i: int, result: tuple) -> None:
+        nonlocal saved_at
+        j = todo[i]
+        results[j] = result
+        if not result[3]:
+            kept[decided[j][0]] = entry(j, result)
+        if time.time() - saved_at >= CACHE_EVERY_S:
+            _write_cache(out_dir, code, kept)
+            saved_at = time.time()
+
+    try:
+        _make_all([jobs[j] for j in todo], laid_out, should_stop, made)
+    finally:
+        _write_cache(out_dir, code, kept)
+
+    # The game writes every room's and building's state through one 10 MB
+    # buffer, and past it no save keeps any of them (tools/make_map_mod.py).
+    # Rather than refuse a map that is too big to save, its interiors are
+    # thinned until they fit: the finest subdivisions are merged away and the
+    # buildings, walls, doors and furniture stay (layout.thin_building).
+    laid = [j for j, r_ in enumerate(results) if r_ and not r_[3]]
+    # A basement is a lot of its own with rooms of its own, and the game saves
+    # those out of the same buffer: its lot and its rooms are paid for first,
+    # and the buildings get what is left.
+    cellars = [r_[5] for r_ in results if r_ and not r_[3] and r_[5]]
+    allowed = _rooms_that_fit(len(decided) + len(cellars), info, out_dir)
+    cellar_rooms = sum(b["rooms"] for b in cellars)
+    allowed -= cellar_rooms
+    before = sum(results[j][1] for j in laid)
+    if before > max(0, allowed):
+        from .layout.dwellings import THIN_MIN_ROOMS
+
+        target = max(0, allowed)
+        need_cut = before - target
+        reducible = {
+            j: max(0, results[j][1] - results[j][0] * THIN_MIN_ROOMS)
+            for j in laid
+        }
+        total_reducible = sum(reducible.values())
+        thin = {}
+        if total_reducible > 0:
+            ratio = min(1.0, need_cut / total_reducible)
+            for j in laid:
+                avail = reducible[j]
+                if not avail:
+                    continue
+                cut = min(avail, int(round(avail * ratio)))
+                if cut > 0:
+                    thin[j] = results[j][1] - cut
+            planned_total = before - sum(results[j][1] - thin[j] for j in thin)
+            # Distribute any rounding shortfall one room at a time across headroom.
+            if planned_total > target:
+                for j in sorted(laid, key=lambda idx: -(reducible[idx] - (results[idx][1] - thin.get(idx, results[idx][1])))):
+                    while planned_total > target:
+                        cur = thin.get(j, results[j][1])
+                        floor_j = results[j][1] - reducible[j]
+                        if cur <= floor_j:
+                            break
+                        thin[j] = cur - 1
+                        planned_total -= 1
+                    if planned_total <= target:
+                        break
+    else:
+        thin = {}
+
+    if thin:
+        order = sorted(thin)
+        lost = 0
+
+        def remade(i: int, result: tuple) -> None:
+            nonlocal lost
+            j = order[i]
+            sliced = results[j][1] - result[1]
+            results[j] = result
+            if not result[3]:
+                lost += sliced
+                # The key carries the limit: a later build that fits the
+                # buffer lays this building out as it always would, rather
+                # than reusing the thinned one under a key it never had.
+                keys[j] = _job_key(jobs[j] + (thin[j],))
+                kept[decided[j][0]] = entry(j, result)
+
+        say("Thinning interiors to fit the game's save buffer", 0.62)
+        try:
+            _make_all([(jobs[j], thin[j]) for j in order], laid_out, should_stop,
+                      remade, make_batch=_make_thin_batch, prepare_solver=False)
+            after = before - lost
+            # A thinned house's cellar is planned again under it, its stairs
+            # in a room that may have moved, and can come out a room larger.
+            grown = sum(results[j][5]["rooms"] for j in laid if results[j][5]) - cellar_rooms
+            overflow = after - max(0, allowed - grown)
+            if overflow > 0:
+                extra = {}
+                for j in sorted(
+                    laid,
+                    key=lambda idx: -(results[idx][1] - results[idx][0] * THIN_MIN_ROOMS),
+                ):
+                    head = results[j][1] - results[j][0] * THIN_MIN_ROOMS
+                    if head <= 0 or (j in thin and results[j][1] > thin[j]):
+                        continue
+                    take = min(head, overflow)
+                    extra[j] = results[j][1] - take
+                    overflow -= take
+                    if overflow <= 0:
+                        break
+                if extra:
+                    thin.update(extra)
+                    order = sorted(extra)
+                    _make_all(
+                        [(jobs[j], extra[j]) for j in order],
+                        laid_out,
+                        should_stop,
+                        remade,
+                        make_batch=_make_thin_batch,
+                        prepare_solver=False,
+                    )
+                    after = sum(results[j][1] for j in laid)
+            print(f"  interiors           : {len(thin):,} buildings thinned to fit "
+                  f"the game's save buffer, {before:,} rooms -> {after:,}")
+        finally:
+            _write_cache(out_dir, code, kept)
+
+    basement_counts = {"house": 0, "large": 0, "installation": 0}
+    stairs3_ground: list = []            # (x0, y0, tbx.stairs3_squares) of each block with an outside stair
     for (fname, label, x0, y0, w, h, fp, px, special, measured, commercial,
-         style, mask, real_name), (storeys, rooms, furniture, error,
-                                   escalators) in zip(decided, results):
+         style, mask, real_name, btag), result in zip(decided, results):
+        storeys, rooms, furniture, error, escalators, below, _problems = result[:7]
         if error:
             failed_buildings.append(error)
             continue
@@ -2140,10 +3131,28 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             from . import catalog as _C
             escalator_squares.extend(_C.escalator_tiles(x0 + ex, y0 + ey,
                                                           west=True))
-        p = Placement(f"buildings/{fname}", x0, y0, w, h, levels=storeys)
+        # KnoxMap UK (stairs3real): a block whose balconies or outside stair pad its .tbx past its
+        # footprint has its lot as big as the .tbx (the .pzw said the footprint); its stair's squares
+        # go into the occupied map below, so the fences, gardens and props keep off them
+        lot_w, lot_h = _tbx_size(os.path.join(bdir, fname), w, h) if style.get("flats_parts") else (w, h)
+        if (style.get("flats_parts") or {}).get("stairs3"):
+            from .tbx import stairs3_squares
+            with open(os.path.join(bdir, fname), encoding="utf-8") as f_:
+                s3 = stairs3_squares(f_.read())
+            if s3:
+                stairs3_ground.append((x0, y0, s3))
+        p = Placement(f"buildings/{fname}", x0, y0, lot_w, lot_h, levels=storeys)
         placements.append(p)
-        peopled.append((x0, y0, fp.mask, storeys, special or "house"))
-        outlines.append((px, special or "house", real_name))
+        if below is not None:
+            placements.append(Placement(f"buildings/{below['file']}", x0 + below["dx"],
+                                        y0 + below["dy"], below["w"], below["h"],
+                                        levels=below["levels"], base_level=-below["levels"]))
+            basement_counts[below["tier"]] += 1
+        peopled.append((x0, y0, fp.mask, storeys,
+                        hospitals.occupancy_kind(special or "house",
+                                                 hifld_by_fname.get(fname))))
+        if px is not None:
+            outlines.append((footprint.footprint_outline(fp), special or "house", real_name))
         rows.append({
             "file": fname, "name": label,
             "tile_x": x0, "tile_y": y0, "width": w, "height": h,
@@ -2157,6 +3166,9 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
             "kind": special or "house",
             "building": btag,
             "style": style["name"],
+            "conservatory": style.get("conservatory") or "",     # KnoxMap UK detail batch B (gardens_uk)
+            "green": (style.get("flats_parts") or {}).get("green") or "",    # (flats2) a block's garden type
+            "doorstep": style.get("ed34_doorstep") or "",            # KnoxMap UK ED34 (doorsteps_uk)
             "landmark": int(bool(style.get("landmark"))),     # KnoxMap UK: its doors get paths (yards.py)
             "shaped": int(mask is not None),
             "angle": round(fp.angle, 1),
@@ -2164,12 +3176,33 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     rows.sort(key=lambda r: r["file"])
     knoxstop.check(should_stop, "the buildings")
 
+    # What knoxbuild/audit.py found, over every building the map holds. The
+    # census shows it beside the population, so a town that came out wrong is
+    # known before the compile rather than after it; it is written down rather
+    # than only printed because the window reads it back, and a reopened map
+    # shows it too.
+    audit_report = _audit_report(results)
+    door_report = [
+        {"building": d[0], "tile_x": d[2], "tile_y": d[3], **item}
+        for d, result in zip(decided, results) if len(result) > 7
+        for item in result[7]
+    ]
+    mapped_door_report = [item for item in door_report if item.get("source") != "inferred"]
+    inferred_door_report = [item for item in door_report if item.get("source") == "inferred"]
+    if mapped_door_report:
+        audit_report["mapped_entrances"] = mapped_door_report
+    if inferred_door_report:
+        audit_report["inferred_entrances"] = inferred_door_report
+    knoxfiles.write(os.path.join(out_dir, f"{map_name}_layout.json"), audit_report,
+                    indent=2)
+
     # Remember what was made, and clear out what was left from before and not
     # written this time.
-    entries = {d[0]: {"key": keys[j], "result": [r_[0], r_[1], r_[2], r_[4]]}
+    entries = {d[0]: entry(j, r_)
                for j, (d, r_) in enumerate(zip(decided, results)) if not r_[3]}
     _write_cache(out_dir, code, entries)
-    for stale in earlier_files - set(entries):
+    below_files = {r_[5]["file"] for r_ in results if not r_[3] and r_[5]}
+    for stale in earlier_files - set(entries) - below_files:
         try:
             os.remove(os.path.join(bdir, stale))
         except OSError:
@@ -2181,36 +3214,102 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     # checkpoints in it, so without this the game's rifles have nowhere at all
     # they could spawn.
     from . import guns
+    from .layout import uk_map_on
     from .world import CELL_SIZE
-    gun_cache = guns.write(
-        out_dir, map_name,
-        guns.choose(rows, gunshops) if settings.guaranteed_rifle else None,
-        origin(), CELL_SIZE)
+    gun_cache = None
+    if _stitch_out is None:
+        gun_cache = guns.write(
+            out_dir, map_name,
+            (guns.choose_uk if uk_map_on() else guns.choose)(rows, gunshops) if settings.guaranteed_rifle else None,
+            origin(), CELL_SIZE, size=(proj.width, proj.height))
+    # KnoxMap UK (stairs3real): an outside stair's squares taken like a building's from here on (no
+    # fence, wall, hedge, garden piece or prop on them; fences.build_fences leaves a gap where one
+    # meets it), its foot a "home" the fences give a way out to the street (fences._ways_out)
+    stairs3_feet: list = []
+    stairs3_cleared: set = set()
+    for sx0, sy0, s3 in stairs3_ground:
+        for sx, sy in s3["squares"]:
+            if 0 <= sy0 + sy < occupied.shape[0] and 0 <= sx0 + sx < occupied.shape[1]:
+                occupied[sy0 + sy, sx0 + sx] = True
+                stairs3_cleared.add((sx0 + sx, sy0 + sy))
+        stairs3_feet += [[(sx0 + fx, sy0 + fy)] for fx, fy in s3["feet"]]
+        stairs3_cleared |= {(sx0 + fx, sy0 + fy) for fx, fy in s3["feet"]}
+    if stairs3_ground:
+        print(f"outside stairs        : {len(stairs3_ground)} blocks, {len(stairs3_cleared)} squares kept clear")
+    # KnoxMap UK (towermirror): a stair tower west or north of its block's lot (tbx.stairs3_outside), laid
+    # as loose lots with the porch lights' below
+    stairs3_loose = [(sx0 + x, sy0 + y, z, layer, tile) for sx0, sy0, s3 in stairs3_ground
+                     for x, y, z, layer, tile in s3.get("outside", ())]
     say("Front paths, yards and porch lights", 0.62)
-    from .yards import paint_paths
+    # KnoxMap UK: a UK map's paths and yards are yards_uk's
+    if overlay is not None:
+        from .yards_uk import door_fronts, paint_paths
+    else:
+        from .yards import door_fronts, paint_paths
     drives: list = []
     porch_lights: list = []
-    from .yards import door_fronts
+    yard_structures: list = []
     fronts = door_fronts(out_dir, rows)
+    fence_clear = fronts
+    if road_weight is not None:
+        rail_y, rail_x = np.nonzero(road_weight == 8)
+        fence_clear = fronts | set(zip(rail_x.tolist(), rail_y.tolist()))
     paths, yard_fences = paint_paths(out_dir, map_name, rows, occupied, drives,
-                                     porch_lights, fronts=fronts)
+                                     porch_lights, fronts=fronts,
+                                     structures=yard_structures, region=region)
+    # KnoxMap UK ED34: steps, a tiled path, a boot scraper, carriage lamps, milk (doorsteps_uk.py),
+    # into the porch lights' lots
+    if overlay is not None:
+        from . import doorsteps_uk
+        doorsteps_uk.place(out_dir, map_name, bdir, occupied, rows, porch_lights)
+        # KnoxMap UK H1: doormats, pots by the door, wheelie bins (bin day on one street), a bicycle
+        # (fronts_uk.py), into the same lots
+        from . import fronts_uk
+        fronts_uk.place(out_dir, map_name, bdir, occupied, rows, porch_lights)
     # The lights stand outside the houses, past the edge of their own .tbx.
-    from .structures import pack_loose
+    from .structures import pack_loose, pack_roofed_structures
     light_placements = pack_loose(bdir, map_name, "lights", porch_lights,
                                   on_top=True)
+    if stairs3_loose:                    # KnoxMap UK (towermirror)
+        light_placements = light_placements + pack_loose(bdir, map_name, "stairs3", stairs3_loose, on_top=True)
+    yard_structure_placements = pack_roofed_structures(
+        bdir, map_name, "yardstruct", yard_structures)
     escalator_placements = pack_loose(bdir, map_name, "escalators",
                                       escalator_squares, on_top=True)
     # Chimney stacks on the ridges of roofs planned from regional data.
     stacks = []
     aerials = []
     facing = uk.aerial_facing(proj)
-    for d, roof in zip(decided, roof_plans):
+    ed5_facing = uk.ed5_dish_facing(proj)       # KnoxMap UK ED5: the way to the satellite
+    party_stacks: set = set()
+    for j, (d, roof) in enumerate(zip(decided, roof_plans)):
         # KnoxMap UK: no stack where the style has none (a superstore: regional_uk no_chimney)
-        mine = [] if (d[11] or {}).get("no_chimney") else uk.chimney_tiles(roof, d[2], d[3], uk.chimney_for(d[11]))
+        kind = (d[11] or {}).get("stacks")
+
+        def other(wx, wy, j=j):
+            """KnoxMap UK: whether a map square is another building's (its party wall's far side)."""
+            return 0 <= wy < owner.shape[0] and 0 <= wx < owner.shape[1] and owner[wy, wx] not in (-1, j)
+        mine = [] if (d[11] or {}).get("no_chimney") else uk.chimney_tiles(roof, d[2], d[3], uk.chimney_for(d[11]),
+                                                                            stacks=kind, party=other)
+        # KnoxMap UK external details batch ED2: the house's own chimney pots (regional_uk.ed2_pots)
+        mine = uk.ed2_pots(mine, d[11], roof, d[2], d[3], d[0])
+        if kind == "party_walls":
+            # one stack a party wall: the house across it made the same one, a square away
+            mine = [m for m in mine if not any((m[0] + dx, m[1] + dy, m[2]) in party_stacks
+                                               for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+            party_stacks.update((m[0], m[1], m[2]) for m in mine)
         stacks += mine
         # ...and on most homes' first stack a TV aerial, a level over it.
         aerials += uk.aerial_tiles(mine, d[8], d[0], facing) if uk_tiles else []
+        # KnoxMap UK ED5: a satellite dish on a pole on the stack (regional_uk ed5_dish)
+        aerials += uk.ed5_dish_tiles(mine, d[11], ed5_facing) if uk_tiles else []
     stacks += aerials
+    if uk_tiles:
+        # KnoxMap UK (fixes 2026-11-16): crests, finials and quoins trimmed against the buildings
+        # next door and their stacks (neighbours_uk.py)
+        from . import neighbours_uk
+        print("next door (crest, quoins): {buildings} buildings, {crest} crest tiles, {quoins} quoins taken"
+              .format(**neighbours_uk.trim(bdir, decided, owner, stacks, storeys_at)))
     chimney_placements = pack_loose(bdir, map_name, "chimneys", stacks, on_top=True) \
         if stacks else []
 
@@ -2219,10 +3318,12 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     # a point with no building of their own.
     from .pumps import place_pumps
     loose_fuel = [(x, y) for group in points.values() for x, y, t in group
-                  if t.get("amenity") == "fuel" and (x, y) not in points_taken]
+                  if t.get("amenity") == "fuel" and not t.get("_knox_area_poi")
+                  and _point_of_use_key(x, y, t) not in points_taken]
     forecourts: list = []
     pump_placements, n_pumps = place_pumps(out_dir, map_name, bdir, occupied,
-                                           stations, loose_fuel, forecourts, canopies)
+                                           stations, loose_fuel, forecourts, canopies,
+                                           metres_per_tile=metres_per_tile)
     if uk_tiles:
         # KnoxMap UK: a superstore's front outside - canopy, bollards, window posters, phone
         # boxes, bins (storefront_uk.py)
@@ -2245,6 +3346,62 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         egg = police_box(out_dir, map_name, occupied)
         print(f"easter egg            : {'police box at %d,%d' % egg[0][:2] if egg else 'no field for it'}")
     prop_placements = prop_placements + (pack_loose(bdir, map_name, "easter_egg", egg, on_top=True) if egg else [])
+    # KnoxMap UK: the car parks Building_types laid out (ground/car_parks.py): bay lines, lamps, trolleys
+    from . import car_parks_uk
+    prop_placements = prop_placements + car_parks_uk.place(out_dir, map_name, bdir, occupied)
+    # KnoxMap UK: every home's back garden, an English early-1990s type laid out by CP-SAT (PLAN P)
+    from . import gardens_uk
+    prop_placements = prop_placements + gardens_uk.place(out_dir, map_name, bdir, occupied, rows, porch_lights)
+
+    # A steeple on each church, and the board a motel or a drive-in puts up by
+    # the road (knoxbuild/landmarks.py). The rest of the skyline - water
+    # towers, silos and transmission masts - is mapped as its own feature and
+    # built by generator/structures.py.
+    from .landmarks import place_landmarks, sign_for
+    businesses: list[tuple[int, int, int, int, str]] = []
+    for group in (points or {}).values():
+        for bx, by, tags in group:
+            what = sign_for(tags)
+            if what:
+                businesses.append((int(bx), int(by), int(bx), int(by), what))
+    # A motel is as often the building as a point inside it, and only the
+    # building's own tags come with the outline it was built from. The board
+    # is put up at the edge of that outline, so the pass is given all of it.
+    for feat in geo.get("features", []):
+        what = sign_for(feat.get("properties") or {})
+        ring = _ring_points(feat.get("geometry") or {}) if what else []
+        if len(ring) < 3:
+            continue
+        px_ring = [proj.to_px(lat, lon) for lon, lat in ring]
+        businesses.append((int(round(min(x for x, _y in px_ring))),
+                           int(round(min(y for _x, y in px_ring))),
+                           int(round(max(x for x, _y in px_ring))),
+                           int(round(max(y for _x, y in px_ring))), what))
+    # KnoxMap UK: no steeple beside a church on a UK map (a grey column of blocks in
+    # its garden; our churches are built from the listing with their own towers,
+    # LOG 2026-11-16 #1): the churches are kept from the pass, the roadside signs stay.
+    steeple_rows = [] if overlay is not None else rows
+    landmark_placements, landmark_counts = place_landmarks(
+        out_dir, map_name, bdir, occupied, steeple_rows, businesses,
+        metres_per_tile=metres_per_tile, seed=seed + 7)
+    if landmark_counts["steeples"] or landmark_counts["signs"]:
+        print(f"landmarks             : {landmark_counts['steeples']} steeples, "
+              f"{landmark_counts['signs']} roadside signs "
+              f"({landmark_counts['motel_signs']} motels, "
+              f"{landmark_counts['drive_in_signs']} drive-ins)")
+
+    # The three scenes: the way out of town held by the army, the school turned
+    # into a refuge, a main road stopped. Same props as the bases above, put
+    # where the story is instead of where a land use is.
+    from .props import place_vignettes
+    vignette_placements, vignette_counts = place_vignettes(
+        out_dir, map_name, bdir, occupied, rows, road_hierarchy=road_hierarchy,
+        seed=seed + 9)
+    if vignette_counts["vignette_props"]:
+        print(f"story vignettes       : {vignette_counts['checkpoints']} checkpoints, "
+              f"{vignette_counts['road_blocks']} roadblocks, "
+              f"{vignette_counts['evac_centres']} evacuation centres "
+              f"({vignette_counts['vignette_props']} props)")
 
     if used_presets:
         tally = ", ".join(f"{name} x{n}" for name, n in used_presets.most_common(6))
@@ -2252,10 +3409,12 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
               f"({tally})")
 
     # Five jobs that each read the finished ground and none of which changes
-    # it or what another one reads: fences, the zombie spawn map, the paper
-    # map, the parking/town zones and the bridges. Mostly numpy and shapely,
-    # which let go of the interpreter lock, so threads overlap them.
-    say("Fences, zombies, zones and the paper map", 0.82)
+    # what another one reads: fences, the zombie spawn map, the paper map, the
+    # parking/town zones and the bridges. The zones are the one that writes:
+    # its wheel stops go into the vegetation bitmap, which every other veg
+    # writer (yards, pumps, props) has finished with by now. Mostly numpy and
+    # shapely, which let go of the interpreter lock, so threads overlap them.
+    say("Fences, zombies, zones and the in-game map", 0.82)
     from concurrent.futures import ThreadPoolExecutor
     from .structures import build_structures
 
@@ -2277,26 +3436,82 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         return pop
 
     with ThreadPoolExecutor(max_workers=5) as pool:
-        job_fences = pool.submit(build_fences, out_dir, map_name, proj, occupied,
-                                 areas, bdir, extra=yard_fences, keep_clear=fronts)
-        job_spawn = pool.submit(make_spawn_map)
+        if overlay is not None:          # KnoxMap UK: our own builder (fences_uk.py)
+            from .fences_uk import build_fences as fence_builder
+            from .yards_uk import home_doors
+            fence_args = {"homes": home_doors(out_dir, rows) + stairs3_feet}
+        else:
+            fence_builder = build_fences
+            fence_args = {"mapped_lines": mapped_fences, "core": _fence_core,
+                          "allow_mod_tiles": not settings.vanilla_tiles,
+                          "road_hierarchy": road_hierarchy}
+        job_fences = pool.submit(fence_builder, out_dir, map_name, proj, occupied,
+                                 areas, bdir, extra=yard_fences, keep_clear=fence_clear,
+                                 **fence_args)
+        job_spawn = pool.submit(make_spawn_map) if _stitch_out is None else None
         job_paper = pool.submit(worldmap.write, out_dir, map_name, proj, info,
-                                outlines)
+                                outlines) if _stitch_out is None else None
         job_zones = pool.submit(
             _detect_zones, os.path.join(out_dir, f"{map_name}.bmp"), placements,
             settings=settings, areas=areas, drives=drives, keep_clear=forecourts,
-            road_hierarchy=road_hierarchy)
+            road_hierarchy=road_hierarchy,
+            veg_path=os.path.join(out_dir, f"{map_name}_veg.bmp"), region=region)
         # Fences go into the project alongside the buildings, but not into the
         # town zones: a fence lot spans its whole cell and would mark it all town.
         job_structures = pool.submit(build_structures, out_dir, map_name, bdir)
         fence_placements, fence_tiles = job_fences.result()
-        population = job_spawn.result()
-        paper_map = job_paper.result()
+        population = job_spawn.result() if job_spawn is not None else None
+        paper_map = job_paper.result() if job_paper is not None else None
         zones = job_zones.result()
+        zones += animals_uk.ranch_zones(out_dir, map_name)      # farm animals (UK)
+        zones = car_parks_uk.zones(out_dir, map_name, zones)    # vehicles in the laid-out bays (UK)
         structure_placements, raised = job_structures.result()
+    # KnoxMap UK: a garden gate stepped along its line (fences._step_gate): its path's jog to it,
+    # painted now that no job is reading the ground
+    from . import fences_uk as _fences
+    if _fences.GATE_PATHS:
+        from PIL import Image
+        from generator import pz_colors as C
+        from .bitmaps import read_rgb
+        bmp_ = os.path.join(out_dir, f"{map_name}.bmp")
+        g_ = read_rgb(bmp_)
+        for gx, gy in _fences.GATE_PATHS:
+            if 0 <= gy < g_.shape[0] and 0 <= gx < g_.shape[1] and not occupied[gy, gx]:
+                g_[gy, gx] = C.PAVING_STONE
+        knoxfiles.save(Image.fromarray(g_), bmp_, format="BMP")
+        print(f"garden gates stepped : {len(_fences.GATE_PATHS)} squares of path to them")
+    if stairs3_cleared:
+        # KnoxMap UK (stairs3real): no tree, bush or tuft on an outside stair's squares or its foot
+        from PIL import Image
+        from generator import pz_colors as C
+        from .bitmaps import read_rgb
+        veg_ = os.path.join(out_dir, f"{map_name}_veg.bmp")
+        if os.path.exists(veg_):
+            v_ = read_rgb(veg_)
+            for sx, sy in stairs3_cleared:
+                if 0 <= sy < v_.shape[0] and 0 <= sx < v_.shape[1]:
+                    v_[sy, sx] = C.VEG_NOTHING
+            knoxfiles.save(Image.fromarray(v_), veg_, format="BMP")
     placements = (placements + fence_placements + structure_placements +
-                  pump_placements + prop_placements + light_placements
-                  + escalator_placements + chimney_placements)
+                  pump_placements + prop_placements + landmark_placements
+                  + vignette_placements + light_placements
+                  + yard_structure_placements + escalator_placements
+                  + chimney_placements)
+
+    if _stitch_out is not None:
+        _stitch_out.update({
+            "placements": placements,
+            "zones": zones,
+            "rows": rows,
+            "left_out": left_out,
+            "layout_audit": audit_report,
+            "peopled": peopled,
+            "outlines": outlines,
+            "gunshops": gunshops,
+            "split_large": split_large,
+            "skipped_large": skipped["large"],
+        })
+        return 0
 
     say("Writing the WorldEd project", 0.95)
     pzw_path = os.path.join(out_dir, f"{map_name}.pzw")
@@ -2312,6 +3527,18 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
         wtr.writeheader()
         wtr.writerows(rows)
 
+    left_path = os.path.join(out_dir, f"{map_name}_left_out.csv")
+    left_fields = ["reason", "tile_x", "tile_y", "lat", "lon", "tiles_wide",
+                   "tiles_tall", "building", "name", "osm_id"]
+    with open(left_path, "w", newline="", encoding="utf-8") as f:
+        wtr = csv.DictWriter(f, fieldnames=left_fields)
+        wtr.writeheader()
+        wtr.writerows(sorted(left_out, key=lambda r: (r["tile_y"], r["tile_x"])))
+
+    oversized_path = os.path.join(out_dir, f"{map_name}_oversized.json")
+    with open(oversized_path, "w", encoding="utf-8") as f:
+        json.dump({"split": split_large, "skipped": skipped["large"]}, f)
+
     total_rooms = sum(r["rooms"] for r in rows)
     total_furn = sum(r["furniture"] for r in rows)
     print(f"footprints in geojson : {len(geo['features'])}")
@@ -2321,14 +3548,15 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
               + (" (flat roofs, masonry blocks, taller housing)" if region == "cn"
                  else " (built the default way for now)"))
     print(f"  too small (<{min_size})     : {skipped['small']}")
-    if split_large:
-        print(f"  oversized (>{max_size})     : {split_large} kept, "
-              f"cut into units that fit")
+    if split_large or skipped["large"]:
+        print(f"  oversized (>{max_size})     : {split_large} split into units, "
+              f"{skipped['large']} skipped")
     else:
-        print(f"  too large (>{max_size})   : {skipped['large']}")
+        print(f"  too large (>{max_size})   : 0")
     print(f"  outside the map     : {skipped['outside']}")
     print(f"  swallowed by others : {skipped['taken']}")
     print(f"  on the road         : {skipped['road']} (more than {round(100 * footprint.ROAD_SHARE_MAX)}% road)")
+    print(f"  cut to scraps       : {skipped['cut']} (roads or neighbours left under {round(100 * footprint.KEEP_SHARE_MIN)}%)")
     print(f"  not buildings       : {skipped['not a building']} (roofs, ruins, tanks)")
     import collections as _c
     kinds = _c.Counter(r["kind"] for r in rows)
@@ -2344,10 +3572,21 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     if garages:
         print(f"  integrated garages  : {garages}")
     print(f"  rows cut into units : {rows_split} rows -> {units_made} buildings")
-    if thinning:
+    if "thinned" in thinning:
         print(f"  town laid out for PZ: {thinning['thinned']} houses left out, "
               f"{thinning['grown']} buildings grown, "
               f"{thinning['landmarks']} landmarks kept and placed first")
+    if thinning.get("capped"):
+        print(f"  held to {settings.max_buildings} buildings: "
+              f"{thinning['capped']} more left out, spread over the map, "
+              f"landmarks kept")
+    # What a mix asked for against what the map could give it. Without this
+    # line, asking for 15% shops on a map with twenty of them looks like the
+    # setting being ignored rather than the ground running out.
+    for line in thinning.get("mix_report") or ():
+        print(f"    {line}")
+    if thinning.get("places"):
+        print(f"  shared between {thinning['places']} towns and villages")
     print(f"  storeys from nearby : {from_near}")
     storeys = _c.Counter(r["levels"] for r in rows)
     print(f"  storeys             : {dict(sorted(storeys.items()))}")
@@ -2356,6 +3595,40 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
           f"rest inferred from footprint")
     print(f"  rooms               : {total_rooms}")
     print(f"  furniture pieces    : {total_furn}")
+    if audit_report["buildings"]:
+        if audit_report["flagged"]:
+            worst = ", ".join(f"{k} x{v}"
+                              for k, v in list(audit_report["problems"].items())[:4])
+            print(f"  layout audit        : {audit_report['flagged']:,} of "
+                  f"{audit_report['buildings']:,} buildings need a look - {worst}")
+        else:
+            print(f"  layout audit        : {audit_report['buildings']:,} buildings "
+                  f"checked, nothing wrong")
+    if mapped_door_report:
+        counts = _c.Counter(item["status"] for item in mapped_door_report)
+        print("  mapped entrances    : " + ", ".join(f"{n} {status}" for status, n in sorted(counts.items())))
+        reasons = _c.Counter(item["reason"] for item in mapped_door_report
+                             if item["status"] == "unplaced")
+        if reasons:
+            print("                        " + ", ".join(f"{reason} x{n}" for reason, n in reasons.items()))
+    if inferred_door_report:
+        print(f"  inferred entrances  : {len(inferred_door_report):,} with a reachable approach")
+    # The game saves every room's and building's state through one 10 MB
+    # buffer (tools/make_map_mod.py, META_BUDGET); said here as well as at
+    # install, before an hour of compiling a map whose saves will fail.
+    from tools.make_map_mod import (KNOX_COUNTY_META, META_BUDGET, META_BUILDING,
+                                    META_CELL, META_EMPTY_GRID_RESERVE, META_ROOM)
+    # A basement is saved as a lot of its own, with rooms of its own.
+    cellars = [r_[5] for r_ in results if r_ and not r_[3] and r_[5]]
+    meta = (META_ROOM * (total_rooms + sum(b["rooms"] for b in cellars))
+            + META_BUILDING * (len(rows) + len(cellars)) + META_EMPTY_GRID_RESERVE
+            + META_CELL * int(info["cells_x"]) * int(info["cells_y"])
+            + (0 if _placement.standalone(out_dir) else KNOX_COUNTY_META))
+    if meta > META_BUDGET:
+        print(f"  WARNING             : {meta / 1e6:.1f} MB of rooms and buildings for the "
+              f"game to save, past the {META_BUDGET / 1e6:.0f} MB it can; every save will "
+              f"fail to store them, even with the interiors thinned as far as they go. "
+              f"Generate a smaller area, or at a larger scale.")
     if gun_cache:
         print(f"guaranteed rifle      : {gun_cache['kind']} - "
               f"{gun_cache['name'] or gun_cache['building']}")
@@ -2364,7 +3637,9 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     print(f"wrote {csv_path}")
     n_park = sum(1 for z in zones if z.kind == "ParkingStall")
     n_town = sum(1 for z in zones if z.kind == "TownZone")
-    print(f"zones                 : {n_park} parking, {n_town} town")
+    n_forage = sum(1 for z in zones if z.kind in ("Forest", "DeepForest", "Vegitation", "Farm"))
+    n_nav = sum(1 for z in zones if z.kind == "Nav")
+    print(f"zones                 : {n_park} parking, {n_town} town, {n_forage} forage, {n_nav} nav")
     print(f"beer gardens          : {n_benches} benches at {len(beer_gardens)} pubs")
     print(f"petrol stations       : {n_pumps} pumps at {len(stations)} stations"
           f", {len(canopies)} canopies and {len(loose_fuel)} points")
@@ -2372,7 +3647,10 @@ def build(out_dir: str, seed: int | None = None, min_size: int | None = None,
     print(f"graves, army stores  : {prop_counts['graves']} graves, "
           f"{prop_counts['dumps']} stacks of stores")
     print(f"porch lights         : {len(porch_lights)} by front doors")
-    from .fences import WAYS_LAID
+    print(f"basements            : {basement_counts['house']} houses, "
+          f"{basement_counts['large']} large, {basement_counts['installation']} installations "
+          f"({sum(s is not None for s in specs) - sum(basement_counts.values())} without a stair spot)")
+    from .fences_uk import WAYS_LAID
     if WAYS_LAID:
         print("ways through (OSM)    : " + ", ".join(f"{k} {n}" for k, n in sorted(WAYS_LAID.items())))
         WAYS_LAID.clear()                                  # (the next map built in this process counts its own)

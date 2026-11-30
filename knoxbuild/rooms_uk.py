@@ -1434,10 +1434,11 @@ def solve_varied(house: House, programme: str, n: int = VARIETY, seconds: float 
 class LayoutCache:
     """Layouts by house_key, on disk as JSON. The key holds its programme's
     hash, so a change to the tables or the solver leaves the old entries
-    unused (`prune` drops them) and re-solves only what it touched."""
+    unused (`prune` drops them) and re-solves only what it touched.
+    KNOXMAP_ROOMS_CACHE: another folder (a test Build's private copy)."""
 
     def __init__(self, folder: str | None = None):
-        self.folder = folder or os.path.join(HERE, "..", "cache", "rooms_uk")
+        self.folder = folder or os.environ.get("KNOXMAP_ROOMS_CACHE") or os.path.join(HERE, "..", "cache", "rooms_uk")
         self.path = os.path.join(self.folder, "layouts.json")
         self.data = {}
         if os.path.exists(self.path):
@@ -1600,12 +1601,16 @@ def prewarm(jobs, cache: LayoutCache, processes: int = 2, seconds: float = 3.0,
 # ---- into Build ---------------------------------------------------------------
 
 def to_building(lay: Layout, seed: int = 0, profile=None, party: dict | None = None,
-                uses: list | None = None, converted: str | None = None, homes: bool = False):
+                uses: list | None = None, converted: str | None = None, homes: bool = False,
+                pub_kind: str | None = None, shop_unit: bool = True):
     """The layout as Build's own Building: its rooms, doors and windows as
     solved, then Build's furnishing and walkways, as designer.stack does for
     a hand-drawn plan. converted: a house's layout for an office, surgery or
     guest house (conversion), its rooms renamed by that class - only the
-    ground floor's when homes are over it."""
+    ground floor's when homes are over it. A pub's, chippy's or corner shop's
+    ground floor is fitted out by fitout_uk (a pub as its `pub_kind`, inn or
+    estate: export_regional.uk_pub_kinds) - in a split building only its shop's
+    unit (shop_unit: fitout_uk.is_shop_unit; the others' bars are lounges)."""
     import random
     from . import layout as L
     house = lay.house
@@ -1662,16 +1667,19 @@ def to_building(lay: Layout, seed: int = 0, profile=None, party: dict | None = N
     building = L.Building(width=house.width, height=house.height, storeys=storeys, profile=profile)
     for lvl, plan in enumerate(storeys):
         L._furnish(plan, random.Random(seed + 977 * lvl), lay.stairs, house.street)
-    if lay.programme.endswith("@pub"):
-        from . import pub_uk
-        for plan in storeys:
-            pub_uk.fit_bars(plan, house.street)     # the counter, the back bar, the tables
+    if lay.programme.endswith("@pub") or (shop and uses):
+        # the counter, the bar back, the tables; the range, the till; the gantry, the aisles
+        from . import fitout_uk
+        fitout_uk.fit_building(storeys[0], house.street, pub_kind,
+                               uses=uses if uses else [("bar", "barstorage")], shop_unit=shop_unit)
     if lay.stairs:
         for lvl in range(len(storeys) - 1):
             building.stairs.append(lay.stairs)
             L._clear_for_stairs(storeys[lvl], *lay.stairs)
             L._clear_for_stairs(storeys[lvl + 1], *lay.stairs)
     L._clear_the_way(building)
+    from . import interiors
+    interiors.one_wood(building, random.Random(f"{seed}:wood"))
     return building
 
 
@@ -2021,12 +2029,58 @@ def shop_programme(storeys: int, homes: int, cls: str = "retail") -> str | None:
     upper = storeys - 1
     if upper < 0 or upper > 3 or cls not in SHOPS["grounds"]:
         return None             # (a guest house not in a house: Build's)
-    if not homes:
+    if not homes or upper < 1:
+        # (one storey with homes counted in it - the White Horse's back range, its
+        # homes the whole pub's addresses: nowhere over it for them, the business's own)
         return f"{SHOP_ONLY}@{cls}"
-    if upper < 1:
-        return None
     base = "shop_house" if homes <= 1 else "shop_flats" if homes <= upper else "shop_flats2"
     return base if cls == "retail" else f"{base}@{cls}"
+
+
+def dwelling_of(info: dict, uses) -> str | None:
+    """shops.py's verdict on a building (its rooms record's "dwelling"), flats with a
+    pub in them taken as homes over the pub (a pub tagged on its outline, its homes
+    from the addresses: the Ivy House and the Railway Arms' back range, Alton)."""
+    from . import pub_uk
+    dwelling = (info or {}).get("dwelling")
+    if dwelling == "flats" and pub_uk.pub_use(uses):
+        return "shop_flats"
+    return dwelling
+
+
+ISLAND_MAX = 2      # squares: a storey's bits this small, cut off from the rest, are left out
+
+
+def _without_islands(mask: list) -> list:
+    """A storey's mask without the pieces of ISLAND_MAX squares or fewer that touch
+    the rest only at a corner or not at all (a square the squaring of a turned
+    outline left on its own: the Red Lion, Odiham, had no layout for one). Bigger
+    pieces stay (a storey in pieces is Build's)."""
+    h, w = len(mask), len(mask[0]) if mask else 0
+    seen, pieces = set(), []
+    for y in range(h):
+        for x in range(w):
+            if not mask[y][x] or (x, y) in seen:
+                continue
+            todo, piece = [(x, y)], []
+            seen.add((x, y))
+            while todo:
+                a, b = todo.pop()
+                piece.append((a, b))
+                for q in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if 0 <= q[0] < w and 0 <= q[1] < h and mask[q[1]][q[0]] and q not in seen:
+                        seen.add(q)
+                        todo.append(q)
+            pieces.append(piece)
+    if len(pieces) < 2:
+        return mask
+    biggest = max(len(p) for p in pieces)
+    out = [row[:] for row in mask]
+    for piece in pieces:
+        if len(piece) <= ISLAND_MAX < biggest:
+            for x, y in piece:
+                out[y][x] = False
+    return out
 
 
 def house_from_job(job: tuple, roof: dict | None = None):
@@ -2043,7 +2097,8 @@ def house_from_job(job: tuple, roof: dict | None = None):
     # a business with or without homes over it (shops.py's shop_flats, shop):
     # one use, or a pub (a building tagged as one is Build's "restaurant")
     use = shop_use_of(uses)
-    shop = (info.get("dwelling") in ("shop_flats", "shop") and kind in ("apartment", "shop", "restaurant")
+    dwelling = dwelling_of(info, uses)
+    shop = (dwelling in ("shop_flats", "shop") and kind in ("apartment", "shop", "restaurant")
             and not hotel and use is not None)
     # a block of flats: shops.py's flats, no shop under it (a lift block, 5+ storeys, is Build's)
     block = info.get("dwelling") == "flats" and kind == "apartment" and not uses and not hotel
@@ -2058,7 +2113,7 @@ def house_from_job(job: tuple, roof: dict | None = None):
                  for lm in roof["level_masks"]]
     else:
         masks = [[row[:] for row in base] for _ in range(max(1, levels))]
-    masks = [mk for mk in masks if any(any(r) for r in mk)]
+    masks = [_without_islands(mk) for mk in masks if any(any(r) for r in mk)]
     if not masks or len(masks) > 4:
         return None
     # Build's party edges (x, y, "N"|"W") as the square sides behind them
@@ -2087,13 +2142,22 @@ def house_from_job(job: tuple, roof: dict | None = None):
             or programme_by_area(len(masks), ground, style.get("name", ""))
     elif shop:
         # shops.py's "shop" has no homes; "shop_flats" at least one
-        homes = (info.get("homes") or 1) if info.get("dwelling") == "shop_flats" else 0
+        homes = (info.get("homes") or 1) if dwelling == "shop_flats" else 0
         prog = shop_programme(len(masks), homes, use_class(use))
     else:
         prog = choose_programme(info.get("look", ""), len(masks), ground, style.get("name", ""))
     if prog is None:
         return None
     return house, prog, info.get("osm_id") or label
+
+
+def fallbacks(house: House, programme: str) -> list:
+    """The programmes tried on a house, its own first (rules.fallbacks, by storeys): a house its own
+    does not fit takes one that does, before Build's layout. A business or flats keep their own."""
+    if programme not in PROGRAMMES or programme.startswith(("shop_", "flat")):
+        return [programme]
+    more = RULES["fallbacks"].get(str(len(house.masks)), [])
+    return [programme] + [p for p in more if p != programme]
 
 
 # ---- Build's hook (on unless KNOXMAP_UK_ROOMS=0) --------------------------------
@@ -2144,9 +2208,14 @@ def prepare(jobs: list, processes: int | None = None) -> dict | None:
             todo.append((got[0], got[1]))
     cache = LayoutCache()
     dropped = cache.prune()
-    processes = processes or max(1, (os.cpu_count() or 4) // 4)
-    got = prewarm(todo, cache, processes=processes, workers=4,
-                  progress=lambda i, n, t: print(f"  rooms_uk: {i}/{n} footprints solved, {t:.0f}s", flush=True))
+    processes = processes or int(os.environ.get("KNOXMAP_ROOMS_PROCESSES") or 0) or max(1, (os.cpu_count() or 4) // 4)
+    got, left = {}, [(h, fallbacks(h, p)) for h, p in todo]
+    for k in range(max((len(ps) for _h, ps in left), default=0)):       # the houses nothing fits yet, by their next
+        left = [(h, ps) for h, ps in left if len(ps) > k and not any(cache.options(h, p) for p in ps[:k])]
+        new = prewarm([(h, ps[k]) for h, ps in left], cache, processes=processes, workers=4,
+                      progress=lambda i, n, t: print(f"  rooms_uk: {i}/{n} footprints solved, {t:.0f}s", flush=True))
+        got = {key: round(got.get(key, 0) + v, 1) for key, v in new.items() if key != "jobs"}
+        got["jobs"] = len(todo)
     os.environ[PREPARED] = "1"      # Build's workers: the cache only (PREPARED)
     got["houses"] = len(todo)
     got["stale_dropped"] = dropped
@@ -2164,14 +2233,20 @@ def plan_for_job(job: tuple, roof: dict | None = None):
     house, prog, bid = got
     if _CACHE is None:
         _CACHE = LayoutCache()
-    lay = layout_for(house, prog, bid, _CACHE, solve_missing=not os.environ.get(PREPARED))
-    if lay is None:
+    for p in fallbacks(house, prog):
+        lay = layout_for(house, p, bid, _CACHE, solve_missing=not os.environ.get(PREPARED))
+        if lay is not None:
+            break
+    else:
         return None
     seed, profile, party, uses = job[4], job[16], job[20], job[13]
     info = (job[8] or {}).get("uk_rooms") or {}
-    converted = conversion(info, shop_use_of(uses)) if info.get("dwelling") in ("shop", "shop_flats") else None
+    dwelling = dwelling_of(info, uses)
+    converted = conversion(info, shop_use_of(uses)) if dwelling in ("shop", "shop_flats") else None
     return to_building(lay, seed=seed, profile=profile, party=party or {}, uses=uses,
-                       converted=converted, homes=info.get("dwelling") == "shop_flats")
+                       converted=converted, homes=dwelling == "shop_flats",
+                       pub_kind=(job[8] or {}).get("pub_kind"),
+                       shop_unit=(job[8] or {}).get("fitout_shop_unit", True))
 
 
 def dump_job(path: str, job: tuple, roof: dict | None = None) -> None:

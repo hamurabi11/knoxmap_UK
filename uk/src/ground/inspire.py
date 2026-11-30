@@ -65,7 +65,15 @@ def _safe_area(a, b):
     try:
         return a.intersection(b).area
     except shapely.errors.GEOSException:
+        pass
+    try:
         return a.buffer(0).intersection(b.buffer(0)).area
+    except shapely.errors.GEOSException:
+        pass
+    try:                                     # snapped to 1 cm: GEOS's sturdier overlay (Odiham_cut, 2026-11-02:
+        return shapely.intersection(a.buffer(0), b.buffer(0), grid_size=0.01).area    # "Ring edge missing")
+    except shapely.errors.GEOSException:
+        return 0.0                           # one bad title is not worth the map
 
 
 def faces_to(faces, polys):

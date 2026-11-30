@@ -5,8 +5,9 @@ from flask import Blueprint, jsonify, request
 
 from generator import edits as mapedits
 from generator import osm, sketch
+from knoxbuild import why
 
-from web.common import _json_body, _map_dir, failed
+from web.common import CACHE_DIR, _json_body, _map_dir, failed
 from web.mapfiles import (_load_design, _load_edits, _load_settings,
                           _load_sketch, _map_summary, _osm_cache_for,
                           _save_design, _save_edits, _save_sketch)
@@ -47,6 +48,7 @@ def api_features(name: str):
                                  "more, or it was made by a version whose "
                                  "filters have changed. Generate it again and "
                                  "its features can be edited."}), 404
+    features = osm.proposed_roads(features, settings.include_proposed_roads)
     # Only what is being looked at, which is what keeps a town editable.
     view = None
     try:
@@ -59,6 +61,25 @@ def api_features(name: str):
     return jsonify(out)
 
 
+@bp.route("/api/why/<name>")
+def api_why(name: str):
+    """Why one footprint did not become a building, for the clicked building.
+
+    The build already writes a row per footprint it left out; this is that
+    row, in words, so that the answer is a click rather than a csv and a
+    command line (tools/why_no_building.py does the same for a whole area).
+    """
+    map_dir = _map_dir(name)
+    if map_dir is None:
+        return jsonify({"error": "Bad map name."}), 400
+    osm_id = (request.args.get("osm") or "").strip()
+    if not osm_id:
+        # No building named: how the whole map went, which is what the window
+        # shows under the Buildings step when a built map is opened again.
+        return jsonify(why.summary(str(map_dir)))
+    return jsonify(why.for_id(str(map_dir), osm_id))
+
+
 @bp.route("/api/edits/<name>", methods=["GET", "POST"])
 def api_edits(name: str):
     map_dir = _map_dir(name)
@@ -67,7 +88,10 @@ def api_edits(name: str):
     if request.method == "GET":
         return jsonify(_load_edits(map_dir))
     changes = mapedits.clean(_json_body())
-    _save_edits(map_dir, changes)
+    try:
+        _save_edits(map_dir, changes)
+    except OSError as exc:
+        return failed(f"The map edits could not be saved: {exc}", 500, exc)
     return jsonify({"changes": mapedits.count(changes), **changes})
 
 
@@ -78,9 +102,10 @@ def api_sketch_palette():
     The page builds its palette from this rather than holding a second copy of
     the tags: a tag that is wrong here draws a shape that is missing from the
     finished map, and one list cannot disagree with itself."""
-    return jsonify({"palette": sketch.palette(),
+    pal = sketch.palette()
+    return jsonify({"palette": pal,
                     "categories": {e["id"]: sketch.category_of(e["id"])
-                                   for e in sketch.palette()}})
+                                   for e in pal}})
 
 
 @bp.route("/api/design/<name>", methods=["GET", "POST"])
@@ -103,7 +128,10 @@ def api_design(name: str):
     design = _json_body()
     if not isinstance(design, dict):
         return jsonify({"error": "Expected a sheet."}), 400
-    _save_design(map_dir, design)
+    try:
+        _save_design(map_dir, design)
+    except OSError as exc:
+        return failed(f"The drawing could not be saved: {exc}", 500, exc)
     south, west, north, east = sketch.design_bbox(design)
     made = sketch.features(sketch.design_to_drawn(design))
     drawn = design.get("features")
@@ -189,7 +217,7 @@ def api_board_place_beside():
         return jsonify({"error": str(exc)}), 400
     except OSError as exc:
         return failed(f"The map could not be placed: {exc}", 500, exc)
-    out = P.layout(str(mine), mine.name)
+    out = P.layout(str(mine), mine.name, str(CACHE_DIR))
     out["moved"] = done
     out["beside"] = theirs.name
     return jsonify(out)
@@ -241,7 +269,10 @@ def api_sketch(name: str):
     drawn = _json_body()
     if not isinstance(drawn, dict):
         return jsonify({"error": "Expected a GeoJSON FeatureCollection."}), 400
-    _save_sketch(map_dir, drawn)
+    try:
+        _save_sketch(map_dir, drawn)
+    except OSError as exc:
+        return failed(f"The drawing could not be saved: {exc}", 500, exc)
     made = sketch.features(drawn)
     sent = drawn.get("features")
     return jsonify({"saved": len(sent) if isinstance(sent, (list, tuple)) else 0,

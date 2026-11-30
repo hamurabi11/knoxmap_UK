@@ -9,6 +9,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+# These tests are about the Overpass route; the default would take the extract.
+os.environ["KNOXMAP_OSM_SOURCE"] = "overpass"
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests  # noqa: E402
@@ -41,18 +44,22 @@ class Order(Base):
                          osm.ANSWERING_ENDPOINTS)
         self.assertEqual(order[len(osm.ANSWERING_ENDPOINTS):], BLANK)
 
-    def test_resting_is_asked_last_not_dropped(self):
+    # A resting server used to be asked last, "not dropped", on the grounds that
+    # a rest is a guess. One operator counted 22,515 requests in a day, 14,608 of
+    # them 504s, from exactly that. A resting server is not asked; the download
+    # waits and tries again (fetch_features_tiled) when the rest is over.
+    def test_resting_is_not_asked(self):
         osm._note_down(A)
         order = osm._endpoint_order(0)
-        self.assertIn(A, order)
-        self.assertLess(order.index(B), order.index(A))
+        self.assertNotIn(A, order)
+        self.assertIn(B, order)
 
-    def test_all_resting_still_asks_every_one(self):
+    def test_all_resting_asks_none(self):
         for e in osm.ANSWERING_ENDPOINTS:
             osm._note_down(e)
         order = osm._endpoint_order(0)
         for e in osm.ANSWERING_ENDPOINTS:
-            self.assertIn(e, order)
+            self.assertNotIn(e, order)
 
     def test_rotation_spreads_tiles(self):
         firsts = {osm._endpoint_order(i)[0] for i in range(len(osm.ANSWERING_ENDPOINTS))}
@@ -131,6 +138,30 @@ class TileCache(Base):
                 got = osm.fetch_features_tiled(*BOX, max_tile_km2=100)
             self.assertEqual([f.osm_id for f in got], [3])
 
+    def _expired(self, box):
+        osm._tile_cache_put(box, [feat(5)])
+        old = osm.time.time() - osm.TILE_CACHE_MAX_AGE_S - 10
+        os.utime(osm._tile_cache_file(box), (old, old))
+
+    def test_old_tile_is_used_when_every_server_is_down(self):
+        with tempfile.TemporaryDirectory() as d,                 mock.patch.object(osm, "TILE_CACHE_DIR", d),                 mock.patch.object(osm, "check_endpoints", lambda *a: None),                 mock.patch.object(osm, "_retry_pause", lambda a: 0),                 mock.patch.object(osm, "_local_features", lambda *a: []),                 mock.patch.object(osm, "_ask", side_effect=requests.ConnectionError("down")):
+            self._expired(BOX)
+            osm.STALE_TILES_USED.clear()
+            notes = []
+            got = osm.fetch_features_tiled(*BOX, max_tile_km2=100,
+                                           progress=lambda *a: notes.append(a[-1] if len(a) > 2 else ""))
+            self.assertEqual([f.osm_id for f in got], [5])
+            self.assertEqual(osm.STALE_TILES_USED, [1])
+            self.assertTrue(any("earlier download" in n for n in notes))
+
+    def test_a_map_with_a_missing_tile_is_not_patched_up_from_old_ones(self):
+        # Four tiles, only one of them kept: a hole would come out as empty ground.
+        with tempfile.TemporaryDirectory() as d,                 mock.patch.object(osm, "TILE_CACHE_DIR", d),                 mock.patch.object(osm, "check_endpoints", lambda *a: None),                 mock.patch.object(osm, "_retry_pause", lambda a: 0),                 mock.patch.object(osm, "_local_features", lambda *a: []),                 mock.patch.object(osm, "_ask", side_effect=requests.ConnectionError("down")):
+            d_lat, d_lon = (37.01 - 37.0) / 2, (-82.99 + 83.0) / 2
+            self._expired((37.0, -83.0, 37.0 + d_lat, -83.0 + d_lon))  # one of the four
+            with self.assertRaises(osm.OverpassError):
+                osm.fetch_features_tiled(37.0, -83.0, 37.01, -82.99, max_tile_km2=0.3)
+
 
 class Explain(unittest.TestCase):
     def test_busy_message_is_plain(self):
@@ -150,8 +181,16 @@ class QueryFilters(unittest.TestCase):
     def test_fetches_entrance_nodes(self):
         self.assertIn('node["entrance"]', osm.OVERPASS_FILTERS)
         self.assertIn('node["entrance"]', osm._build_query(*BOX))
+
+    def test_fetches_shops_mapped_as_points_or_areas(self):
+        self.assertIn('nwr["shop"]', osm.OVERPASS_FILTERS)
+        self.assertIn('nwr["shop"]', osm._build_query(*BOX))
         # 14: gate nodes, so a fence has a way through it.
-        self.assertEqual(osm.FILTERS_VERSION, 14)
+        # 15: address interpolation lines, so their ends are not houses.
+        # 16: entrance nodes, for the door a building is entered by.
+        # 17: silos and grain elevators, and transmission towers.
+        # 18: shops mapped as areas, for ground-floor planning.
+        self.assertEqual(osm.FILTERS_VERSION, 18)
 
     def test_fetches_the_gates_on_a_fence(self):
         # A fence is drawn as one line with the gate as a node on it, so

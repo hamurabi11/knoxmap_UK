@@ -1,0 +1,508 @@
+{
+  "_doc": "PLAN P: English back gardens of the early 1990s. 'zones': what a garden can hold, its rectangle sizes [w, h] (either way round) and where it goes ('at'). 'types': each type's zones as [fewest, most, weight] and its ground. 'choose': the first rule a home matches gives the weights its type is drawn from (seeded per home). Sizes in squares (about a metre). P4a: the rotary airer 1 x 1, prop washing lines, coal bunkers and rabbit hutches with their runs in; trampoline and outside WC wait for their art. A type's 'area' [fewest, most squares]: a garden outside it never draws that type. 'sunny_open': sunny and clear of every fence and the house (a greenhouse is a building of its own: its walls on a fence's line would meet the fence). A zone's 'eras': only a house of those has it. A zone's 'share': of the homes whose type may have it (and need not), the share offered it at all (seeded per home and zone). 'beds' (squares deep, 0 none) and 'beds_share' (of the type's homes): a band round the inside of the fences, planted in runs; zones 'at' \"bed\" stand in it (garden_layout._bed_items; with no beds they go against a fence). 'spine': a path down the garden as well as to its zones (user 2026-11-12: beds round the perimeter, a lawn, a patio, paths, little areas connected).",
+  "zones": {
+    "patio": {
+      "sizes": [[3, 2],
+        [4, 2],
+        [4, 3],
+        [5, 3],
+        [6, 3],
+        [6, 4]
+      ],
+      "at": "door"
+    },
+    "yard": {
+      "sizes": [[3, 3],
+        [4, 3],
+        [4, 4],
+        [5, 4],
+        [6, 4],
+        [6, 5],
+        [7, 5],
+        [8, 6]
+      ],
+      "at": "door"
+    },
+    "shed": {
+      "sizes": [[2, 3]
+      ],
+      "at": "far_fence"
+    },
+    "greenhouse": {
+      "sizes": [[2, 3],
+        [3, 4]
+      ],
+      "at": "sunny_open"
+    },
+    "veg": {
+      "sizes": [[3, 4],
+        [4, 4],
+        [4, 5],
+        [5, 5],
+        [5, 6],
+        [6, 6],
+        [6, 8]
+      ],
+      "at": "sunny"
+    },
+    "cold_frame": {
+      "sizes": [[2, 1]
+      ],
+      "at": "sunny_fence"
+    },
+    "compost": {
+      "sizes": [[1, 1],
+        [2, 1]
+      ],
+      "at": "far_corner"
+    },
+    "water_butt": {
+      "sizes": [[1, 1]
+      ],
+      "at": "house_wall"
+    },
+    "pond": {
+      "sizes": [[2, 2],
+        [3, 2],
+        [3, 3]
+      ],
+      "at": "open"
+    },
+    "rockery": {
+      "sizes": [[2, 2],
+        [3, 2]
+      ],
+      "at": "fence"
+    },
+    "play": {
+      "sizes": [[2, 3],
+        [3, 3]
+      ],
+      "at": "open"
+    },
+    "sandpit": {
+      "sizes": [[2, 2]
+      ],
+      "at": "open"
+    },
+    "airer": {
+      "sizes": [[1, 1]
+      ],
+      "at": "open"
+    },
+    "prop_line": {
+      "sizes": [[3, 1],
+        [4, 1],
+        [5, 1]
+      ],
+      "at": "open"
+    },
+    "hutch": {
+      "sizes": [[2, 2]
+      ],
+      "at": "fence",
+      "share": 0.15
+    },
+    "bins": {
+      "sizes": [[2, 1]
+      ],
+      "at": "house_wall"
+    },
+    "coal_bunker": {
+      "sizes": [[2, 1]
+      ],
+      "at": "house_wall",
+      "share": 0.5
+    },
+    "outside_wc": {
+      "sizes": [[1, 2]
+      ],
+      "at": "house_wall",
+      "share": 0.5,
+      "eras": ["victorian", "edwardian", "georgian", "old"],
+      "_note": "laid by dress.py inside the terraced yard (a zone of its own lost to the yard, which takes the wall)"
+    },
+    "bench": {
+      "sizes": [[2, 1]
+      ],
+      "at": "fence"
+    },
+    "bird_table": {
+      "sizes": [[1, 1]
+      ],
+      "at": "bed"
+    },
+    "gnomes": {
+      "sizes": [[1, 1]
+      ],
+      "at": "bed"
+    },
+    "conifers": {
+      "sizes": [[1, 1]
+      ],
+      "at": "bed"
+    },
+    "pampas": {
+      "sizes": [[1, 1]
+      ],
+      "at": "bed"
+    },
+    "fruit_tree": {
+      "sizes": [[1, 1]
+      ],
+      "at": "bed"
+    },
+    "junk": {
+      "sizes": [[1, 1],
+        [2, 1]
+      ],
+      "at": "fence"
+    },
+    "trampoline": {
+      "sizes": [[3, 3]
+      ],
+      "at": "open"
+    },
+    "drying_posts": {
+      "_note": "flats2: a drying line on galvanised T-posts, three lines (fixtures_flats_yard_uk_01)",
+      "sizes": [[4, 1],
+        [5, 1],
+        [6, 1],
+        [7, 1]
+      ],
+      "at": "open"
+    },
+    "bin_store": {
+      "_note": "flats2: a block's brick bin store, a bay a square, its doors away from the fence",
+      "sizes": [[3, 1],
+        [4, 1]
+      ],
+      "at": "fence"
+    },
+    "eurobins": {
+      "_note": "flats2: a row of 1100 litre Eurobins against the block's wall",
+      "sizes": [[2, 1],
+        [3, 1]
+      ],
+      "at": "house_wall"
+    }
+  },
+  "types": {
+    "terrace_yard": {
+      "ground": "flags",
+      "beds": 0,
+      "path": false,
+      "zones": {
+        "yard": [1, 1, 8],
+        "bins": [0, 1, 6],
+        "prop_line": [0, 1, 4],
+        "airer": [0, 1, 1],
+        "coal_bunker": [0, 1, 5],
+        "water_butt": [0, 1, 2],
+        "junk": [0, 2, 1]
+      },
+      "area": [0, 160]
+    },
+    "family": {
+      "ground": "lawn",
+      "beds": 1,
+      "beds_share": 0.6,
+      "path": true,
+      "zones": {
+        "patio": [1, 1, 8],
+        "shed": [0, 1, 7],
+        "airer": [0, 1, 6],
+        "play": [0, 1, 5],
+        "sandpit": [0, 1, 2],
+        "veg": [0, 1, 2],
+        "bins": [0, 1, 3],
+        "compost": [0, 1, 2],
+        "water_butt": [0, 1, 1],
+        "bird_table": [0, 1, 1],
+        "hutch": [0, 1, 3]
+      },
+      "area": [40, 1000000]
+    },
+    "veg_grower": {
+      "ground": "lawn",
+      "beds": 1,
+      "beds_share": 0.3,
+      "path": true,
+      "zones": {
+        "patio": [0, 1, 4],
+        "veg": [1, 3, 9],
+        "greenhouse": [0, 1, 7],
+        "shed": [0, 1, 6],
+        "compost": [1, 2, 5],
+        "water_butt": [0, 2, 4],
+        "cold_frame": [0, 2, 4],
+        "prop_line": [0, 1, 3]
+      },
+      "area": [60, 1000000]
+    },
+    "cottage": {
+      "ground": "lawn",
+      "beds": 2,
+      "beds_share": 0.9,
+      "spine": true,
+      "path": true,
+      "zones": {
+        "patio": [0, 1, 3],
+        "fruit_tree": [0, 3, 6],
+        "bench": [0, 1, 5],
+        "veg": [0, 1, 4],
+        "water_butt": [0, 1, 3],
+        "shed": [0, 1, 3],
+        "bird_table": [0, 1, 2],
+        "compost": [0, 1, 2],
+        "prop_line": [0, 1, 3],
+        "hutch": [0, 1, 2],
+        "coal_bunker": [0, 1, 2]
+      },
+      "area": [60, 1000000]
+    },
+    "ornamental": {
+      "ground": "lawn",
+      "beds": 2,
+      "beds_share": 1.0,
+      "spine": true,
+      "path": true,
+      "zones": {
+        "patio": [1, 1, 7],
+        "pond": [0, 1, 8],
+        "rockery": [0, 2, 7],
+        "conifers": [0, 4, 5],
+        "gnomes": [0, 3, 4],
+        "pampas": [0, 1, 4],
+        "bird_table": [0, 1, 3],
+        "shed": [0, 1, 3],
+        "airer": [0, 1, 2]
+      },
+      "area": [60, 1000000]
+    },
+    "new_build": {
+      "ground": "lawn",
+      "beds": 1,
+      "beds_share": 0.3,
+      "path": false,
+      "zones": {
+        "patio": [1, 1, 8],
+        "airer": [0, 1, 7],
+        "shed": [0, 1, 6],
+        "conifers": [0, 2, 3],
+        "bins": [0, 1, 3],
+        "hutch": [0, 1, 2]
+      },
+      "area": [0, 400]
+    },
+    "low_maint": {
+      "ground": "gravel",
+      "beds": 1,
+      "beds_share": 0.8,
+      "path": false,
+      "zones": {
+        "patio": [1, 1, 8],
+        "bench": [0, 1, 5],
+        "bird_table": [0, 1, 4],
+        "conifers": [0, 3, 3],
+        "water_butt": [0, 1, 2],
+        "bins": [0, 1, 2],
+        "airer": [0, 1, 3]
+      },
+      "area": [0, 220]
+    },
+    "neglected": {
+      "ground": "long_grass",
+      "beds": 0,
+      "path": false,
+      "zones": {
+        "shed": [0, 1, 4],
+        "junk": [1, 5, 6],
+        "bins": [0, 1, 3],
+        "prop_line": [0, 1, 1],
+        "coal_bunker": [0, 1, 2]
+      },
+      "area": [0, 1000000]
+    },
+    "large": {
+      "ground": "lawn",
+      "beds": 2,
+      "beds_share": 0.8,
+      "spine": true,
+      "path": true,
+      "zones": {
+        "patio": [1, 1, 8],
+        "fruit_tree": [2, 6, 6],
+        "veg": [0, 2, 6],
+        "greenhouse": [0, 1, 5],
+        "shed": [1, 2, 5],
+        "pond": [0, 1, 4],
+        "bench": [0, 2, 3],
+        "compost": [0, 2, 3],
+        "play": [0, 1, 2],
+        "prop_line": [0, 1, 2],
+        "hutch": [0, 1, 2]
+      },
+      "area": [500, 1000000]
+    },
+    "drying_green": {
+      "_note": "flats2: a council block's drying green (Build's rows `green`, the style's flats green)",
+      "ground": "lawn",
+      "beds": 0,
+      "path": true,
+      "zones": {
+        "drying_posts": [1, 3, 8],
+        "airer": [0, 2, 3],
+        "bin_store": [0, 1, 6],
+        "eurobins": [0, 1, 5],
+        "bench": [0, 1, 1]
+      },
+      "area": [24, 1000000]
+    },
+    "communal_green_80s": {
+      "_note": "walkbal: a 1980s block's communal green: the brick bin store, as the council blocks have, and Eurobins (user 2026-11-17)",
+      "ground": "lawn",
+      "beds": 1,
+      "beds_share": 0.5,
+      "path": true,
+      "zones": {
+        "bin_store": [1, 1, 6],
+        "eurobins": [1, 1, 5],
+        "bench": [0, 2, 4],
+        "airer": [0, 1, 2],
+        "conifers": [0, 3, 3]
+      },
+      "area": [24, 1000000]
+    },
+    "communal_green": {
+      "_note": "flats2: a private or mansion block's communal garden",
+      "ground": "lawn",
+      "beds": 1,
+      "beds_share": 0.5,
+      "path": true,
+      "zones": {
+        "bin_store": [0, 1, 6],
+        "bench": [0, 2, 4],
+        "airer": [0, 1, 2],
+        "conifers": [0, 3, 3],
+        "bird_table": [0, 1, 1]
+      },
+      "area": [24, 1000000]
+    }
+  },
+  "choose": [
+    {
+      "area_min": 900,
+      "weights": {
+        "large": 55,
+        "family": 15,
+        "veg_grower": 15,
+        "cottage": 15
+      }
+    },
+    {
+      "area_max": 50,
+      "weights": {
+        "terrace_yard": 55,
+        "low_maint": 25,
+        "neglected": 10,
+        "new_build": 10
+      }
+    },
+    {
+      "era": [
+        "victorian",
+        "edwardian",
+        "old",
+        "georgian"
+      ],
+      "form": [
+        "terrace"
+      ],
+      "weights": {
+        "terrace_yard": 55,
+        "family": 10,
+        "veg_grower": 10,
+        "cottage": 10,
+        "low_maint": 10,
+        "neglected": 5
+      }
+    },
+    {
+      "era": [
+        "victorian",
+        "edwardian",
+        "old",
+        "georgian"
+      ],
+      "weights": {
+        "cottage": 40,
+        "family": 20,
+        "veg_grower": 15,
+        "large": 10,
+        "ornamental": 10,
+        "neglected": 5
+      }
+    },
+    {
+      "era": [
+        "interwar",
+        "postwar"
+      ],
+      "weights": {
+        "family": 40,
+        "veg_grower": 25,
+        "ornamental": 12,
+        "low_maint": 13,
+        "neglected": 5,
+        "cottage": 5
+      }
+    },
+    {
+      "era": [
+        "1960s",
+        "1970s"
+      ],
+      "weights": {
+        "family": 40,
+        "ornamental": 25,
+        "veg_grower": 10,
+        "low_maint": 15,
+        "neglected": 5,
+        "new_build": 5
+      }
+    },
+    {
+      "era": [
+        "1980s",
+        "1990s"
+      ],
+      "weights": {
+        "new_build": 45,
+        "family": 30,
+        "ornamental": 15,
+        "low_maint": 10
+      }
+    },
+    {
+      "weights": {
+        "family": 45,
+        "ornamental": 15,
+        "veg_grower": 15,
+        "low_maint": 15,
+        "neglected": 10
+      }
+    }
+  ],
+  "solver": {
+    "seconds": 1.0,
+    "workers": 4,
+    "max_side": 30
+  },
+  "weights": {
+    "far": 2,
+    "sun": 3,
+    "open": 2,
+    "per_square": 0.1
+  }
+}

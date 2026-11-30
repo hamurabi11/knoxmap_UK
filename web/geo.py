@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import threading
 import time
-import urllib.parse
 
 from flask import Blueprint, jsonify, request, send_file
 
@@ -203,32 +204,233 @@ def api_overpass():
     import knoxpaths
 
     if request.method == "POST":
-        raw = _json_body().get("endpoints")
-        if raw is None or raw == "":
-            raw = []
-        if isinstance(raw, str):
-            raw = re.split(r"[\s,;]+", raw)
-        if not isinstance(raw, list):
-            return jsonify({"error": "Give the servers as a list of addresses."}), 400
-        urls = []
-        for item in raw:
-            url = str(item).strip()
-            if not url:
-                continue
-            parsed = urllib.parse.urlparse(url)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                return jsonify({"error": f"\"{url}\" is not an http(s) address."}), 400
-            if url not in urls:
-                urls.append(url)
-        if len(urls) > 8:
-            return jsonify({"error": "At most 8 servers."}), 400
-        knoxpaths.update_config({"overpass_endpoints": urls})
-        osm.set_endpoints(urls)
-        log.info("overpass servers: %s", urls or "the public ones")
+        body = _json_body()
+        if "osm_source" in body:
+            src = str(body["osm_source"]).strip().lower()
+            if src in ("auto", "overpass", "extract"):
+                knoxpaths.update_config({"osm_source": src})
+                log.info("osm source set to %s", src)
+
+        if "pbf_file" in body:
+            import os as _os
+            picked = str(body.get("pbf_file") or "").strip()
+            if picked:
+                picked = _os.path.abspath(_os.path.expanduser(picked))
+                if not _os.path.isfile(picked):
+                    return jsonify({"error": f"There is no file at {picked}."}), 400
+            knoxpaths.update_config({"pbf_file": picked})
+            log.info("osm extract picked: %s", picked or "none (by area)")
+
+        if "endpoints" in body:
+            raw = body.get("endpoints")
+            if raw is None or raw == "":
+                raw = []
+            if isinstance(raw, str):
+                raw = re.split(r"[\s,;]+", raw)
+            if not isinstance(raw, list):
+                return jsonify({"error": "Give the servers as a list of addresses."}), 400
+            try:
+                urls = osm.normalise_endpoints(raw)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            if len(urls) > 8:
+                return jsonify({"error": "At most 8 servers."}), 400
+            knoxpaths.update_config({"overpass_endpoints": urls})
+            osm.set_endpoints(urls)
+            log.info("overpass servers: %s", urls or "the public ones")
     try:
-        configured = knoxpaths.load_config().get("overpass_endpoints")
+        cfg = knoxpaths.load_config()
+        configured = cfg.get("overpass_endpoints")
+        current_source = cfg.get("osm_source") or "auto"
     except Exception:  # noqa: BLE001
         configured = None
+        current_source = "auto"
     return jsonify({"endpoints": [str(u) for u in configured] if isinstance(configured, list) else [],
                     "using": list(osm.OVERPASS_ENDPOINTS),
-                    "public": list(osm._DEFAULT_ENDPOINTS)})
+                    "public": list(osm._DEFAULT_ENDPOINTS),
+                    "osm_source": current_source if current_source in ("auto", "overpass", "extract") else "auto",
+                    "pbf_file": str(cfg.get("pbf_file") or "")})
+
+
+@bp.route("/api/overpass/status")
+def api_overpass_status():
+    """Whether each server in use answers right now, and how fast. One tiny
+    query per server, asked together, so this costs a few seconds in all.
+    "resting" is what the downloads themselves currently think of it."""
+    from concurrent import futures
+
+    def one(endpoint: str) -> dict:
+        t0 = time.time()
+        ok = osm._probe(endpoint, 40.0, -74.0)
+        return {"url": endpoint, "host": endpoint.split("/")[2], "ok": ok,
+                "seconds": round(time.time() - t0, 1),
+                "resting": osm._is_cooling(endpoint),
+                "regional": any(h in endpoint for h in osm.BLANK_ONLY_HOSTS)}
+
+    endpoints = list(osm.OVERPASS_ENDPOINTS)
+    with futures.ThreadPoolExecutor(max_workers=max(1, len(endpoints))) as pool:
+        return jsonify({"servers": list(pool.map(one, endpoints))})
+
+
+# ---- a server of your own, in Docker ---------------------------------------------
+#
+# docs/SELF_HOSTING_OVERPASS.md by hand, as buttons. KnoxMap only starts and
+# stops one container of its own name; the extract has to come from Geofabrik.
+LOCAL_NAME = "knoxmap-overpass"
+LOCAL_PORT = 12345
+LOCAL_URL = f"http://localhost:{LOCAL_PORT}/api/interpreter"
+LOCAL_EXTRACT = re.compile(r"^https://download\.geofabrik\.de/[A-Za-z0-9._/-]+\.osm\.pbf$")
+# The image saves every download as planet.osm.bz2 before running this hook.
+LOCAL_PBF_PREPROCESS = (
+    "mv /db/planet.osm.bz2 /db/planet.osm.pbf && "
+    "osmium cat /db/planet.osm.pbf -o /db/planet.osm.bz2 && "
+    "rm /db/planet.osm.pbf"
+)
+
+
+def _docker(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], capture_output=True, text=True,
+                          timeout=timeout, errors="replace")
+
+
+def _local_state() -> dict:
+    """Docker present or not, and what the container is doing."""
+    import requests
+
+    if not shutil.which("docker"):
+        return {"docker": False, "state": "none", "url": LOCAL_URL}
+    try:
+        ps = _docker("ps", "-a", "--filter", f"name=^{LOCAL_NAME}$",
+                     "--format", "{{.State}}")
+    except (OSError, subprocess.SubprocessError):
+        return {"docker": False, "state": "none", "url": LOCAL_URL}
+    if ps.returncode != 0:
+        return {"docker": False, "state": "none", "url": LOCAL_URL,
+                "error": (ps.stderr or "").strip()[-300:]}
+    running = ps.stdout.strip()
+    if not running:
+        return {"docker": True, "state": "none", "url": LOCAL_URL}
+    out = {"docker": True, "url": LOCAL_URL,
+           "state": "stopped" if running != "running" else "loading"}
+    if running == "running":
+        try:
+            ready = requests.get(f"http://localhost:{LOCAL_PORT}/api/status", timeout=3).ok
+        except requests.RequestException:
+            ready = False
+        out["state"] = "ready" if ready else "loading"
+        if not ready:
+            try:
+                tail = _docker("logs", "--tail", "1", LOCAL_NAME).stdout
+                tail = tail or _docker("logs", "--tail", "1", LOCAL_NAME).stderr
+                out["log"] = (tail or "").strip()[-200:]
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return out
+
+
+@bp.route("/api/local-overpass", methods=["GET", "POST"])
+def api_local_overpass():
+    """Run, stop, remove or start using a local Overpass server in Docker."""
+    import knoxpaths
+
+    if request.method == "GET":
+        return jsonify(_local_state())
+    body = _json_body()
+    action = str(body.get("action") or "")
+    state = _local_state()
+    if action in ("start", "stop", "remove") and not state["docker"]:
+        return jsonify({"error": "Docker is not installed or not running. Install Docker "
+                                 "Desktop, start it, and try again."}), 400
+    try:
+        if action == "start":
+            if state["state"] == "none":
+                extract = str(body.get("extract") or "").strip()
+                if not LOCAL_EXTRACT.fullmatch(extract):
+                    return jsonify({"error": "Give a Geofabrik extract ending in .osm.pbf, "
+                                             "e.g. https://download.geofabrik.de/north-america/"
+                                             "us/tennessee-latest.osm.pbf"}), 400
+                r = _docker("run", "-d", "--name", LOCAL_NAME,
+                            "-p", f"127.0.0.1:{LOCAL_PORT}:80", "-v", "knoxmap_overpass_db:/db",
+                            "-e", "OVERPASS_MODE=init", "-e", f"OVERPASS_PLANET_URL={extract}",
+                            "-e", "OVERPASS_RULES_LOAD=10",
+                            "-e", f"OVERPASS_PLANET_PREPROCESS={LOCAL_PBF_PREPROCESS}",
+                            "wiktorn/overpass-api", timeout=600)
+            else:
+                r = _docker("start", LOCAL_NAME)
+        elif action == "stop":
+            r = _docker("stop", LOCAL_NAME, timeout=120)
+        elif action == "remove":
+            r = _docker("rm", "-f", LOCAL_NAME, timeout=120)
+        elif action == "use":
+            current = [u for u in osm.OVERPASS_ENDPOINTS if u != LOCAL_URL]
+            urls = [LOCAL_URL] + current
+            knoxpaths.update_config({"overpass_endpoints": urls})
+            osm.set_endpoints(urls)
+            log.info("overpass servers: %s", urls)
+            return jsonify(_local_state())
+        else:
+            return jsonify({"error": "Unknown action."}), 400
+    except (OSError, subprocess.SubprocessError) as exc:
+        return jsonify({"error": f"Docker did not answer: {exc}"}), 502
+    if r.returncode != 0:
+        return jsonify({"error": (r.stderr or r.stdout or "docker failed").strip()[-400:]}), 502
+    log.info("local overpass: %s", action)
+    return jsonify(_local_state())
+
+
+# ---- the extract a developer picked, and the check on it -----------------------
+
+# A file dialog has to run where a window can be made, so it runs in its own
+# interpreter and prints the path back: tkinter in the server's thread is not a
+# thing to rely on, and a cancelled dialog is an empty line.
+_PICK_SCRIPT = """
+import tkinter as tk
+from tkinter import filedialog
+root = tk.Tk()
+root.withdraw()
+root.attributes("-topmost", True)
+print(filedialog.askopenfilename(
+    title="Choose an OpenStreetMap extract",
+    filetypes=[("OpenStreetMap extract", "*.pbf"), ("All files", "*.*")]) or "")
+"""
+
+
+@bp.route("/api/tools/pbf/browse")
+def api_pbf_browse():
+    """Ask Windows for the extract file. Empty answer = the dialog was closed."""
+    import subprocess as sp
+    import sys
+
+    try:
+        done = sp.run([sys.executable, "-c", _PICK_SCRIPT], capture_output=True,
+                      text=True, timeout=300)
+    except (OSError, sp.SubprocessError) as exc:
+        return jsonify({"error": f"The file dialog could not open: {exc}"}), 502
+    if done.returncode != 0:
+        detail = (done.stderr or "").strip().splitlines()[-1:] or ["no window"]
+        return jsonify({"error": f"The file dialog could not open: {detail[0]}"}), 502
+    return jsonify({"path": (done.stdout or "").strip()})
+
+
+@bp.route("/api/tools/pbf/check", methods=["POST"])
+def api_pbf_check():
+    """Check an extract: is it whole, is it the right place, is there anything
+    in it to draw. `path` defaults to the one saved in the settings."""
+    from generator import pbfcheck
+
+    body = _json_body()
+    path = str(body.get("path") or "").strip()
+    if not path:
+        from generator import extract
+        path = extract.local_path()      # the one picked, env or settings
+    bbox = body.get("bbox")
+    if isinstance(bbox, list) and len(bbox) == 4:
+        bbox = tuple(float(v) for v in bbox)
+    else:
+        bbox = None
+    limit = body.get("limit")
+    kwargs = {"limit": int(limit)} if isinstance(limit, int) and limit > 0 else {}
+    result = pbfcheck.check(path, bbox=bbox, **kwargs)
+    result["report"] = pbfcheck.report_text(result)
+    log.info("pbf check %s: %s", path or "(none)", "usable" if result["ok"] else "not usable")
+    return jsonify(result)

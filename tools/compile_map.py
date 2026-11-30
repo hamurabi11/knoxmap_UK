@@ -354,6 +354,31 @@ def bitmap_pixels(width: int, height: int) -> int:
     return -(-width // 300) * 300 * (-(-height // 300) * 300)
 
 
+# The renderer paints railways with the game's own track tiles
+# (generator/pz_colors.RAIL_NE_SW / RAIL_NW_SE). A colour with no rule is
+# dropped from the compile with a warning, leaving holes where the track was,
+# so the rules are added to the tools' Rules.txt the first time a map is built.
+def ensure_rail_rules(tools_dir) -> bool:
+    """Keep compilation on the renderer's current rail palette and layers.
+
+    No tools, nothing to patch. The compile goes on to ask for Rules.txt
+    itself and says what is wrong in words (tools/terrain_source.rules_path);
+    reached with None this divided a path by a string and the report that
+    came back said "unsupported operand type(s) for /: 'NoneType' and 'str'".
+    """
+    from worlded.patch_rules_roads import main as patch_roads
+
+    if tools_dir is None:
+        return False
+    rules = tools_dir / "config" / "Rules.txt"
+    try:
+        before = rules.read_text(encoding="utf-8", errors="replace")
+        patch_roads(["patch_rules_roads", str(tools_dir)])
+        return rules.read_text(encoding="utf-8", errors="replace") != before
+    except OSError:
+        return False
+
+
 def scale_that_fits(width: int, height: int, meters_per_tile: float) -> int | None:
     """The smallest whole-metre scale at which a map drawn at this one fits
     WorldEd, or None if no scale up to 100 does."""
@@ -433,6 +458,66 @@ def assign_converted_maps(pzw: Path) -> int:
     return count
 
 
+WORLD_CELL = 300      # tiles in one cell of the world, as the .pzw counts them
+LOT_CELL = 256        # tiles in one compiled lot file
+LOT_FILE = re.compile(r"^(?:world_|chunkdata_)?(\d+)_(\d+)\.(?:lotheader|lotpack|bin)$")
+
+
+def world_extent(pzw: Path) -> tuple[int, int, int, int]:
+    """(origin x, origin y, cells across, cells down) out of the .pzw.
+
+    Zeros when the file is not there or does not say - a caller that deletes
+    compiled output from it must not guess.
+    """
+    try:
+        text = pzw.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return (0, 0, 0, 0)
+    size = re.search(r'<world version="[^"]*" width="(\d+)" height="(\d+)"', text)
+    origin = re.search(r'<worldOrigin origin="(-?\d+),(-?\d+)"', text)
+    if not (size and origin):
+        return (0, 0, 0, 0)
+    return (int(origin.group(1)), int(origin.group(2)),
+            int(size.group(1)), int(size.group(2)))
+
+
+def clear_outside_world(project: Path) -> int:
+    """Delete compiled lots for cells this map no longer stands on.
+
+    Moving a map (knoxbuild/placement.py) rewrites the world origin in the
+    .pzw and touches nothing compiled: the lots keep the names of the place
+    they were made for. They are newer than everything they were compiled
+    from, so nothing calls them stale, and the compile writes the new ones
+    beside them - so the corner they name stays the old place, and install
+    refuses the map as "moved since it was last compiled" however often it is
+    compiled. Ticking Standalone, which parks a map at cell 0,0, and putting
+    it back somewhere real is exactly that. The game cannot load cells from
+    outside a map's own box either, so they are only ever litter.
+    """
+    ox, oy, w, h = world_extent(project / f"{project.name}.pzw")
+    if not w or not h:
+        return 0
+    x0, x1 = ox * WORLD_CELL // LOT_CELL, ((ox + w) * WORLD_CELL - 1) // LOT_CELL
+    y0, y1 = oy * WORLD_CELL // LOT_CELL, ((oy + h) * WORLD_CELL - 1) // LOT_CELL
+    lots = project / "lots"
+    if not lots.is_dir():
+        return 0
+    removed = 0
+    for p in lots.iterdir():
+        m = LOT_FILE.match(p.name)
+        if not m or not p.is_file():
+            continue
+        lx, ly = int(m.group(1)), int(m.group(2))
+        if x0 <= lx <= x1 and y0 <= ly <= y1:
+            continue
+        try:
+            p.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def clear_stale(project: Path) -> None:
     """Delete compiled output that is older than what it was compiled from.
 
@@ -449,12 +534,21 @@ def clear_stale(project: Path) -> None:
         return max((p.stat().st_mtime for p in paths), default=0.0)
 
     lots, tmx = project / "lots", project / "tmx"
-    terrain = newest(project.glob("*.bmp"))
+    # Only the two pictures the compile turns into tiles: the ground and the
+    # vegetation drawn over it. The project also holds debug and working copies
+    # (_ground_base, _veg_base, _road_hierarchy, _ZombieSpawnMap), all written in
+    # the same second as the real pair - a tie that glob() broke at random, so a
+    # compile could convert the hierarchy or the empty vegetation base instead
+    # and the lots came out with no ground under them.
+    name = project.name
+    terrain = newest(p for p in project.glob("*.bmp")
+                     if p.stem in (name, f"{name}_veg"))
     # The rules are baked in when a bitmap is converted, so new rules (Setup
     # adding street furniture, say) need the conversion done again too.
     settings_time = 0.0
     tools = knoxpaths.mapping_tools_dir()
     if tools:
+        ensure_rail_rules(tools)
         # the vanilla rules for a map with UK assets off (KnoxMap UK, terrain_source.rules_path)
         config = "config_vanilla" if (project / "uk_assets.off").exists() else "config"
         terrain = max(terrain, newest(p for p in (tools / config / "Rules.txt",
@@ -504,6 +598,62 @@ FAILURES_FILE = "compile_failures.json"
 # while one is running, but the command line does not know about the window,
 # and two compiles of one project write the same lots folder and the same
 # .pzw: assign_converted_maps rewrites it after every batch.
+def prepare_output(project: Path, run: str | None = None,
+                   knoxlots: bool | None = None, should_stop=None,
+                   on_check=None) -> dict:
+    """Make the output folders what either compiler expects to find.
+
+    Both backends used to do this themselves, which is how pruning the lots a
+    map left behind ended up on the WorldEd path only: `knoxlots` compiled over
+    them, the corner they named stayed the place the map had left, and install
+    went on refusing the map as "moved since it was last compiled" however
+    often it was compiled (see clear_outside_world). A project that needed
+    repair was likewise only repaired before WorldEd compiled it.
+
+    One function called by both, so the next fix to "what is in lots/ before a
+    compile" is one edit rather than two - and the second one is not forgotten.
+
+    `on_check(done, total)` follows the building files being checked, and
+    `should_stop` stops it (knoxstop.Stopped): on a city that is minutes.
+    """
+    pzw = project / f"{project.name}.pzw"
+    # Whatever wrote the project, one entry past the edge of the map must not
+    # stop the whole compile: WorldEd refuses a project over a single one.
+    from knoxbuild.repair import repair_project
+    fixed = {"changed": False, "moved": 0, "dropped": []}
+    try:
+        fixed = repair_project(pzw, knoxlots=knoxlots, should_stop=should_stop,
+                               on_progress=on_check)
+    except knoxstop.Stopped:
+        raise
+    except Exception:  # noqa: BLE001 - a repair that fails leaves the project as it was
+        knoxlog.log.exception("compile %s: checking the project failed", project.name)
+    else:
+        if fixed["changed"]:
+            knoxlog.log.warning("compile %s: repaired the project before compiling - moved %d, "
+                                "dropped %d%s", project.name, fixed["moved"],
+                                len(fixed["dropped"]),
+                                "".join(f"\n  dropped {what}: {why}"
+                                        for what, why in fixed["dropped"][:50]))
+
+    (project / "lots").mkdir(exist_ok=True)
+    # tmx/ is WorldEd's own step (a bitmap converted to a TMX); knoxlots reads
+    # the cells straight from the project, so it has no use for one.
+    if knoxlots is not True:
+        (project / "tmx").mkdir(exist_ok=True)
+
+    # Before anything is decided about what to compile: lots named for a place
+    # the map has left are not "stale", and an incremental compile that finds
+    # every cell it wants would keep them for ever, along with the corner they
+    # name.
+    moved = clear_outside_world(project)
+    if moved:
+        knoxlog.log.info("compile %s%s: removed %d lot files from where the map no "
+                         "longer stands", project.name,
+                         f" [{run}]" if run else "", moved)
+    return {"repaired": fixed, "moved": moved}
+
+
 LOCK_FILE = ".compiling"
 
 
@@ -542,9 +692,12 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-@contextlib.contextmanager
-def _only_one(project: Path, run: str):
-    """Hold this project's compile lock for the length of a run."""
+def claim(project: Path, run: str, doing: str = "compiled") -> None:
+    """Take this project's lock, or raise RuntimeError while another KnoxMap
+    process holds it. Generating and building take it as well as compiling:
+    two windows open at once once built the same 232,000-building map side by
+    side, each taking the memory the other needed."""
+    project = Path(project)
     path = project / LOCK_FILE
     try:
         held = json.loads(path.read_text(encoding="utf-8"))
@@ -554,23 +707,42 @@ def _only_one(project: Path, run: str):
         pid = int(held.get("pid") or 0)
         if pid != os.getpid() and _pid_alive(pid):
             raise RuntimeError(
-                f"{project.name} is already being compiled (run {held.get('run')}, "
-                f"process {pid}). Wait for that to finish, or stop it, rather than "
-                f"running two - they write the same files.")
-        knoxlog.log.warning("compile %s [%s]: cleared a lock left by run %s (process "
-                            "%s is gone)", project.name, run, held.get("run"), pid)
+                f"{project.name} is already being {held.get('doing') or 'compiled'} "
+                f"(run {held.get('run')}, process {pid}) - by another KnoxMap window, or "
+                f"one still running after its window closed. Wait for that to finish, "
+                f"or stop it, rather than running two - they write the same files.")
+        if pid != os.getpid():
+            knoxlog.log.warning("%s [%s]: cleared a lock left by run %s (process %s is gone)",
+                                project.name, run, held.get("run"), pid)
     try:
-        path.write_text(json.dumps({"pid": os.getpid(), "run": run,
+        path.write_text(json.dumps({"pid": os.getpid(), "run": run, "doing": doing,
                                     "started": time.time()}), encoding="utf-8")
     except OSError:
         pass                      # a lock that cannot be written is not a reason to stop
+
+
+def release(project: Path, run: str) -> None:
+    """Let go of a lock taken with claim(), if it is still this run's."""
+    path = Path(project) / LOCK_FILE
     try:
-        yield
-    finally:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(held, dict) and held.get("run") == run:
         try:
             path.unlink()
         except OSError:
             pass
+
+
+@contextlib.contextmanager
+def _only_one(project: Path, run: str, doing: str = "compiled"):
+    """Hold this project's lock for the length of a run."""
+    claim(project, run, doing)
+    try:
+        yield
+    finally:
+        release(project, run)
 
 
 def failed_cells(project_dir: str | Path) -> list[dict]:
@@ -625,16 +797,34 @@ MAX_WORKERS = 3   # what the byte-for-byte comparison was run at. Six was tried
 
 
 def default_workers() -> int:
+    """How many compile workers this PC may run.
+
+    Bounded by three quarters of the machine's RAM as well as by cores: the
+    compile is the one job that can take a whole PC down, and a user's
+    bottleneck is normally the box, not the map.
+    """
     try:
         wanted = int(knoxpaths.load_config().get("compile_workers") or 0)
     except (TypeError, ValueError):
         wanted = 0
+    ceiling = worker_ceiling()
     if wanted > 0:
-        return wanted
+        return max(1, min(wanted, ceiling))
     cores = os.cpu_count() or 2
     free_gb = _free_memory_gb()
     by_memory = int(free_gb // GB_PER_WORKER) if free_gb else 1
-    return max(1, min(MAX_WORKERS, cores // 4, by_memory))
+    return max(1, min(MAX_WORKERS, cores // 4, by_memory, ceiling))
+
+
+# Never take more than three quarters of the machine's RAM, whatever the core
+# count or the config says.
+RAM_SHARE = 0.75
+
+
+def worker_ceiling() -> int:
+    """Workers whose peak footprint fits inside RAM_SHARE of this PC's RAM."""
+    _, total = _memory_gb()
+    return max(1, int(total * RAM_SHARE // GB_PER_WORKER)) if total else 1
 
 
 class Throttle:
@@ -681,8 +871,8 @@ class Throttle:
             return self.limit
 
 
-def _free_memory_gb() -> float:
-    """Memory available right now, in GB; 0 when it cannot be told."""
+def _memory_gb() -> tuple[float, float]:
+    """(available, total) memory in GB; (0, 0) when it cannot be told."""
     try:
         if os.name == "nt":
             import ctypes
@@ -696,14 +886,23 @@ def _free_memory_gb() -> float:
             m = MEM()
             m.length = ctypes.sizeof(MEM)
             ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-            return m.avail / 2 ** 30
+            return m.avail / 2 ** 30, m.total / 2 ** 30
         with open("/proc/meminfo") as fh:
+            avail = total = 0.0
             for line in fh:
                 if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) / 2 ** 20
+                    avail = int(line.split()[1]) / 2 ** 20
+                elif line.startswith("MemTotal:"):
+                    total = int(line.split()[1]) / 2 ** 20
+            return avail, total
     except Exception:  # noqa: BLE001 - unknown memory means "run one"
         pass
-    return 0.0
+    return 0.0, 0.0
+
+
+def _free_memory_gb() -> float:
+    """Memory available right now, in GB; 0 when it cannot be told."""
+    return _memory_gb()[0]
 
 
 def knoxlots_exe() -> Path | None:
@@ -730,8 +929,50 @@ def default_backend() -> str:
     return "rust" if knoxlots_exe() else "worlded"
 
 
+# Beside the cell sources: what they were made from, so a later run knows
+# whether it can carry on from them.
+SOURCE_STAMP = "stamp.json"
+
+
+def _source_stamp(project: Path) -> dict:
+    """Everything the cell sources are made from, cheaply: the map's own files
+    by size and time, when it was generated and built, and the code that turns
+    them into cells. Any change means the sources are made again from nothing."""
+    import hashlib
+
+    from knoxbuild import mapstate
+    from tools.terrain_source import project_origin, rules_path
+
+    def seen(path: Path) -> list:
+        try:
+            st = path.stat()
+            return [st.st_size, st.st_mtime_ns]
+        except OSError:
+            return []
+
+    name = project.name
+    files = {f: seen(project / f) for f in (f"{name}.pzw", f"{name}.bmp", f"{name}_veg.bmp",
+                                              f"{name}_ZombieSpawnMap.bmp")}
+    try:
+        rules = Path(rules_path(str(project)))
+        files["Rules.txt"], files["Blends.txt"] = seen(rules), seen(rules.parent / "Blends.txt")
+    except Exception:  # noqa: BLE001 - no map tools: the compile fails on its own later
+        pass
+    code = hashlib.sha1()
+    for rel in ("tools/map_source.py", "tools/terrain_source.py", "knoxbuild/buildheader.py",
+                "knoxbuild/buildtiles.py"):
+        try:
+            code.update((BASE_DIR / rel).read_bytes())
+        except OSError:
+            pass
+    stages = mapstate.read(str(project)).get("stages") or {}
+    return {"version": knoxlog.version(), "code": code.hexdigest(), "files": files,
+            "origin": list(project_origin(str(project))),
+            "made": {s: (stages.get(s) or {}).get("at") for s in ("generate", "build")}}
+
+
 def compile_rust(project_dir: str, on_progress=None, should_stop=None, workers: int | None = None,
-                 on_phase=None) -> int:
+                 on_phase=None, incremental=True) -> int:
     """Compile with knoxlots instead of WorldEd: no bitmap limit, no batches.
 
     Makes the cell sources from the project (tools/map_source.py), compiles them into a
@@ -741,6 +982,7 @@ def compile_rust(project_dir: str, on_progress=None, should_stop=None, workers: 
     `on_phase(text, fraction)` is told where the work is: reading the buildings (to 5%), the
     cell sources (to 60%), knoxlots writing the lot files (to 95%), and moving them in."""
     import shutil
+    workers = workers or int(os.environ.get("KNOXMAP_COMPILE_WORKERS") or 0) or None   # a cap, when the PC is shared
     exe = knoxlots_exe()
     if exe is None:
         raise FileNotFoundError("knoxlots not found - build it with `cargo build --release` in "
@@ -748,53 +990,148 @@ def compile_rust(project_dir: str, on_progress=None, should_stop=None, workers: 
     project = Path(project_dir).resolve()
     if not (project / f"{project.name}.pzw").exists():
         raise FileNotFoundError(f"No {project.name}.pzw - generate the buildings first.")
+    ensure_rail_rules(knoxpaths.mapping_tools_dir())
+    from tools import compile_cells
     from tools.map_source import make_map_source
     run = uuid.uuid4().hex[:8]
     scratch = project / ".knoxlots"
     src, out = scratch / "src", scratch / "lots"
-    shutil.rmtree(scratch, ignore_errors=True)
+    finished = False
+    def phase(text: str, fraction: float) -> None:
+        if on_phase:
+            on_phase(text, fraction)
+
     with _only_one(project, run):
         try:
+            # Said before the check, which reads every building file: on a city
+            # that is most of an hour, and until a step was named the window
+            # showed the lots already there - 100% on a map compiled before.
+            phase("Checking the buildings", 0.0)
+            # The same preparation the WorldEd path does, so a map compiled by
+            # either one finds the same folders, and the same lots where the map
+            # used to stand have already gone.
+            prepare_output(project, run, knoxlots=True, should_stop=should_stop,
+                           on_check=lambda done, total: phase(
+                               f"Checking the buildings: {done:,} of {total:,}", 0.0))
             if should_stop and should_stop():
                 raise knoxstop.Stopped("the compile")
-            def phase(text: str, fraction: float) -> None:
-                if on_phase:
-                    on_phase(text, fraction)
+            # The cell sources a stopped or failed run left are kept and carried
+            # on from, unless the map has changed since: a city's cell sources
+            # are an hour and a half, and a crash at row 34 of 49 threw them all
+            # away. The lot files knoxlots writes are always made afresh.
+            # After prepare_output, so a project it repaired counts as changed.
+            cache = compile_cells.CellCache(project, exe, BASE_DIR, incremental, should_stop)
+            if cache.state is not None and not cache.changed:
+                if compile_cells.digest(cache.pzw) != cache.pzw_hash:
+                    raise RuntimeError("The map changed during compilation. Compile it again.")
+                cells = len(cache.state["outputs"]) // 3
+                if on_progress:
+                    on_progress(cells, cells, cells)
+                knoxlog.log.info("compile %s [%s]: all %d compiled cells are current", project.name, run, cells)
+                finished = True
+                return cells
+
+            stamp = _source_stamp(project)
+            stamp["inputs"] = cache.inputs
+            stamp["guard"] = cache.guard
+            stamp["pzw"] = cache.pzw_hash
+            stamp["partial"] = cache.state is not None
+            try:
+                same = json.loads((src / SOURCE_STAMP).read_text(encoding="utf-8")) == stamp
+            except (OSError, ValueError):
+                same = False
+            if not same or cache.state is not None or not incremental:
+                shutil.rmtree(scratch, ignore_errors=True)
+            shutil.rmtree(out, ignore_errors=True)
+            src.mkdir(parents=True, exist_ok=True)
+            (src / SOURCE_STAMP).write_text(json.dumps(stamp), encoding="utf-8")
+            kept = len(list(src.glob("row_*.done")))
+            if kept:
+                knoxlog.log.info("compile %s [%s]: carrying on - %d rows of cells kept from "
+                                 "the last run", project.name, run, kept)
 
             phase("Reading the buildings", 0.0)
+            from tools import native_source
+            from knoxbuild.bitmaps import _bmp_header
+
+            def _plain_24bit_pair(paths) -> bool:
+                dims = None
+                for image in paths:
+                    head = _bmp_header(str(image))
+                    if not head or len(head) < 5 or head[3] != 24:
+                        return False
+                    w, h, _bu, _bpp, offset = head
+                    stride = (3 * w + 3) & ~3
+                    try:
+                        if os.path.getsize(image) < offset + stride * h:
+                            return False
+                    except OSError:
+                        return False
+                    if dims is None:
+                        dims = (w, h)
+                    elif dims != (w, h):
+                        return False
+                return dims is not None
+
+            # Older installed compilers and nonstandard bitmap encodings retain
+            # their existing Python/Pillow source reader.
+            images = tuple(project / f"{project.name}{suffix}.bmp" for suffix in ("", "_veg"))
+            # KnoxMap UK: nor a UK map's, whose walls and roofs the Python composer knows
+            # (buildtiles, buildroofs: lean-tos, UK window shapes, party corners) and Rust does not.
+            native = (os.environ.get("KNOXMAP_SOURCE_WORKER") != "python"
+                      and not (project / "regional.json").exists()
+                      and _plain_24bit_pair(images)
+                      and native_source.supported(exe))
+            cache.native_exe = exe if native else None
             make_map_source(str(project), str(src), seams=True, workers=workers, should_stop=should_stop,
+                            native_exe=cache.native_exe,
                             on_row=lambda n, rows: phase(f"Building the cells: row {n} of {rows}",
                                                          0.05 + 0.55 * n / rows),
-                            on_start=lambda: phase("Building the cells", 0.05))
-            total = len(list(src.glob("cell_*.kcell"))) or 1
-            phase(f"Writing lot files: 0 of {total} cells", 0.6)
+                            on_start=lambda: phase("Building the cells", 0.05), resume=True,
+                            select_cells=cache.select, track=True)
+            built_cells = compile_cells.cells_from_sources(src)
+            planned = cache.selected if cache.partial else cache.all_cells
+            if built_cells != planned:
+                raise RuntimeError("The compile did not prepare all the selected cells")
+            expected = compile_cells.lot_names(built_cells)
+            total = len(expected) // 3
+            if total:
+                phase(f"Writing lot files: 0 of {total} cells", 0.6)
 
-            def tick() -> None:
-                done = sum(1 for _ in out.glob("*.lotheader")) if out.exists() else 0
-                phase(f"Writing lot files: {done} of {total} cells", 0.6 + 0.35 * min(done, total) / total)
+                def tick() -> None:
+                    done = sum(1 for _ in out.glob("*.lotheader")) if out.exists() else 0
+                    phase(f"Writing lot files: {done} of {total} cells",
+                          0.6 + 0.35 * min(done, total) / total)
 
-            cmd = [str(exe), "compile", str(src), str(out), "--threads", str(workers or os.cpu_count() or 1)]
-            proc = _run_batch(cmd, should_stop or (lambda: False), time.time(), tick=tick)
-            if proc.returncode != 0:
-                raise RuntimeError(f"knoxlots failed (exit {proc.returncode}): {_why(proc)}")
-            cells = len(list(out.glob("*.lotheader")))
-            if not cells:
+                cmd = [str(exe), "compile", str(src), str(out), "--threads", str(workers or os.cpu_count() or 1)]
+                proc = _run_batch(cmd, should_stop or (lambda: False), time.time(), tick=tick)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"knoxlots failed (exit {proc.returncode}): {_why(proc)}")
+                if expected != {p.name for p in out.iterdir()}:
+                    raise RuntimeError("knoxlots did not produce the expected files")
+            elif not cache.partial:
                 raise RuntimeError("knoxlots produced no cells")
+            knoxstop.check(should_stop, "the compile")
+            cache.verify_inputs()
             phase("Putting the lot files in the map", 0.95)
             lots = project / "lots"
-            lots.mkdir(exist_ok=True)
-            for old in lots.glob("*.lotheader"):
-                old.unlink()
-            for old in list(lots.glob("world_*.lotpack")) + list(lots.glob("chunkdata_*.bin")):
-                old.unlink()
-            for f in out.iterdir():
-                shutil.move(str(f), str(lots / f.name))
+            if not cache.partial:
+                for old in compile_cells.lot_paths(lots):
+                    old.unlink()
+            if total:
+                for f in out.iterdir():
+                    os.replace(f, lots / f.name)
+            outputs = compile_cells.lot_hashes(lots)
+            cache.save(src, outputs)
+            cells = len(outputs) // 3
             if on_progress:
                 on_progress(cells, cells, cells)
-            knoxlog.log.info("compile %s [%s]: knoxlots wrote %d cells", project.name, run, cells)
+            knoxlog.log.info("compile %s [%s]: knoxlots rebuilt %d of %d cells", project.name, run, total, cells)
+            finished = True
             return cells
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            # Kept for the next run after a stop or a failure (see above).
+            shutil.rmtree(scratch if finished else out, ignore_errors=True)
 
 
 def _check_lots(project_dir) -> None:
@@ -837,7 +1174,8 @@ def compile_map(project_dir: str, batch: int = 4, exe: str | None = None,
     everything compiled away first.
     """
     if (backend or default_backend()) == "rust":
-        n = compile_rust(project_dir, on_progress, should_stop, workers, on_phase)
+        n = compile_rust(project_dir, on_progress, should_stop, workers, on_phase,
+                         incremental=incremental and not fresh and not only_cells)
         _check_lots(project_dir)
         return n
     if workers is None:
@@ -846,6 +1184,11 @@ def compile_map(project_dir: str, batch: int = 4, exe: str | None = None,
     pzw = project / f"{project.name}.pzw"
     if not pzw.exists():
         raise FileNotFoundError(f"No {pzw.name} — generate the buildings first.")
+    if "_bsmt.tbx" in pzw.read_text(encoding="utf-8", errors="replace"):
+        # BuildingEd cannot read them (knoxbuild/basements.py), and the repair
+        # below would drop the houses over them along with them.
+        raise RuntimeError("This map has basements, which only knoxlots can compile. Build "
+                           "knoxlots (rust/knoxlots), or set Deepest basement to 0 and build again.")
     exe_path = Path(exe) if exe else DEFAULT_EXE
     if not exe_path.exists():
         raise FileNotFoundError(f"PZWorldEd_cli not found at {exe_path}")
@@ -856,23 +1199,8 @@ def compile_map(project_dir: str, batch: int = 4, exe: str | None = None,
     run = uuid.uuid4().hex[:8]
 
     with _only_one(project, run):
-        # Whatever wrote the project, one entry past the edge of the map must not
-        # stop the whole compile: WorldEd refuses a project over a single one.
-        from knoxbuild.repair import repair_project
-        try:
-            fixed = repair_project(pzw)
-        except Exception:  # noqa: BLE001 - a repair that fails leaves the project as it was
-            knoxlog.log.exception("compile %s: checking the project failed", project.name)
-        else:
-            if fixed["changed"]:
-                knoxlog.log.warning("compile %s: repaired the project before compiling - moved %d, "
-                                    "dropped %d%s", project.name, fixed["moved"],
-                                    len(fixed["dropped"]),
-                                    "".join(f"\n  dropped {what}: {why}"
-                                            for what, why in fixed["dropped"][:50]))
         lots = project / "lots"
-        lots.mkdir(exist_ok=True)
-        (project / "tmx").mkdir(exist_ok=True)
+        prepare_output(project, run, knoxlots=False, should_stop=should_stop)
 
         w, h = world_size(pzw)
         if not w or not h:

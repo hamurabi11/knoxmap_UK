@@ -5,18 +5,18 @@
     "buildings": 32,
     "cells": 4,
     "files": {
-      "82_0.lotheader": "1c6d621acb00818f0340247fccd0f57ab90c344af60e363afffa2cb2dfdbb957",
-      "82_1.lotheader": "950ba3294ce4a3e68defbc51f3ea5a610543857df808693fa84a9a2790a5d47b",
-      "83_0.lotheader": "9845e3bf1b4017afad3a8a8cc9c5e8335d743f86890e2075907c96e058fa40f1",
-      "83_1.lotheader": "65457982afd6fe33972d682b6f9c179a054a635a1f7112468d73c82df6e803ea",
+      "82_0.lotheader": "434add1f06fdbf78c780622695be2f7bce1c10b5206843c8d4b1d9b54b4ee1ed",
+      "82_1.lotheader": "906d1a36bd3fed2a2fe837f704ac276f3bc7fbaa9734f173b84ddda9fda01df2",
+      "83_0.lotheader": "293e14a117e725863bff988b876365fa150e88de71cad7b967830eac89d5cbd2",
+      "83_1.lotheader": "6702ae5c230a2b7d12d712af21b9f34340ab4438921ba0ab6ad6da75002d8e72",
       "chunkdata_82_0.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_82_1.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_83_0.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_83_1.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
-      "world_82_0.lotpack": "94d2558bffe901bc0707f0c4956b106cffac5b6d538604c009e850440768759b",
-      "world_82_1.lotpack": "145db1c3d349b5c840d1b2ee3d07a9c01bbe6612475e384f4e88704dbd536b34",
-      "world_83_0.lotpack": "41bcdd602c9b309ea708023670970fa8e1848daf0648fd0bdd7c9eb8ccccf88d",
-      "world_83_1.lotpack": "5787ed9b1b4d9b9851c9b9b1fb9d8636fe3180bc61d00d2479cee4d5e6bfa6f4"
+      "world_82_0.lotpack": "a301cded0157f693b091e43ea4785bc1b36c2c83dc4835bf18957923ad16db7e",
+      "world_82_1.lotpack": "e51b8318747c1bd2c949b1f5c427730d2d7be91e3d08aeee1f816f481c834f0d",
+      "world_83_0.lotpack": "df14ac4760358d6e6e7f47cb31f0e0dc4c22c7741fa1f17cba07a4a4840f2d03",
+      "world_83_1.lotpack": "cc7e7e7312b9e1f35d5e419c3d959ae29bddf9ed894f0539a6ecbe47ccfbf236"
     }
   },
   "village": {
@@ -25,18 +25,18 @@
     "buildings": 13,
     "cells": 4,
     "files": {
-      "82_0.lotheader": "4a733e1a88bf75f10cefee441737ed6c1a67bba2d0da23fa8bd58b7b2e71c3e2",
-      "82_1.lotheader": "d968593f6ec0ed72645c788b10b82295fd2f72019761788a650e5ce341143654",
-      "83_0.lotheader": "3b97802a10636fa657c0c44fd7d603fc5b7179a526b007615f7f013bc4e112b4",
-      "83_1.lotheader": "1207845f9179feafcca400e7a7f99125d5cbd49fae5392d09d3698d186ee10d0",
+      "82_0.lotheader": "c26c52cf2b2171b3f70d4afdf0d11b169c0f18eab27a54dc7a8a7c776cef1366",
+      "82_1.lotheader": "ccfa891e15c12997a30d5811108418ef04a30334919d75810b3148bc0026ef45",
+      "83_0.lotheader": "8c2d4e238a51ddd5b768e6cfd3ce525ce8a81348f2d0db9dcd2146c2f62ace5d",
+      "83_1.lotheader": "dde8e2654249e2a621499a41eac7b65f05815353457ca942823c51bf00dd3762",
       "chunkdata_82_0.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_82_1.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_83_0.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_83_1.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
-      "world_82_0.lotpack": "910c382920e051027b05c819b98ce917a619467a45e53c3d72384d905b0f02d3",
-      "world_82_1.lotpack": "4c2869eea7b07032263c5ecd1b5043f010262d0b521043bc301e58b0b0a76b71",
-      "world_83_0.lotpack": "21c5b5eee16fe1119189737181bc89006488667b857c070bc74fdb92fd80e3c8",
-      "world_83_1.lotpack": "615e23464091ef5357de9d0395b38c9973077a150d1a4ec30932bceaaf5bd6b8"
+      "world_82_0.lotpack": "6fea8a77e917463901423e2eef57e2450553598a8aec7a49501e4f7ed4a5cd42",
+      "world_82_1.lotpack": "9174047bfcd5cd29946f8f9920e1f3544fdc71c26a1004f055b51ac7bba961b9",
+      "world_83_0.lotpack": "b4dfe69add3ea7f2f88d07666f2ce3842839a1b0264451cf0e5509787c0ca9ce",
+      "world_83_1.lotpack": "43346e43e6e4979cdc2ac1dc5da613a5044045215609bef84ef00762d3f3c911"
     }
   },
   "coast": {
@@ -45,17 +45,17 @@
     "buildings": 10,
     "cells": 4,
     "files": {
-      "82_0.lotheader": "2a66df476ecfb6ed6550e23ee39a820b4dd0abaeaa1d37ab816330cca85509b7",
-      "82_1.lotheader": "4f110cb86634a70545050df390be128cd013541cd38f06f5774f464e63bacb2b",
-      "83_0.lotheader": "c894805f7abfe7fed11b599cd8f97d9fbc487ce04152192d73437e845785dca5",
+      "82_0.lotheader": "b7f3c86f8f686920a5b58d95632809145df723b53ad876b189764da032da1b01",
+      "82_1.lotheader": "e750b252ee2c20e7937e75c173b14203e6d0e7a76da9fef1628630756bfb829f",
+      "83_0.lotheader": "991c8616b3e667e37a9f5ac6f3d5272817c5cdd0007909ce6e43da82674d2bef",
       "83_1.lotheader": "a7ab8799906772d36954cabadf5938fe458a7a67fd1cf26e016a77c4dc0920cb",
       "chunkdata_82_0.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_82_1.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_83_0.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
       "chunkdata_83_1.bin": "5e2d8bd2247f04440aace59349c8d5af5f7ecf01f7f8325538714c0c357a8256",
-      "world_82_0.lotpack": "2d77a49c6614eacfe085c99b603a673d541fedee8bb8b4d593baf1cac3158220",
-      "world_82_1.lotpack": "f1370b78937cf258e9a126524aacc7df91e9190dfe98bedc958ebfd9ae12f7ae",
-      "world_83_0.lotpack": "55252b6fbf718abd5ede08a5c086ef7da755537a608559566ce9d0046245fbd1",
+      "world_82_0.lotpack": "f3ac82f359f1de71eef1189133c824ea17358cb03297a96ea90231ebdef29efb",
+      "world_82_1.lotpack": "a5dfb670b9511581454f6b672a962c89fa798f0a2d492ce2ae1d523a6ff4bd81",
+      "world_83_0.lotpack": "2b63fa6bc10a0f7d5d3af805b4af64108de25abd277f45869dc73c9c7c11e947",
       "world_83_1.lotpack": "de0368f1ff355da620de2d90515734cd0763c3457293d2e722ddb394ee99fd62"
     }
   }

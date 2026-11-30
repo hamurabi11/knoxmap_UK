@@ -40,7 +40,9 @@ are runs on these, turning a notch at a time, LOG 2026-10-10).
    heading and may stop within DEAD_END_REACH of its real end; a pin (a road
    leaving the map) is fixed in place and heading. Routed by
    class, highest first; a link with no path tries a wider band, then a
-   shorter minimum run, and is logged.
+   shorter minimum run, and is logged. In open country (out of town, no
+   building near; mode "cost") a link or main road is drawn as a few long
+   runs instead of searched (OPEN_FAST, PLAN V2).
 
 Headings 0-15 step (1,0), (2,1), (1,1), (1,2), (0,1), ... anticlockwise on
 screen being clockwise in tiles (x right, y down); 8 notches is the opposite
@@ -51,6 +53,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
+import os
 import time
 
 import numpy as np
@@ -152,6 +155,8 @@ RETRY_STATES = 200_000       # the looser tries after the first (wider band, sho
                              # (2026-10-14); a road needing more than this in a widened band would
                              # not look right anyway
 SLOW_LINK_S = 5.0            # a link taking longer than this to route is logged, with its states
+_PIECE_TILES = 400.0         # last try for a long link every search gave up on: pieces this long at most
+                             # (underscored: no one search reads it, so the route cache keys leave it out)
 ALIGN_MAX = 6                # tiles a junction may move to line up a straight road
 DEAD_END_REACH = 3           # tiles from its real end a dead end may stop
 END_SHORT = 2.0              # cost a tile a dead end stops short
@@ -212,6 +217,16 @@ _OCC_FIELDS: dict = {}       # (id(src), width) -> (src, its field) (worked out 
 # except within its ends' reach (where it meets its street); no vanilla shape is fitted to it.
 HARD: dict = {}
 
+# Searches done before (handover.py's <map>_route_cache.pkl; None: off): {key: path or None}.
+# A key is everything one A* search reads (_search_key) - its arguments, this module's
+# constants, and the squares of every field, of the roads routed before it (taken, near)
+# and of the obstacles inside its search box - so a hit is the search's own answer: the
+# same map routes from the cache, and a change re-searches only where it reaches.
+ROUTE_CACHE: dict | None = None
+ROUTE_CACHE_STATS = {"hit": 0, "miss": 0}
+_TAKEN_INDEX: dict = {"of": None, "n": 0, "cells": {}}     # taken's corners by 32-tile cell
+_TAKEN_CELL = 5                                             # (a shift: 32 tiles)
+
 
 def occ_field(width: int, src: np.ndarray | None = None) -> np.ndarray:
     """Building squares (OCC, or `src`) within width/2 of each corner, per tile of road
@@ -228,7 +243,9 @@ def occ_field(width: int, src: np.ndarray | None = None) -> np.ndarray:
         disc = (xx ** 2 + yy ** 2 <= r * r).astype(float)
         if len(_OCC_FIELDS) > 32:
             _OCC_FIELDS.clear()
-        _OCC_FIELDS[key] = (src, np.clip(fftconvolve(src.astype(float), disc, mode="same"), 0, None) / max(1.0, width))
+        # whole counts (rounded off the FFT's noise, which a change anywhere moves everywhere
+        # and so changed every route cache key: PLAN V)
+        _OCC_FIELDS[key] = (src, np.abs(np.rint(fftconvolve(src.astype(float), disc, mode="same"))) / max(1.0, width))
     return _OCC_FIELDS[key][1]
 
 
@@ -275,6 +292,26 @@ def turn_ok(x, y, hd: int, width: float, s, g, stops=()) -> bool:
 
 
 JOG_LET_GO: list = []        # links the last snap() routed only with the jog rule let go
+# Progress of a long routing (handover.py sets its log here; None: quiet): a line every
+# PROGRESS_EVERY links or PROGRESS_S seconds, with the links done, the total and the time.
+PROGRESS = None
+PROGRESS_EVERY = 50
+PROGRESS_S = 60.0
+
+
+class _Progress:
+    def __init__(self, what: str, total: int):
+        self.what, self.total, self.done = what, total, 0
+        self.t0 = self.last = time.perf_counter()
+
+    def step(self) -> None:
+        self.done += 1
+        now = time.perf_counter()
+        if PROGRESS is not None and (self.done % PROGRESS_EVERY == 0 or now - self.last >= PROGRESS_S
+                                     or self.done == self.total):
+            self.last = now
+            PROGRESS(f"  routing {self.what}: {self.done} of {self.total}, {now - self.t0:.0f} s, "
+                     f"{STATES['searched']:,} states searched so far")
 
 
 def _route_no_jog(*args, **kw):
@@ -370,6 +407,182 @@ def _point_along(pts, dist):
     return p.x, p.y
 
 
+# Open country (PLAN V2): a road out of town (the town mask along under half of it) with no
+# building near it (COST, the frontage density, at most OPEN_DENSITY anywhere along its line;
+# mode "cost" only) is not searched: its line is drawn as a few long runs, as the farm tracks
+# are (streets/country_ground.fit_runs: the line simplified, each leg two runs on the
+# directions either side of it, in as many pairs as keep within the tolerance, none shorter
+# than a minimum, a short part left out) - on the sixteen directions here, so a road at 2:1
+# is one long 2:1 run, not a staircase of straight and 45-degree runs - with a run on its
+# arm's heading at each junction. It is searched after all (leaning on the estimate at once:
+# an exact search there runs to its limit) if that leaves the band, runs along a road routed
+# before, turns back more than a right angle or runs over a building.
+OPEN_FAST = True
+OPEN_DENSITY = 0.1
+OPEN_TOL = FREE_OPEN         # tiles the drawn line may stray from the real one: what the search let a road
+                             # stray for nothing (the farm tracks' 2 bends a road every few tiles)
+OPEN_RUN = 11                # tiles: the shortest run between bends (fit_runs' MIN_RUN), or twice the minimum run
+OPEN_SHORT = 5               # tiles: a part of a leg shorter than this left out, the next leg making it up
+OPEN_CROSS = 2               # corners of a road routed before an open road may pass in a row (a crossing)
+OPEN_STATS: dict = {"fast": 0}     # drawn, and why the others were searched after all
+
+
+def _open_country(pts, town) -> bool:
+    """A line to draw by open_path: out of town and no building near it."""
+    if not OPEN_FAST or COST is None or (town is not None and _share_in(town, pts) >= 0.5):
+        return False
+    line = shapely.LineString(pts)
+    p = shapely.line_interpolate_point(line, np.arange(0, line.length + 0.5, 1.0))
+    H, W = COST.shape
+    xs = np.clip(shapely.get_x(p).astype(int), 0, W - 1)
+    ys = np.clip(shapely.get_y(p).astype(int), 0, H - 1)
+    return float(COST[ys, xs].max()) <= OPEN_DENSITY
+
+
+def _pair(dx: int, dy: int) -> tuple:
+    """A leg (dx, dy) as a steps on heading u and b on its neighbour v, the two of the
+    sixteen either side of it: (u, a, v, b), a and b whole (two neighbours' steps make a
+    lattice basis)."""
+    for u in range(N):
+        v = (u + 1) % N
+        (ux, uy), (vx, vy) = STEP[u], STEP[v]
+        det = ux * vy - uy * vx                  # 1 for every pair of neighbours
+        a, b = (dx * vy - dy * vx) // det, (ux * dy - uy * dx) // det
+        if a >= 0 and b >= 0:
+            return u, a, v, b
+    raise ValueError((dx, dy))
+
+
+def fit16(pts, tol: float, min_run: float) -> list:
+    """Lattice corners of a line drawn as a few long runs on the sixteen directions
+    (country_ground.fit_runs' method on them: see OPEN_FAST); its ends are pts' ends."""
+    if len(pts) > 2:
+        pts = list(shapely.LineString(pts).simplify(tol).coords)
+    out = [(int(round(pts[0][0])), int(round(pts[0][1])))]
+    for m, q in enumerate(pts[1:], 2):
+        last = m == len(pts)
+        x, y = out[-1]
+        dx, dy = int(round(q[0])) - x, int(round(q[1])) - y
+        if not dx and not dy:
+            continue
+        u, a, v, b = _pair(dx, dy)
+        if a * LENGTH[u] < OPEN_SHORT and not last:
+            a = 0
+        if b * LENGTH[v] < OPEN_SHORT and not last:
+            b = 0
+        n = 1
+        if a and b:
+            la, lb = a * LENGTH[u], b * LENGTH[v]
+            dev = la * lb * math.sin(math.radians(_adiff(ANGLE[u], ANGLE[v]))) / math.hypot(dx, dy)
+            n = max(1, min(math.ceil(dev / tol), int(min(la, lb) // min_run)))
+        for k in range(n):
+            for h, c in ((u, round(a * (k + 1) / n) - round(a * k / n)), (v, round(b * (k + 1) / n) - round(b * k / n))):
+                if c:
+                    x, y = x + STEP[h][0] * c, y + STEP[h][1] * c
+                    out.append((x, y))
+    merged = out[:2]
+    for p_ in out[2:]:                           # runs on one heading joined
+        if _run_heading(merged[-2], merged[-1]) == _run_heading(merged[-1], p_):
+            merged[-1] = p_
+        else:
+            merged.append(p_)
+    return merged
+
+
+def _run_heading(a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    g = math.gcd(dx, dy) or 1
+    return (dx // g, dy // g)
+
+
+def _unit_steps(a, b):
+    """The corners after a up to b along one heading of STEP, or None if b is not on one
+    from a."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    g = math.gcd(dx, dy)
+    if g == 0:
+        return []
+    ux, uy = dx // g, dy // g
+    if (ux, uy) not in STEP:
+        return None
+    return [(a[0] + ux * k, a[1] + uy * k) for k in range(1, g + 1)]
+
+
+def _no(why: str):
+    """open_path gives up (counted by why)."""
+    OPEN_STATS[why] = OPEN_STATS.get(why, 0) + 1
+    return None
+
+
+def open_path(pts, s, g, h_start, h_arrive, run_min, taken, me, road_width):
+    """Open country's path from corner s to corner g (see OPEN_FAST), or None."""
+    run = 2 * run_min                           # out of town: twice the minimum run
+    a, b = s, g
+    head, tail = [s], [g]
+    if h_start is not None:                     # leave on the arm's heading, a minimum run...
+        dx, dy = STEP[h_start]
+        k = -(-run_min // SPAN[h_start])
+        a = (s[0] + dx * k, s[1] + dy * k)
+        head = [(s[0] + dx * j, s[1] + dy * j) for j in range(k + 1)]
+    if h_arrive is not None:                    # ...and arrive on it
+        dx, dy = STEP[h_arrive]
+        k = -(-run_min // SPAN[h_arrive])
+        b = (g[0] - dx * k, g[1] - dy * k)
+        tail = [(g[0] - dx * j, g[1] - dy * j) for j in range(k, -1, -1)]
+    line = shapely.LineString([s] + list(pts[1:-1]) + [g])
+    la, lb = line.project(shapely.Point(a)), line.project(shapely.Point(b))
+    if lb <= la:
+        return _no("short")
+    mid = [a] + [q for q in pts[1:-1] if la < line.project(shapely.Point(q)) < lb] + [b]
+    runs = fit16(mid, OPEN_TOL, max(OPEN_RUN, run))
+    if runs[0] != a or runs[-1] != b:
+        return _no("fit")
+    path = list(head)
+    for p, q in zip(runs, runs[1:]):
+        st = _unit_steps(p, q)
+        if st is None:
+            return _no("fit")
+        path += st
+    path += tail[1:]
+    # The checks: steps of STEP, no corner twice, no turn of more than a right angle, in the
+    # band, no road routed before run along, no building under the carriageway.
+    if len(path) < 2 or len(set(path)) != len(path):
+        return _no("loops")
+    hs = []
+    for p, q in zip(path, path[1:]):
+        d = (q[0] - p[0], q[1] - p[1])
+        if d not in STEP:
+            return _no("fit")
+        hs.append(STEP.index(d))
+    if any(_notches(u, v) > 4 for u, v in zip(hs, hs[1:])):
+        return _no("turns back")
+    if float(shapely.distance(shapely.points(np.array(path, float)), line).max()) > BAND_OPEN:
+        return _no("band")
+    # A road routed before may be crossed (a bridge: the search slips between its corners on
+    # a diagonal), not run along: no more than OPEN_CROSS of its corners in a row.
+    end_r = run_min + 4
+    along = 0
+    for p in path[1:-1]:
+        o = taken.get(p)
+        if o is not None and o != me and \
+                min(abs(p[0] - s[0]) + abs(p[1] - s[1]), abs(p[0] - g[0]) + abs(p[1] - g[1])) > end_r:
+            along += 1
+            if along > OPEN_CROSS:
+                return _no("along a road")
+        else:
+            along = 0
+    if OCC is not None:
+        w = road_width or run_min
+        f = occ_field(w)
+        H, W = f.shape
+        xs = np.clip([p[0] for p in path], 0, W - 1)
+        ys = np.clip([p[1] for p in path], 0, H - 1)
+        if float(f[ys, xs].max()) > 0.5 / max(1.0, w):
+            return _no("building")
+    OPEN_STATS["fast"] += 1
+    return path
+
+
 def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pins=None):
     """Routed paths {link index: [corners]}, the snapped nodes {id: (x, y)},
     the node merge map {id: id} and what failed. Pins (where roads leave the
@@ -378,6 +591,8 @@ def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pi
     half off it)."""
     pins = pins or {}
     JOG_LET_GO.clear()
+    OPEN_STATS.clear()
+    OPEN_STATS["fast"] = 0
     # --- 1. junctions to corners, close ones merged -------------------------------------------
     arm_widths: dict = {}                   # node -> [(link index, width)]
     for i, l in enumerate(links):
@@ -550,10 +765,12 @@ def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pi
     from . import templates
     failed = []
     shapes_used: dict = {}
+    prog = _Progress("links", sum(1 for i in order if i not in paths))
     for i in order:
         l = links[i]
         if i in paths:
             continue
+        prog.step()
         # Routed toward a dead end, which has no heading and stops within
         # DEAD_END_REACH of where it really does.
         a, ea, b, eb, pts = l.u, "u", l.v, "v", l.pts
@@ -582,6 +799,10 @@ def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pi
             if fitted is not None:
                 path = fitted[0]
                 shapes_used[fitted[1]] = shapes_used.get(fitted[1], 0) + 1
+        open_ = path is None and i not in straight and hard is None and \
+            l.tags.get("junction") not in ("roundabout", "circular") and _open_country(l.pts, town)   # (a ring: searched)
+        if open_:
+            path = open_path(target, corner[a], corner[b], hs, ha, want, taken, i, l.width)
         t0, s0 = time.perf_counter(), STATES["searched"]
         for wide, run in ((1, want), (1.5, want), (2, 2), (3, 1)):
             if path is not None:
@@ -589,7 +810,7 @@ def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pi
             path = _route(target, corner[a], corner[b], hs, ha, wide, run, taken, i, reach, town,
                           BETA_MAIN if l.cls in MAIN else BETA, free_town=FREE_MAIN if l.cls in MAIN else 0.0,
                           near=near, limit=None if (wide, run) == (1, want) else RETRY_STATES, road_width=l.width,
-                          hard=hard)
+                          hard=hard, exact=not open_)
             if path is not None:
                 if (wide, run) != (1, want):
                     log(f"  link {i} ({l.cls}, ways {l.ways[:2]}): routed with band x{wide:g}, min run {run}")
@@ -600,7 +821,7 @@ def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pi
             # Albert Road, 2026-10-13).
             path = _route(target, corner[a], corner[b], None, None, 3, 1, taken, i, reach, town,
                           BETA_MAIN if l.cls in MAIN else BETA, free_town=FREE_MAIN if l.cls in MAIN else 0.0,
-                          near=near, limit=RETRY_STATES, road_width=l.width, hard=hard)
+                          near=near, limit=RETRY_STATES, road_width=l.width, hard=hard, exact=not open_)
             if path is not None:
                 log(f"  link {i} ({l.cls}, ways {l.ways[:2]}): routed with its headings let go")
         if path is None and JOG is not None:
@@ -608,10 +829,19 @@ def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pi
             # rather than none.
             path = _route_no_jog(target, corner[a], corner[b], hs, ha, JOG_LET_GO_BAND, want, taken, i, reach, town,
                                  BETA_MAIN if l.cls in MAIN else BETA, free_town=FREE_MAIN if l.cls in MAIN else 0.0,
-                                 near=near, limit=RETRY_STATES, road_width=l.width, hard=hard)
+                                 near=near, limit=RETRY_STATES, road_width=l.width, hard=hard, exact=not open_)
             if path is not None:
                 JOG_LET_GO.append(i)
                 log(f"  link {i} ({l.cls}, ways {l.ways[:2]}): routed with the jog rule let go")
+        if path is None and shapely.LineString(target).length > _PIECE_TILES:
+            # Last: a long link routed piece by piece along its line, each search a fresh
+            # budget (Country_cut's Wood Hill Lane, 1,165 tiles of open country past
+            # buildings: every search of it whole ran out of states; 2026-11-15).
+            path = _route_in_pieces(target, corner[a], corner[b], hs, ha, want, taken, i, reach, town,
+                                    BETA_MAIN if l.cls in MAIN else BETA,
+                                    FREE_MAIN if l.cls in MAIN else 0.0, near, l.width, hard, not open_)
+            if path is not None:
+                log(f"  link {i} ({l.cls}, ways {l.ways[:2]}): routed in pieces")
         took = time.perf_counter() - t0
         if took > SLOW_LINK_S:
             log(f"  link {i} ({l.cls}, ways {l.ways[:2]}): {took:.0f} s, "
@@ -625,6 +855,8 @@ def snap(nodes: dict, links: list, town: np.ndarray | None = None, log=print, pi
         for p in path[1:-1]:
             taken[p] = i
         _mark(near, path, l.width)
+    log(f"  open country drawn without a search: {OPEN_STATS['fast']}; searched after all: "
+        f"{ {k: v for k, v in OPEN_STATS.items() if k != 'fast'} }")
     log(f"  vanilla street shapes fitted: {sum(shapes_used.values())} "
         f"({', '.join(f'{k or chr(39) + chr(39)} {v}' for k, v in sorted(shapes_used.items(), key=lambda kv: -kv[1])[:8])})")
     return paths, corner, merged, failed
@@ -701,7 +933,9 @@ def _strokes(links, live, arms, through, merged, groups, corner, pins, fixed, he
     strokes.sort(key=lambda c: (min(RANK[links[i].cls] for i, _f in c),
                                 -sum(shapely.LineString(links[i].pts).length for i, _f in c)))
     routed = moved = split = 0
+    prog = _Progress("main roads whole", len(strokes))
     for chain in strokes:
+        prog.step()
         nodes_on = []                                 # the chain's nodes in order
         for i, fwd in chain:
             l = links[i]
@@ -726,9 +960,16 @@ def _strokes(links, live, arms, through, merged, groups, corner, pins, fixed, he
             target = list(shapely.LineString(pts).simplify(smooth).coords) if smooth else pts
             hs = _pin_heading(pins, s_node, pts) if s_node in pins else None
             hg = _pin_heading(pins, g_node, pts[::-1]) if g_node in pins else None
-            path = _route(target, corner[s_node], corner[g_node], hs, None if hg is None else _opposite(hg),
-                          1, run, taken, part[0][0], 0, town, BETA_MAIN, STROKE_BAND, STROKE_ALPHA, FREE_MAIN,
-                          near=near, road_width=width, stops=[corner[n] for n in nodes_on[c0 + 1:c1]])
+            path = None
+            open_ = _open_country(pts, town)
+            if open_:                               # open country: drawn, not searched (PLAN V2)
+                path = open_path(target, corner[s_node], corner[g_node], hs, None if hg is None else _opposite(hg),
+                                 run, taken, part[0][0], width)
+            if path is None:
+                path = _route(target, corner[s_node], corner[g_node], hs, None if hg is None else _opposite(hg),
+                              1, run, taken, part[0][0], 0, town, BETA_MAIN, STROKE_BAND, STROKE_ALPHA, FREE_MAIN,
+                              near=near, road_width=width, stops=[corner[n] for n in nodes_on[c0 + 1:c1]],
+                              exact=not open_)
             if path is None:
                 continue                              # its links are routed one by one later
             # Each inner junction onto the route: the route's corner nearest it,
@@ -902,9 +1143,58 @@ def _shift(p, h: int, amount: int):
 STATES = {"searched": 0}     # states searched, for the slow-link log
 
 
+def _heading_of(p, q):
+    """The one of the sixteen headings nearest the leg p -> q."""
+    deg = math.degrees(math.atan2(q[1] - p[1], q[0] - p[0])) % 360
+    return min(range(N), key=lambda h: _adiff(ANGLE[h], deg))
+
+
+def _join_straight(path):
+    """Corners with a corner dropped where the road runs straight on through it."""
+    out = list(path[:2])
+    for q in path[2:]:
+        p0, p1 = out[-2], out[-1]
+        a = (p1[0] - p0[0], p1[1] - p0[1])
+        b = (q[0] - p1[0], q[1] - p1[1])
+        if a[0] * b[1] == a[1] * b[0] and a[0] * b[0] + a[1] * b[1] > 0:
+            out[-1] = q
+        else:
+            out.append(q)
+    return out
+
+
+def _route_in_pieces(pts, s, g, h_start, h_arrive, run_min, taken, me, reach, town, beta, free_town, near,
+                     road_width, hard, exact):
+    """Corners from s to g along the line pts, routed in pieces of _PIECE_TILES at most
+    (each its own search: _route's budget is per search), or None. A piece leaves on the
+    heading the one before arrived on, so no joint bends; the last arrives on h_arrive."""
+    from shapely.ops import substring
+    line = shapely.LineString([s] + list(pts[1:-1]) + [g])
+    n = max(2, math.ceil(line.length / _PIECE_TILES))
+    cuts = [s] + [tuple(int(round(c)) for c in line.interpolate(k / n, normalized=True).coords[0])
+                  for k in range(1, n)] + [g]
+    path, h = [s], h_start
+    for k in range(n):
+        piece = substring(line, k / n, (k + 1) / n, normalized=True)
+        sub = [cuts[k]] + [tuple(c) for c in piece.coords[1:-1]] + [cuts[k + 1]]
+        last = k == n - 1
+        got = None
+        for wide, run in ((1, run_min), (2, 2), (3, 1)):
+            got = _route(sub, cuts[k], cuts[k + 1], h, h_arrive if last else None, wide, run, taken, me,
+                         reach if last else 0, town, beta, free_town=free_town, near=near,
+                         limit=None if wide == 1 else RETRY_STATES, road_width=road_width, hard=hard, exact=exact)
+            if got is not None:
+                break
+        if got is None:
+            return None
+        path += got[1:]
+        h = _heading_of(got[-2], got[-1])
+    return _join_straight(path)
+
+
 def _route(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach=0, town=None, beta=BETA,
            band_town=BAND, alpha_town=ALPHA, free_town=0.0, near=None, limit=None, road_width=None, hard=None,
-           stops=()):
+           stops=(), exact=True):
     """Corners from s to g, or None. A heading of None is free. Distance is
     from the real line with its ends moved to the snapped corners (a merged
     junction can sit some way off the line); how far a corner may stray and
@@ -917,8 +1207,12 @@ def _route(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach=0, town
     minimum, and while it is short of that a turn back the other way from
     the last costs REVERSE more. Searched exactly (EXACT_STATES at most),
     then leaning on the estimate GREEDY times (MAX_STATES); `limit` for
-    both instead, if given."""
+    both instead, if given. exact=False: only the second (open country drawn by
+    open_path and searched after all - an exact search there runs to its limit:
+    a band 40 tiles wide, 20 of them free)."""
     tries = ((1.0, EXACT_STATES), (GREEDY, MAX_STATES)) if limit is None else ((1.0, limit), (GREEDY, limit))
+    if not exact:
+        tries = tries[1:]
     for lean, cap in tries:
         path = _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town, beta,
                        band_town, alpha_town, free_town, lean, cap, near, road_width, hard, stops)
@@ -928,9 +1222,203 @@ def _route(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach=0, town
 
 
 def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town, beta,
-            band_town, alpha_town, free_town, lean, limit, near=None, road_width=None, hard=None, stops=()):
+             band_town, alpha_town, free_town, lean, limit, near=None, road_width=None, hard=None, stops=()):
+    """_searched, from ROUTE_CACHE when the same search was done before."""
+    if ROUTE_CACHE is None or s == g:
+        return _searched(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town, beta,
+                         band_town, alpha_town, free_town, lean, limit, near, road_width, hard, stops)
+    key = _search_key(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town, beta,
+                      band_town, alpha_town, free_town, lean, limit, near, road_width, hard, stops)
+    if key in ROUTE_CACHE:
+        ROUTE_CACHE_STATS["hit"] += 1
+        got = ROUTE_CACHE[key]
+        return None if got is None else list(got)
+    ROUTE_CACHE_STATS["miss"] += 1
+    path = _searched(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town, beta,
+                     band_town, alpha_town, free_town, lean, limit, near, road_width, hard, stops)
+    ROUTE_CACHE[key] = None if path is None else tuple(path)
+    return path
+
+
+_CONST_SKIP = {"ROUTE_CACHE", "ROUTE_CACHE_STATS", "STATES", "JOG_LET_GO", "HARD", "COST", "OCC", "GRID", "JOG",
+               "PROGRESS", "PROGRESS_EVERY", "PROGRESS_S", "CORRIDOR_BLOCK",
+               "OPEN_STATS", "OPEN_FAST", "OPEN_DENSITY", "OPEN_CROSS", "OPEN_TOL", "OPEN_RUN",
+               "OPEN_SHORT"}   # (none changes a search)
+
+
+def _constants() -> bytes:
+    """This module's settings (the upper-case names modes.prepare and the tests change),
+    the fields and caches left out."""
+    g = globals()
+    return repr(sorted((k, repr(v)) for k, v in g.items() if k.isupper() and not k.startswith("_")
+                       and k not in _CONST_SKIP
+                       and isinstance(v, (int, float, str, bool, tuple, list, dict, type(None))))).encode()
+
+
+def _taken_in(taken: dict, x0, y0, x1, y1, me) -> list:
+    """taken's corners inside the box, each with whether another link holds it (all the
+    search reads of it). taken only grows while snap() routes, so its corners are indexed
+    by cell as they come."""
+    ix = _TAKEN_INDEX
+    if ix["of"] is not taken or len(taken) < ix["n"]:
+        ix.update({"of": taken, "n": 0, "cells": {}})
+    if len(taken) > ix["n"]:
+        cells = ix["cells"]
+        for k in itertools.islice(taken, ix["n"], None):
+            cells.setdefault((k[0] >> _TAKEN_CELL, k[1] >> _TAKEN_CELL), []).append(k)
+        ix["n"] = len(taken)
+    out = []
+    for cx in range(x0 >> _TAKEN_CELL, (x1 >> _TAKEN_CELL) + 1):
+        for cy in range(y0 >> _TAKEN_CELL, (y1 >> _TAKEN_CELL) + 1):
+            for k in ix["cells"].get((cx, cy), ()):
+                if x0 <= k[0] <= x1 and y0 <= k[1] <= y1:
+                    out.append((k[0], k[1], taken[k] != me))
+    return sorted(out)
+
+
+def _search_key(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town, beta,
+                band_town, alpha_town, free_town, lean, limit, near, road_width, hard, stops) -> bytes:
+    """What _searched reads, hashed: the box it searches (as it works it out), every
+    field's squares in it (the jog rule's a turn's reach wider) - the fields read only where
+    a step may land (near, the obstacles, occupancy, the corners taken) only in its band
+    (_corridor), so a change elsewhere in the box (a passage cleared for the final routing)
+    leaves the search's key as it was -, its arguments and the module's settings."""
+    import hashlib
+    hsh = hashlib.blake2b(digest_size=20)
+    road_w = road_width or run_min
+    p = [s] + list(pts[1:-1]) + [g]
+    far = (BAND_OPEN if town is not None else band_town) * wide
+    x0 = int(math.floor(min(q[0] for q in p) - far - 2))
+    y0 = int(math.floor(min(q[1] for q in p) - far - 2))
+    x1 = int(math.ceil(max(q[0] for q in p) + far + 2))
+    y1 = int(math.ceil(max(q[1] for q in p) + far + 2))
+    pad = int(math.ceil(road_w / 2 + JOG_SIDE + 3))        # turn_ok reads this far beside a corner
+
+    def win(a, k=0):
+        if a is None:
+            hsh.update(b"-")
+            return
+        H, W = a.shape[:2]
+        if y0 - k >= 0 and x0 - k >= 0 and y1 + k < H and x1 + k < W:
+            w = np.ascontiguousarray(a[y0 - k:y1 + k + 1, x0 - k:x1 + k + 1])
+        else:                                            # off the map's edge: as _searched clips it
+            ys = np.clip(np.arange(y0 - k, y1 + k + 1), 0, H - 1)
+            xs = np.clip(np.arange(x0 - k, x1 + k + 1), 0, W - 1)
+            w = np.ascontiguousarray(a[np.ix_(ys, xs)])
+        hsh.update(f"{w.dtype}{w.shape}".encode())
+        hsh.update(w.tobytes())
+    gx, gy, _d = _corridor(shapely.LineString(p), x0, y0, x1, y1,
+                           max(far, band_town * wide) * (GRID_BAND if GRID is not None else 1.0))
+
+    def band(a):
+        if a is None:
+            hsh.update(b"-")
+            return
+        H, W = a.shape[:2]
+        w = np.ascontiguousarray(a[np.clip(gy, 0, H - 1), np.clip(gx, 0, W - 1)])
+        hsh.update(f"{w.dtype}{w.shape}".encode())
+        hsh.update(w.tobytes())
+    hsh.update(np.asarray(p, float).tobytes())
+    hsh.update(repr((h_start, h_arrive, float(wide), run_min, reach, float(beta), band_town, alpha_town,
+                     free_town, float(lean), limit, road_width, (x0, y0, x1, y1))).encode())
+    hsh.update(np.asarray(list(stops), float).tobytes())
+    hsh.update(_constants())
+    win(town)
+    band(near)
+    win(GRID)
+    win(COST)
+    if JOG is not None and COST is not None:
+        win(JOG.get("dist"), pad)
+        win(JOG.get("plots"), pad)
+    else:
+        hsh.update(b"nojog")
+    band(None if hard is None else occ_field(road_w, hard))
+    band(occ_field(road_w) if OCC is not None and OCC_WEIGHT > 0 else None)
+    tk = _taken_in(taken, x0, y0, x1, y1, me)
+    if tk:                                               # (the band's: a step lands only there)
+        inb = set(zip(gx.tolist(), gy.tolist())) if len(tk) > 64 else None
+        tk = [t for t in tk if (inb is not None and (t[0], t[1]) in inb) or
+              (inb is None and bool(((gx == t[0]) & (gy == t[1])).any()))]
+    hsh.update(repr(tk).encode())
+    return hsh.digest()
+
+
+def load_cache(path: str) -> int:
+    """ROUTE_CACHE from `path` (a new one if it is missing or unreadable); its size."""
+    import pickle
+    global ROUTE_CACHE
+    try:
+        with open(path, "rb") as f:
+            ROUTE_CACHE = pickle.load(f)
+    except (OSError, EOFError, pickle.UnpicklingError):
+        ROUTE_CACHE = {}
+    ROUTE_CACHE_STATS.update(hit=0, miss=0)
+    return len(ROUTE_CACHE)
+
+
+def save_cache(path: str) -> None:
+    import pickle
+    if ROUTE_CACHE is not None:
+        with open(path + ".tmp", "wb") as f:
+            pickle.dump(ROUTE_CACHE, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(path + ".tmp", path)
+
+
+CORRIDOR_BLOCK = 16          # tiles: the search box is looked at in blocks this size, and a block
+                             # wholly further from the line than any band reaches is left out
+                             # (its corners could never be stepped on: PLAN V1)
+_CURVES: dict = {}           # (heading, width, scale) -> curves(), worked out once
+_SWING: dict = {}            # (dx, dy) -> notches each heading must still swing to head < 90 off the goal
+
+
+def _curves(hd: int, width: int, scale: float) -> list:
+    key = (hd, width, scale)
+    got = _CURVES.get(key)
+    if got is None:
+        got = _CURVES[key] = curves(hd, width, scale)
+    return got
+
+
+def _swing(dx: int, dy: int) -> tuple:
+    """For each heading, the least notches it must turn to head less than 90 degrees
+    off the bearing (dx, dy) (the search's estimate)."""
+    got = _SWING.get((dx, dy))
+    if got is None:
+        a = _bearing(dx, dy)
+        ok = [b for b in range(N) if _adiff(ANGLE[b], a) < 90]
+        got = _SWING[(dx, dy)] = tuple(min(_notches(hd, b) for b in ok) for hd in range(N))
+    return got
+
+
+def _corridor(line, x0, y0, x1, y1, reach: float):
+    """The corners (xs, ys) of the box x0..x1, y0..y1 within `reach` of the line, and
+    their distances: the box in CORRIDOR_BLOCK blocks, those nearer than reach plus half
+    a block's diagonal measured corner by corner."""
+    B = CORRIDOR_BLOCK
+    bx = np.arange(x0, x1 + 1, B)
+    by = np.arange(y0, y1 + 1, B)
+    cx, cy = np.meshgrid(bx + (B - 1) / 2, by + (B - 1) / 2)
+    dblk = shapely.distance(shapely.points(cx.ravel(), cy.ravel()), line)
+    keep = np.flatnonzero(dblk <= reach + (B - 1) * math.sqrt(2) / 2 + 1)
+    if not len(keep):
+        return np.zeros(0, int), np.zeros(0, int), np.zeros(0)
+    ox, oy = np.meshgrid(np.arange(B), np.arange(B))
+    ox, oy = ox.ravel(), oy.ravel()
+    kx = bx[keep % len(bx)]
+    ky = by[keep // len(bx)]
+    xs = (kx[:, None] + ox[None, :]).ravel()
+    ys = (ky[:, None] + oy[None, :]).ravel()
+    inbox = (xs <= x1) & (ys <= y1)
+    xs, ys = xs[inbox], ys[inbox]
+    d = shapely.distance(shapely.points(xs, ys), line)
+    near = d <= reach
+    return xs[near], ys[near], d[near]
+
+
+def _searched(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town, beta,
+              band_town, alpha_town, free_town, lean, limit, near=None, road_width=None, hard=None, stops=()):
     """One A* search for _route: the estimate times `lean`, `limit` states."""
-    width = run_min                                  # min_run is the road's width (4 at least)
+    width = run_min                                 # min_run is the road's width (4 at least)
     road_w = road_width or run_min                   # the jog rule's width (its gap is from the edge)
     if s == g:
         return None
@@ -941,10 +1429,12 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
     y0 = int(math.floor(min(p[1] for p in pts) - far - 2))
     x1 = int(math.ceil(max(p[0] for p in pts) + far + 2))
     y1 = int(math.ceil(max(p[1] for p in pts) + far + 2))
-    gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
-    dist = shapely.distance(shapely.points(gx.ravel(), gy.ravel()), line).reshape(gx.shape)
+    # Only the corners a band can reach are worked out (beyond it a corner is never stepped
+    # on): the band is at most `far`, twice it on the grid mask.
+    gx, gy, dist = _corridor(line, x0, y0, x1, y1, max(far, band_town * wide) * (GRID_BAND if GRID is not None else 1.0))
     if town is None:
         band, alpha, free = band_town * wide, alpha_town, free_town
+        inside = None
     else:
         H, W = town.shape
         inside = town[np.clip(gy, 0, H - 1), np.clip(gx, 0, W - 1)]
@@ -991,7 +1481,7 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
     if hard is not None:
         f = occ_field(road_w, hard)
         FH, FW = f.shape
-        # half a square under the carriageway at least (the FFT leaves ~1e-16 everywhere)
+        # half a square under the carriageway at least
         blocked = f[np.clip(gy, 0, FH - 1), np.clip(gx, 0, FW - 1)] > 0.5 / max(1.0, road_w)
         blocked &= (np.hypot(gx - s[0], gy - s[1]) > end_r) & (np.hypot(gx - g[0], gy - g[1]) > end_r)
         weight = np.where(blocked, np.inf, weight)
@@ -1001,39 +1491,61 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
         f = occ_field(road_w)
         FH, FW = f.shape
         occw = OCC_WEIGHT * f[np.clip(gy, 0, FH - 1), np.clip(gx, 0, FW - 1)]
+    # The corners that may be stepped on: in the band and not blocked.
+    live = np.isfinite(weight)
     # The way the real line runs (degrees) at the point of it nearest each
     # corner: a step may not go more than 90 degrees from it, so a road never
     # doubles back on itself (with room to wander it would rather loop round
-    # than arrive on its heading with a jog).
-    along = shapely.line_locate_point(line, shapely.points(gx.ravel(), gy.ravel()))
+    # than arrive on its heading with a jog). Kept as a mask of the headings
+    # allowed at each corner.
+    lx, ly = gx[live], gy[live]
+    along = shapely.line_locate_point(line, shapely.points(lx, ly))
     p0 = shapely.line_interpolate_point(line, np.maximum(along - 2.0, 0.0))
     p1 = shapely.line_interpolate_point(line, np.minimum(along + 2.0, line.length))
     way = np.degrees(np.arctan2(shapely.get_y(p1) - shapely.get_y(p0),
-                                shapely.get_x(p1) - shapely.get_x(p0))).reshape(gx.shape) % 360
+                                shapely.get_x(p1) - shapely.get_x(p0))) % 360
+    okdir = np.zeros(len(lx), np.int64)
+    for hd_ in range(N):
+        dd = np.abs(ANGLE[hd_] - way) % 360
+        okdir |= (np.minimum(dd, 360 - dd) <= BACK_LIMIT).astype(np.int64) << hd_
+    # Every corner that may be stepped on, by its place in the box: (weight, headings
+    # allowed, density, occupancy, run before a bend there).
+    Wb = x1 - x0 + 1
+    zeros = [0.0] * len(lx)
+    cell = dict(zip(((ly - y0) * Wb + (lx - x0)).tolist(),
+                    zip(weight[live].tolist(), okdir.tolist(),
+                        cdens[live].tolist() if cdens is not None else zeros,
+                        occw[live].tolist() if occw is not None else zeros,
+                        run_here[live].tolist())))
+    has_c, has_o = cdens is not None, occw is not None
+    # The longest run counted (twice the longest minimum anywhere in the box, as before
+    # the corridor: read over the box's squares on the map).
+    cap = 2 * _run_cap(x0, y0, x1, y1, town, run_min)
 
     notch = beta * TURN_SHARE                # a turn of one notch
     grid_on = GRID is not None
+    arrive = [0] * N if h_arrive is None else [_notches(hd_, h_arrive) for hd_ in range(N)]
+    gxx, gyy = g
+    rr = reach * math.sqrt(2)
 
     def h(x, y, hd=None):
         """A lower bound on the cost to the goal: the straight distance, and a
         notch's cost for each notch the heading must still swing - to head
         less than 90 degrees off the goal, and to arrive on the heading
         wanted."""
-        dx, dy = g[0] - x, g[1] - y
-        dist = max(0.0, math.hypot(dx, dy) - reach * math.sqrt(2))
+        dx, dy = gxx - x, gyy - y
+        dist = max(0.0, math.hypot(dx, dy) - rr)
         if hd is None or hd == DONE:
             return dist
         turns = 0
         if max(abs(dx), abs(dy)) > reach + 2:
-            a = _bearing(dx, dy)
-            turns = min(_notches(hd, b) for b in range(N) if _adiff(ANGLE[b], a) < 90)
+            turns = _swing(dx, dy)[hd]
         if h_arrive is not None:
-            turns = max(turns, _notches(hd, h_arrive))
+            turns = max(turns, arrive[hd])
         return lean * (dist + notch * turns)
     # The first and last runs need half the minimum: the junction's own
     # width stands in for the rest.
     end_run = (run_min + 1) // 2
-    cap = int(run_here.max()) * 2 if np.size(run_here) else 2 * run_min
 
     # A test at the ends before searching: a road leaves s on h_start and
     # reaches g on h_arrive with a straight run of end_run, so those corners
@@ -1041,8 +1553,8 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
     # line). If not, no path exists at these headings, and the search would
     # only run to its limit to find out (a few squares here, not a band).
     def steppable(cx, cy, hd):
-        return (x0 <= cx <= x1 and y0 <= cy <= y1 and weight[cy - y0, cx - x0] != math.inf
-                and _adiff(ANGLE[hd], way[cy - y0, cx - x0]) <= BACK_LIMIT)
+        c = cell.get((cy - y0) * Wb + (cx - x0)) if x0 <= cx <= x1 and y0 <= cy <= y1 else None
+        return c is not None and (c[1] >> hd) & 1
     if h_start is not None:
         dx, dy = STEP[h_start]
         if not all(steppable(s[0] + dx * j, s[1] + dy * j, h_start)
@@ -1060,6 +1572,13 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
     tick = itertools.count()
     heap = [(h(s[0], s[1], st[2]), -0.0, next(tick), st) for st in starts]   # equal f: the deeper first
     seen = 0
+    # Per heading: its step, its cost a tile (length x slope), length x density's penalty.
+    step_cost = [LENGTH[k] * SLOPE_COST[SLOPE[k]] for k in range(N)]
+    dens_cost = [LENGTH[k] * COST_SCALE for k in range(N)]
+    dir_pen = [DIR_PENALTY[SLOPE[k]] for k in range(N)]
+    off_grid = [SLOPE[k] != "grid" for k in range(N)]
+    turned: dict = {}                                # turn_ok, once a corner and heading
+    s_need = None
     while heap:
         _f, neg, _t, st = heapq.heappop(heap)
         cost = -neg
@@ -1075,7 +1594,8 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
                 st = came[st]
                 out.append((st[0], st[1]))
             return out[::-1]
-        if max(abs(x - g[0]), abs(y - g[1])) <= reach and h_arrive in (None, hd) and run >= end_run                 and (x, y) != s:                     # at least one step
+        if max(abs(x - g[0]), abs(y - g[1])) <= reach and h_arrive in (None, hd) and run >= end_run \
+                and (x, y) != s:                     # at least one step
             done = (x, y, DONE, 0, 0)
             dc = cost + END_SHORT * math.dist((x, y), g)
             if dc < best.get(done, math.inf):
@@ -1086,22 +1606,36 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
         if seen > limit:
             STATES["searched"] += seen
             return None
-        need = run_here[y - y0, x - x0]
+        here = cell.get((y - y0) * Wb + (x - x0))
+        if here is not None:
+            need = here[4]
+        else:                                        # the start, off its own band (a merged junction)
+            if s_need is None:
+                s_need = _need_at(x, y, town, run_min)
+            need = s_need
         # Moves: (steps [(heading, count)], new heading, run after, last turn, turn cost).
         nrun = min(run + SPAN[hd], cap)
         moves = [([(hd, 1)], hd, nrun, 0 if nrun >= cap else last, 0.0)]
-        if run >= need and (not jog_on or turn_ok(x, y, hd, road_w, s, g, stops)):
-            for k, share in SHARP.items():
-                for sign in (1, -1):
-                    turn = k * sign
+        if run >= need:
+            if jog_on:
+                tk = (x, y, hd)
+                t_ok = turned.get(tk)
+                if t_ok is None:
+                    t_ok = turned[tk] = turn_ok(x, y, hd, road_w, s, g, stops)
+            else:
+                t_ok = True
+            if t_ok:
+                for k, share in SHARP.items():
+                    for sign in (1, -1):
+                        turn = k * sign
+                        back = REVERSE if last * turn < 0 and run < 2 * need else 0.0
+                        nh = (hd + turn) % N
+                        moves.append(([(nh, 1)], nh, SPAN[nh], sign, beta * share + back))
+                scale = 1.0 if need <= run_min else 2.0      # out of town, gentler
+                for kind, turn, pieces in _curves(hd, width, scale):
+                    sign = 1 if turn > 0 else -1
                     back = REVERSE if last * turn < 0 and run < 2 * need else 0.0
-                    nh = (hd + turn) % N
-                    moves.append(([(nh, 1)], nh, SPAN[nh], sign, beta * share + back))
-            scale = 1.0 if need <= run_min else 2.0      # out of town, gentler
-            for kind, turn, pieces in curves(hd, width, scale):
-                sign = 1 if turn > 0 else -1
-                back = REVERSE if last * turn < 0 and run < 2 * need else 0.0
-                moves.append((pieces, (hd + turn) % N, 0, sign, beta * CURVE_COST[kind] + back))
+                    moves.append((pieces, (hd + turn) % N, 0, sign, beta * CURVE_COST[kind] + back))
         for steps, nh, nr, nl, extra in moves:
             cx, cy = x, y
             nc = cost + extra
@@ -1109,16 +1643,18 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
             ok = True
             for sh, count in steps:
                 dx, dy = STEP[sh]
+                sc, dcs, dp = step_cost[sh], dens_cost[sh], dir_pen[sh]
+                ln = LENGTH[sh]
                 for _ in range(count):
                     cx, cy = cx + dx, cy + dy
                     if not (x0 <= cx <= x1 and y0 <= cy <= y1):
                         ok = False
                         break
-                    wgt = weight[cy - y0, cx - x0]
-                    if wgt == math.inf or _adiff(ANGLE[sh], way[cy - y0, cx - x0]) > BACK_LIMIT:
+                    c = cell.get((cy - y0) * Wb + (cx - x0))
+                    if c is None or not (c[1] >> sh) & 1:
                         ok = False
                         break
-                    if grid_on and SLOPE[sh] != "grid" and (_gridded(cx, cy) or _gridded(cx - dx, cy - dy)):
+                    if grid_on and off_grid[sh] and (_gridded(cx, cy) or _gridded(cx - dx, cy - dy)):
                         ok = False                   # off the grid where buildings are
                         break
                     owner = taken.get((cx, cy))
@@ -1126,11 +1662,11 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
                             min(abs(cx - s[0]) + abs(cy - s[1]), abs(cx - g[0]) + abs(cy - g[1])) > end_r:
                         ok = False
                         break
-                    nc += LENGTH[sh] * SLOPE_COST[SLOPE[sh]] * wgt
-                    if cdens is not None:
-                        nc += LENGTH[sh] * COST_SCALE * cdens[cy - y0, cx - x0] * DIR_PENALTY[SLOPE[sh]]
-                    if occw is not None:
-                        nc += LENGTH[sh] * occw[cy - y0, cx - x0]
+                    nc += sc * c[0]
+                    if has_c:
+                        nc += dcs * c[2] * dp
+                    if has_o:
+                        nc += ln * c[3]
                     corners.append((cx, cy))
                 if not ok:
                     break
@@ -1147,3 +1683,50 @@ def _search(pts, s, g, h_start, h_arrive, wide, run_min, taken, me, reach, town,
                 heapq.heappush(heap, (nc + h(cx, cy, nh), -nc, next(tick), ns))
     STATES["searched"] += seen
     return None
+
+
+def _need_at(x, y, town, run_min) -> int:
+    """The run before a bend at one corner (as _searched's run_here)."""
+    r = run_min if town is None or _at(town, x, y) else 2 * run_min
+    if GRID is not None and _gridded(x, y):
+        r = GRID_RUN * run_min
+    if COST is not None and JOG is not None and _at(COST, x, y) >= JOG_DENSITY:
+        r = JOG_RUN * r
+    return r
+
+
+def _run_cap(x0, y0, x1, y1, town, run_min) -> int:
+    """The longest run before a bend anywhere in the box (its squares clipped to the map,
+    as _searched reads them)."""
+    def sl(a):
+        H, W = a.shape[:2]
+        return a[min(max(y0, 0), H - 1):min(max(y1, 0), H - 1) + 1, min(max(x0, 0), W - 1):min(max(x1, 0), W - 1) + 1]
+    if town is None:
+        kinds = {run_min}
+        t = None
+    else:
+        t = sl(town).astype(bool)
+        kinds = set()
+        if t.any():
+            kinds.add(run_min)
+        if not t.all():
+            kinds.add(2 * run_min)
+    if GRID is not None and sl(GRID).any():
+        kinds.add(GRID_RUN * run_min)
+    m = max(kinds)
+    if COST is not None and JOG is not None:
+        dense = sl(COST) >= JOG_DENSITY
+        if dense.any():
+            g_ = sl(GRID).astype(bool) if GRID is not None else None
+            if g_ is not None and (dense & g_).any():
+                m = max(m, JOG_RUN * GRID_RUN * run_min)
+            rest = dense & ~g_ if g_ is not None else dense
+            if t is None:
+                if rest.any():
+                    m = max(m, JOG_RUN * run_min)
+            else:
+                if (rest & t).any():
+                    m = max(m, JOG_RUN * run_min)
+                if (rest & ~t).any():
+                    m = max(m, JOG_RUN * 2 * run_min)
+    return int(m)

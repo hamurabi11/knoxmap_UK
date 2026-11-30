@@ -73,7 +73,7 @@ def projector(map_dir: str):
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     b = info["bbox"]
     return info, Projector.build(b["south"], b["west"], b["north"], b["east"],
-                                 info["meters_per_tile"], info.get("rotation") or 0.0)
+                                 info["meters_per_tile"], info.get("rotation") or 0.0, warp=info.get("warp"))
 
 
 def whole(w: float) -> int:

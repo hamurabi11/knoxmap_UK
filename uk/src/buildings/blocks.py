@@ -189,6 +189,7 @@ SNAP_DEG = 45          # carried buildings are always squared to the tiles: the 
                        # (45 degrees on a straightened side street) is a staircase
 CLOSE = 0.6            # gaps this wide (each side) between a block's buildings close
 COURT_MIN = MIN_TILES  # a hole in a building this big is a courtyard, left open (smaller: built over)
+CUT_OFF_SHARE = 0.5    # a piece of a building a street cut off, this share of its main piece or less, goes
 BIG_TILES = 400        # a building this big (a school, a works), once turned to the grid,
 SQUARE_DEG = 12        # ...has every wall this near the grid made square to it: OSM draws
                        # its walls a few degrees apart, and a 60 m wall 3 degrees off is a
@@ -218,6 +219,14 @@ LONG_HOMES = {"terrace", "house", "houses", "semidetached_house", "detached", "r
 LONG_REACH = 20
 LONG_TURN_COST = 6     # ...turned the other way round only where that is this much nearer
 SIDE_NEAR = 10         # ...and stays on its side of each road this near the real building
+STREET_FIXES = True    # then (a road-graph map) trim and push, below (LOG 2026-10-27 #R1)
+PUSH_TILES = 2         # tiles a building still on the street is pushed back from it at most
+LANE_FIXES = True      # and service lanes under buildings ended, arched or gapped (lane_pass)
+PASSAGE_TILES = 12     # tiles a lane may run under a building as an archway (lanes.PASSAGE_CAP)
+LANE_END_REACH = 3     # tiles from a building a lane's dead end makes it a lane into the building
+CORNER_FIXES = "chamfer"   # corner buildings over a junction: "chamfer" (on), "setback" or None (corner_pass)
+CORNER_PAD = 4.0       # tiles past a junction's widest half width: its corner (street_causes' WEDGE_PAD)
+CHAMFER_MAX = 0.15     # share of a building a chamfer may take
 STREET_REACH = 3       # a block left with squares on the street as the road graph painted it
                        # (carriageway, bays, verge, pavement: wider than the roads step 5 keeps
                        # off) is moved up to this many tiles to where it has none, if the ground
@@ -242,10 +251,6 @@ END_REACH = 8          # a street carries nothing further than this past its end
 FRONT_NEAR_M = 15      # ...and any block this near its centre line fronts it, whatever
                        # lane runs closer behind
 MID_WINDOW_M = 15      # the midline between frontages, smoothed over this much street
-
-
-def ring_lonlat(ft):
-    return ft["geometry"]["coordinates"][0]
 
 
 class Ground:
@@ -738,12 +743,13 @@ def rect_cover(mask, side=RECT_TILES, most=RECT_COUNT):
     return keep
 
 
-def clear_lanes(map_dir, name, built, road_list) -> int:
+def clear_lanes(map_dir, name, built, road_list, keep=None) -> int:
     """Take service lanes off the ground where a building now stands on them,
     and with them any stretch of lane that then leads nowhere (left joined to
     no other road): a lane drawn through a house came out of its far wall.
     The ground under a lane taken off is the ground beside it. Both ground
-    maps (the drawn one and the base Build dresses from) are edited."""
+    maps (the drawn one and the base Build dresses from) are edited. `keep`:
+    squares of lane left under a building (lane_pass's archways)."""
     from scipy import ndimage
     carriage_colours = (C.MEDIUM_ASPHALT, C.DARKEST_ASPHALT, C.DARK_POTHOLE, C.LIGHT_POTHOLE)
     total = 0
@@ -764,7 +770,7 @@ def clear_lanes(map_dir, name, built, road_list) -> int:
                 dr.line([tuple(c) for c in r["game"].coords], fill=1, width=max(1, int(r["half"] * 2)))
         lane = np.array(lane_img, dtype=bool) & carriage
         other = carriage & ~lane                    # the streets, which stay
-        gone = lane & built
+        gone = lane & built & (~keep if keep is not None else True)
         kept = lane & ~gone
         # Lane pieces now joined to no street go too.
         lab, n = ndimage.label(kept | other)
@@ -1021,6 +1027,30 @@ def lonlat_to_px(proj, poly):
     return Polygon(ring(poly.exterior), [ring(r) for r in poly.interiors])
 
 
+def in_outline(info, proj):
+    """A test of whether a building (its outline in tiles) stands inside the map's drawn
+    outline (info["shape"]; warped Odiham's is the warp region's edge), by the middle of
+    its outline; None for a map without one. Outside it the road graph keeps only the
+    through roads (roadgraph/network._in_shape), so a building there has no street:
+    left out (LOG 2026-11-15 #2)."""
+    from generator.rendering.projection import shape_px
+    clip = shape_px(info.get("shape"), proj)
+    if clip is None:
+        return None
+    return lambda px: clip.contains(px.representative_point())
+
+
+def keep_px(ft, proj):
+    """A building KnoxMap placed (`keep`), its outline in tiles (a point for anything
+    that isn't a polygon)."""
+    g = shape(ft["geometry"])
+    if g.geom_type not in ("Polygon", "MultiPolygon"):
+        lon, lat = g.representative_point().coords[0]
+        return shapely.Point(proj.to_px(lat, lon))
+    g = max(getattr(g, "geoms", [g]), key=lambda p: p.area)
+    return Polygon([proj.to_px(lat, lon) for lon, lat in g.exterior.coords])
+
+
 def outlines_to_place(gj, real, proj, W, H, relations=None):
     """KnoxMap's buildings, split into those left to it (`keep`) and those
     placed here (`mine`): one with a real outline in the area (a way in
@@ -1155,7 +1185,7 @@ def square_big(ground, mine, proj):
     return squared, refused
 
 
-def lidar_buildings(ground, mine, keep, proj, W, H, rail=None):
+def lidar_buildings(ground, mine, keep, proj, W, H, rail=None, decks=None):
     """Step 3: LiDAR buildings no outline covers - OSM's gaps. Those that pass
     (big enough, clear of the outlines, in the cloud, not a tree) come back as
     new records for `mine`, placed by the registration and KnoxMap's moves of
@@ -1231,7 +1261,9 @@ def lidar_buildings(ground, mine, keep, proj, W, H, rail=None):
                                 ("outside the cloud", in_cloud < NEW_CLOUD),
                                 ("a tree", share < TREE_BUILDING_SHARE or above),
                                 # Parked carriages, canopies, kit (rail_kit; trains later).
-                                ("on the railway", rail is not None and rail.lidar_on(poly))) if bad]
+                                ("on the railway", rail is not None and rail.lidar_on(poly)),
+                                # A bridge's deck and parapets (streets/bridges.Decks).
+                                ("on a bridge", decks is not None and decks.lidar_on(poly))) if bad]
         if not why and len(cent):
             # The LiDAR's frame back into OSM's, by the registration of the
             # buildings around it; and KnoxMap's move of them, likewise.
@@ -1743,18 +1775,330 @@ def straighten_pass(at, mine, show=False):
                   f"{mask.shape[1]}x{mask.shape[0]} at {x0},{y0} (moved {d}{', turned' if turned else ''})")
 
 
-def painted_street(map_dir, name, shape_):
+def roadside_file(map_dir, name) -> str:
+    """The hand-over's roadside masks: <map>_roadside.orig.npz once this step has
+    trimmed them (STREET_FIXES; every run starts again from the hand-over's), else
+    <map>_roadside.npz."""
+    orig = os.path.join(map_dir, f"{name}_roadside.orig.npz")
+    return orig if os.path.exists(orig) else os.path.join(map_dir, f"{name}_roadside.npz")
+
+
+def painted_street(map_dir, name, shape_, side_only=False):
     """The street as the road graph's hand-over painted it, before this step:
     carriageway, parking bays, verge and pavement (<map>_roadgraph_tiles.npz,
-    <map>_roadside.npz). None on a map with no road graph."""
+    the roadside masks); `side_only`, the verge and pavement alone. None on a map
+    with no road graph."""
     tiles = os.path.join(map_dir, f"{name}_roadgraph_tiles.npz")
-    side = os.path.join(map_dir, f"{name}_roadside.npz")
+    side = roadside_file(map_dir, name)
     if not (os.path.exists(tiles) and os.path.exists(side)):
         return None
-    st = np.load(tiles)["owner"] != 0
     rs = np.load(side)
-    st = st | rs["parking"] | rs["verge"] | rs["pavement"]
+    if side_only:
+        st = rs["verge"] | rs["pavement"]
+    else:
+        st = (np.load(tiles)["owner"] != 0) | rs["parking"] | rs["verge"] | rs["pavement"]
     return st if st.shape == shape_ else None
+
+
+def service_lanes(map_dir, name, shape_):
+    """The service lanes' carriageway as the hand-over painted it (its tiles' links of
+    class service: <map>_roadgraph_state.pkl) and their dead ends (a routed lane's end
+    corner no other routed road ends at), or (None, None)."""
+    import pickle
+    tiles = os.path.join(map_dir, f"{name}_roadgraph_tiles.npz")
+    state = os.path.join(map_dir, f"{name}_roadgraph_state.pkl")
+    if not (os.path.exists(tiles) and os.path.exists(state)):
+        return None, None
+    owner = np.load(tiles)["owner"]
+    links, paths = pickle.load(open(state, "rb"))[:2]
+    svc = np.array([False] + [l.cls == "service" for l in links])
+    lane = svc[np.clip(owner, 0, len(links))]
+    return (lane, lane_ends(links, paths)) if lane.shape == shape_ else (None, None)
+
+
+def lane_ends(links, paths) -> list:
+    """The routed service lanes' dead ends: end corners no other routed road meets."""
+    from collections import Counter
+    ends = Counter(tuple(p[e]) for p in paths.values() for e in (0, -1))
+    inner = {tuple(q) for p in paths.values() for q in p[1:-1]}
+    return [tuple(p[e]) for i, p in paths.items() if links[i].cls == "service" for e in (0, -1)
+            if ends[tuple(p[e])] == 1 and tuple(p[e]) not in inner]
+
+
+def lane_pass(at, mine, street, lane, ends=(), show=False) -> tuple:
+    """LANE_FIXES (LOG 2026-10-28 #R2): every service lane a building stands on.
+    A lane whose dead end (`ends`) is under the building or within LANE_END_REACH of
+    it (a yard's, a lane drawn on into a house) ends at the building's face, as a
+    driveway does:
+    its squares under the building, and any of it then leading nowhere, are no longer
+    street (clear_lanes takes them off the ground). A lane reaching streets on both
+    sides goes through: where it cuts the building in two and is no longer under it
+    than PASSAGE_TILES, an archway - the building kept over it, its squares there a
+    passage (regional/passages.py leaves the ground floor out, clear_lanes keeps the
+    lane); else (it only clips the building, or runs too long under it) a gap - the
+    building's squares on the lane taken off. Returns (the
+    squares let go from the street, {building index: archway cells}, a tally)."""
+    from scipy import ndimage as ndi
+    H, W = at.owner.shape
+    lane = np.asarray(lane, bool) & np.asarray(street, bool)
+    built = at.owner > 0
+    open_lane = lane & ~built
+    lab, _n = ndi.label(open_lane, np.ones((3, 3), bool))
+    other = np.asarray(street, bool) & ~lane
+    reach = np.zeros(lab.max() + 1, bool)
+    reach[np.unique(lab[ndi.binary_dilation(other, np.ones((3, 3), bool)) & (lab > 0)])] = True
+    reach[0] = False
+    off = np.zeros((H, W), bool)
+    arches: dict = {}
+    tally = {"ended": 0, "archway": 0, "gap": 0, "squares ended": 0, "squares archway": 0, "squares gap": 0}
+    ids = np.unique(at.owner[lane & built])
+    objs = ndi.find_objects(at.owner)
+    for b in ids[ids > 0]:
+        sy, sx = objs[b - 1]
+        win = (slice(max(0, sy.start - 2), min(H, sy.stop + 2)), slice(max(0, sx.start - 2), min(W, sx.stop + 2)))
+        mine_b = at.owner[win] == b
+        u = mine_b & lane[win]
+        if not u.any():
+            continue
+        near = np.unique(lab[win][ndi.binary_dilation(u, np.ones((3, 3), bool)) & (lab[win] > 0)])
+        ys, xs = np.nonzero(u)
+        by = ndi.binary_dilation(mine_b, np.ones((3, 3), bool), iterations=LANE_END_REACH)
+        dead = any(win[1].start <= x < win[1].stop and win[0].start <= y < win[0].stop
+                   and by[min(y - win[0].start, by.shape[0] - 1), min(x - win[1].start, by.shape[1] - 1)]
+                   for x, y in ends)
+        if dead:
+            dangling = np.isin(lab[win], near[~reach[near]])
+            off[win] |= u | dangling
+            tally["ended"] += 1
+            tally["squares ended"] += int(u.sum())
+            continue
+        _parts, n_parts = ndi.label(mine_b & ~u)
+        length = max(np.ptp(xs), np.ptp(ys)) + 1
+        if n_parts >= 2 and length <= PASSAGE_TILES:
+            off[win] |= u
+            arches[int(b) - 1] = [[int(x + win[1].start), int(y + win[0].start)] for y, x in zip(ys, xs)]
+            tally["archway"] += 1
+            tally["squares archway"] += int(u.sum())
+        else:
+            at.owner[win][u] = 0
+            at.block_owner[win][u] = 0
+            tally["gap"] += 1
+            tally["squares gap"] += int(u.sum())
+            mine[int(b) - 1]["how"] = dict(mine[int(b) - 1].get("how") or {}, lane_gap=int(u.sum()))
+        if show:
+            print(f"    lane through {mine[int(b) - 1]['ft']['properties'].get('name') or mine[int(b) - 1]['id']}: "
+                  f"{'archway' if int(b) - 1 in arches else 'gap'} ({int(u.sum())} squares)")
+    return off, arches, tally
+
+
+def corner_points(map_dir, name) -> list:
+    """(corner, radius): every junction where three or more routed roads end, and every
+    turn inside a routed road, each with its widest arm's half width + CORNER_PAD
+    (checks/street_causes.py's junction-or-bend reach)."""
+    import pickle
+    from collections import Counter
+    from roadgraph import raster
+    state = os.path.join(map_dir, f"{name}_roadgraph_state.pkl")
+    if not os.path.exists(state):
+        return []
+    links, paths = pickle.load(open(state, "rb"))[:2]
+    ends = Counter(tuple(p[e]) for p in paths.values() for e in (0, -1))
+    width: dict = {}
+    for i, p in paths.items():
+        for e in (0, -1):
+            width[tuple(p[e])] = max(width.get(tuple(p[e]), 0), links[i].width)
+    out = [(c, width[c] / 2 + CORNER_PAD) for c, n in ends.items() if n >= 3]
+    for i, p in paths.items():
+        out += [(tuple(v), links[i].width / 2 + CORNER_PAD) for v in raster.vertices(p)[1:-1]]
+    return out
+
+
+def corner_pass(at, mine, street, corners, mode) -> dict:
+    """CORNER_FIXES prototype (LOG 2026-10-28 #R2): each building with squares on the
+    street within a junction's or bend's reach (`corners`, corner_points) -
+    "chamfer": its corner cut on a 45-degree line square to the way from the junction to
+    the building, through its furthest square on the street there (at most
+    CHAMFER_MAX of the building); "setback": moved up to PUSH_TILES away from the
+    junction (diagonally, or along the grid) onto free ground, the shift leaving fewest
+    on the street there. Returns a tally."""
+    from scipy import ndimage as ndi
+    H, W = at.owner.shape
+    street = np.asarray(street, bool)
+    on = street & (at.owner > 0)
+    yy, xx = np.mgrid[0:H, 0:W]
+    tally = {"buildings": 0, "squares off": 0, "refused": 0}
+    objs = ndi.find_objects(at.owner)
+    done = set()
+    for (cx, cy), r in corners:
+        x0, x1 = max(0, int(cx - r) - 1), min(W, int(cx + r) + 2)
+        y0, y1 = max(0, int(cy - r) - 1), min(H, int(cy + r) + 2)
+        disc = (xx[y0:y1, x0:x1] + 0.5 - cx) ** 2 + (yy[y0:y1, x0:x1] + 0.5 - cy) ** 2 <= r * r
+        for b in np.unique(at.owner[y0:y1, x0:x1][disc & on[y0:y1, x0:x1]]):
+            if b == 0 or b in done or objs[b - 1] is None:
+                continue
+            done.add(b)
+            sy, sx = objs[b - 1]
+            win = (slice(max(0, sy.start - PUSH_TILES), min(H, sy.stop + PUSH_TILES)),
+                   slice(max(0, sx.start - PUSH_TILES), min(W, sx.stop + PUSH_TILES)))
+            own = at.owner[win]
+            m = own == b
+            st = street[win]
+            here = int((m & st).sum())
+            ys, xs = np.nonzero(m)
+            gx, gy = xs + win[1].start + 0.5, ys + win[0].start + 0.5
+            d = np.array([gx.mean() - cx, gy.mean() - cy])
+            if not np.hypot(*d):
+                continue
+            d /= np.hypot(*d)
+            if mode == "chamfer":
+                sy_, sx_ = np.nonzero(m & st)
+                near = ((sx_ + win[1].start + 0.5 - cx) ** 2 + (sy_ + win[0].start + 0.5 - cy) ** 2) <= r * r
+                if not near.any():
+                    continue
+                diag = np.sign(d)                         # the 45-degree way off the junction
+                diag = diag / np.hypot(*diag) if diag.any() else d
+                proj = (gx - cx) * diag[0] + (gy - cy) * diag[1]
+                sp = (sx_[near] + win[1].start + 0.5 - cx) * diag[0] + (sy_[near] + win[0].start + 0.5 - cy) * diag[1]
+                cut = proj <= sp.max()
+                if cut.sum() > CHAMFER_MAX * len(xs):
+                    tally["refused"] += 1
+                    continue
+                gone = np.zeros_like(m)
+                gone[ys[cut], xs[cut]] = True
+                own[gone] = 0
+                at.block_owner[win][gone] = 0
+                tally["buildings"] += 1
+                tally["squares off"] += here - int(((own == b) & st).sum())
+                mine[int(b) - 1]["how"] = dict(mine[int(b) - 1].get("how") or {}, chamfer=int(gone.sum()))
+            else:
+                best = None
+                sgn = np.sign(d).astype(int)
+                for k in range(1, PUSH_TILES + 1):
+                    for step in ((sgn[1] * k, sgn[0] * k), (sgn[1] * k, 0), (0, sgn[0] * k)):
+                        if step == (0, 0):
+                            continue
+                        sh = _shifted(m, *step)
+                        if int(sh.sum()) != int(m.sum()) or (sh & (own > 0) & ~m).any():
+                            continue
+                        n = int((sh & st).sum())
+                        if n < here and (best is None or n < best[0]):
+                            best = (n, sh, step)
+                if best is None:
+                    tally["refused"] += 1
+                    continue
+                n, sh, (dy_, dx_) = best
+                blk = at.block_owner[win][m][0]
+                own[m] = 0
+                at.block_owner[win][m] = 0
+                own[sh] = b
+                at.block_owner[win][sh] = blk
+                fr = mine[int(b) - 1]["frame"]
+                mine[int(b) - 1]["frame"] = [fr[0], fr[1] + dx_, fr[2] + dy_, fr[3] + dx_, fr[4] + dy_]
+                mine[int(b) - 1]["how"] = dict(mine[int(b) - 1].get("how") or {}, setback=[int(dx_), int(dy_)])
+                tally["buildings"] += 1
+                tally["squares off"] += here - n
+            on = street & (at.owner > 0)
+    return tally
+
+
+def write_lane_passages(map_dir, name, mine, arches, proj) -> None:
+    """<map>_lane_passages.json: {OSM id: archway cells} (regional/passages.py)."""
+    path = os.path.join(map_dir, f"{name}_lane_passages.json")
+    json.dump({str(mine[i]["id"]): cells for i, cells in arches.items()}, open(path, "w"))
+
+
+def write_trim(map_dir, name, trim) -> None:
+    """The roadside masks without the trimmed squares (<map>_roadside.npz, which
+    trees.py, plots2.py and kerbs.py read; the hand-over's kept as
+    <map>_roadside.orig.npz, which every run starts again from)."""
+    path = os.path.join(map_dir, f"{name}_roadside.npz")
+    orig = os.path.join(map_dir, f"{name}_roadside.orig.npz")
+    if not os.path.exists(orig):
+        shutil.copy(path, orig)
+    with np.load(orig) as rs:
+        masks = {k: rs[k] for k in rs.files}
+    for k in ("verge", "pavement"):
+        masks[k] = masks[k] & ~trim
+    np.savez_compressed(path, **masks)
+
+
+def trim_street(street, side, built):
+    """STREET_FIXES' trim (LOG 2026-10-25 #8): where a building stands on the outer
+    tile of the pavement or verge (a side square beside ground that is not street),
+    that tile is no longer street - the pavement a tile narrower at a pinch point,
+    the building where it stands. (the street, the squares trimmed)"""
+    from scipy import ndimage as ndi
+    street, side, built = (np.asarray(m, bool) for m in (street, side, built))
+    outer = side & ndi.binary_dilation(~street, structure=np.ones((3, 3), bool))
+    cut = outer & built
+    return street & ~cut, cut
+
+
+def _shifted(m, dy, dx):
+    """A mask moved dy rows and dx columns, nothing wrapping round."""
+    out = np.zeros_like(m)
+    H, W = m.shape
+    out[max(0, dy):H + min(0, dy), max(0, dx):W + min(0, dx)] = m[max(0, -dy):H - max(0, dy), max(0, -dx):W - max(0, dx)]
+    return out
+
+
+def push_pass(at, mine, street, show=False) -> int:
+    """STREET_FIXES' push (LOG 2026-10-25 #8): each building still with squares on
+    `street`, most first, moved back from it along the grid axis from its squares
+    there to its middle by 1 or PUSH_TILES tiles - the shift leaving fewest on the
+    street, where that is fewer and lands on no other building (one in the way stops
+    it going further). Its frame follows it. Returns the buildings moved."""
+    from scipy import ndimage as ndi
+    H, W = at.owner.shape
+    street = np.asarray(street, bool)
+    objs = ndi.find_objects(at.owner)
+    on_by = np.bincount(at.owner[street & (at.owner > 0)], minlength=len(objs) + 1)
+    moved = 0
+    for lab in np.argsort(-on_by, kind="stable"):
+        if on_by[lab] == 0:
+            break
+        if lab == 0 or objs[lab - 1] is None:
+            continue
+        sy, sx = objs[lab - 1]
+        win = (slice(max(0, sy.start - PUSH_TILES), min(H, sy.stop + PUSH_TILES)),
+               slice(max(0, sx.start - PUSH_TILES), min(W, sx.stop + PUSH_TILES)))
+        own = at.owner[win]
+        m = own == lab
+        st = street[win]
+        ys, xs = np.nonzero(m & st)
+        if not len(ys):
+            continue
+        ay, ax_ = np.nonzero(m)
+        dy, dx = ay.mean() - ys.mean(), ax_.mean() - xs.mean()
+        step = (0, int(np.sign(dx))) if abs(dx) >= abs(dy) else (int(np.sign(dy)), 0)
+        if step == (0, 0):
+            continue
+        here, best = int((m & st).sum()), None
+        for k in range(1, PUSH_TILES + 1):
+            sh = _shifted(m, k * step[0], k * step[1])
+            if int(sh.sum()) != int(m.sum()) or (sh & (own > 0) & ~m).any():
+                break                                    # off the window's edge, or a neighbour in the way
+            on = int((sh & st).sum())
+            if on < here and (best is None or on < best[0]):
+                best = (on, sh, k)
+        if best is None:
+            continue
+        _on, sh, k = best
+        b = at.block_owner[win][m][0]
+        at.owner[win][m] = 0
+        at.block_owner[win][m] = 0
+        at.owner[win][sh] = lab
+        at.block_owner[win][sh] = b
+        i = int(lab) - 1
+        ddx, ddy = k * step[1], k * step[0]
+        fr = mine[i]["frame"]
+        mine[i]["frame"] = [fr[0], fr[1] + ddx, fr[2] + ddy, fr[3] + ddx, fr[4] + ddy]
+        mine[i]["how"] = dict(mine[i].get("how") or {}, pushed=[int(ddx), int(ddy)])
+        moved += 1
+        if show:
+            print(f"    pushed back: {mine[i]['ft']['properties'].get('name') or mine[i]['id']} {ddx},{ddy} "
+                  f"({here} -> {_on} squares on the street)")
+    return moved
 
 
 def carriageways(road_list, W, H):
@@ -2002,6 +2346,62 @@ def place_block(bi, members, mine, gaps_bng, shift, streets, all_roads, road_lis
                           "gave_way": int((mk & taken & (own == k + 1)).sum())}
 
 
+def street_cut_offs(pieces, final, street) -> list:
+    """Pieces of a building a street cut off, after the lots are cut: a piece (or a group of
+    touching pieces) apart from its building's biggest group, the straight gap between them
+    crossing the street (`street`: as built, service lanes left out - a lane through a
+    building may be an archway), and no more than CUT_OFF_SHARE of its size, goes (`pieces`
+    and `final` are edited). The straightened street runs over the real outline and leaves a
+    sliver on its far side, which became a building of its own - Linden House's, a "house" of
+    40 tiles across Maltings Close given a garden the length of the verge (LOG 2026-11-14 #2).
+    Returns [(index into mine, tiles)]."""
+    from collections import defaultdict
+    from scipy import ndimage as ndi
+    H, W = final.shape
+    by = defaultdict(list)
+    for n_, (i, _k, x0, y0, piece) in enumerate(pieces):
+        by[i].append(n_)
+    drop, out = set(), []
+    for i, ns in by.items():
+        if len(ns) < 2:
+            continue
+        xs0 = min(pieces[n_][2] for n_ in ns) - 1
+        ys0 = min(pieces[n_][3] for n_ in ns) - 1
+        xs1 = max(pieces[n_][2] + pieces[n_][4].shape[1] for n_ in ns) + 1
+        ys1 = max(pieces[n_][3] + pieces[n_][4].shape[0] for n_ in ns) + 1
+        x0b, y0b = max(0, xs0), max(0, ys0)
+        mine_ = np.zeros((min(H, ys1) - y0b, min(W, xs1) - x0b), bool)
+        for n_ in ns:
+            _i, _k, px, py, piece = pieces[n_]
+            mine_[py - y0b:py - y0b + piece.shape[0], px - x0b:px - x0b + piece.shape[1]] |= piece
+        lab, n_lab = ndi.label(mine_, structure=np.ones((3, 3)))
+        if n_lab < 2:
+            continue
+        sizes = ndi.sum(mine_, lab, range(1, n_lab + 1))
+        main = int(np.argmax(sizes)) + 1
+        _d, (iy, ix) = ndi.distance_transform_edt(lab != main, return_indices=True)
+        st = street[y0b:y0b + mine_.shape[0], x0b:x0b + mine_.shape[1]]
+        for k in range(1, n_lab + 1):
+            if k == main or sizes[k - 1] > CUT_OFF_SHARE * sizes[main - 1]:
+                continue
+            ys, xs = np.nonzero(lab == k)
+            j = int(np.argmin(_d[ys, xs]))
+            ax, ay, bx, by_ = xs[j], ys[j], ix[ys[j], xs[j]], iy[ys[j], xs[j]]
+            steps = max(abs(bx - ax), abs(by_ - ay), 1)
+            if not any(st[round(ay + (by_ - ay) * t / steps), round(ax + (bx - ax) * t / steps)]
+                       for t in range(steps + 1)):
+                continue
+            here = lab == k
+            for n_ in ns:
+                _i, _k, px, py, piece = pieces[n_]
+                if here[py - y0b:py - y0b + piece.shape[0], px - x0b:px - x0b + piece.shape[1]][piece].any():
+                    drop.add(n_)
+                    final[py:py + piece.shape[0], px:px + piece.shape[1]][piece] = 0
+            out.append((i, int(sizes[k - 1])))
+    pieces[:] = [p_ for n_, p_ in enumerate(pieces) if n_ not in drop]
+    return out
+
+
 def cut_into_lots(owner, n):
     """Step 7: the game builds each building on a rectangle that may not
     overlap another's, so a building whose rectangle would take in a
@@ -2104,24 +2504,18 @@ def clear_trees(map_dir, name, built):
             Image.fromarray(veg).save(vp, format="BMP")
 
 
-def main() -> int:
-    map_dir, area = sys.argv[1], sys.argv[2]
-    show = "--report" in sys.argv
-    rect_tiles = int(sys.argv[sys.argv.index("--rect") + 1]) if "--rect" in sys.argv else RECT_TILES
-    rect_count = int(sys.argv[sys.argv.index("--rect-count") + 1]) if "--rect-count" in sys.argv else RECT_COUNT
-    names = []
-    if "--streets" in sys.argv:
-        for a in sys.argv[sys.argv.index("--streets") + 1:]:
-            if a.startswith("--"):
-                break
-            names.append(a)
+def place(map_dir, area, names=(), show=False, rect_tiles=RECT_TILES, rect_count=RECT_COUNT):
+    """Steps 1-6 on the map, nothing written: what main writes and reports (and
+    checks/street_causes.py reads), as a namespace of this function's names."""
+    import types
+    names = list(names)
     name = os.path.basename(os.path.normpath(map_dir))
     with open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8") as f:
         info = json.load(f)
     names = names or streets_measured(map_dir, info)
     b = info["bbox"]
     proj = Projector.build(b["south"], b["west"], b["north"], b["east"],
-                           info["meters_per_tile"], info.get("rotation") or 0.0)
+                           info["meters_per_tile"], info.get("rotation") or 0.0, warp=info.get("warp"))
     W, H = proj.width, proj.height
     path = os.path.join(map_dir, f"{name}_buildings.geojson")
     orig = os.path.join(map_dir, f"{name}_buildings.orig.geojson")
@@ -2132,13 +2526,22 @@ def main() -> int:
     with open(os.path.join(area, "buildings.geojson"), encoding="utf-8") as f:
         real = {str(ft["properties"]["osm_id"]): ft for ft in json.load(f)["features"]}
     keep, mine = outlines_to_place(gj, real, proj, W, H, relation_outlines(map_dir, info))
+    inside = in_outline(info, proj)
+    outside = []
+    if inside is not None:
+        outside = [m["id"] for m in mine if not inside(m["px"])]
+        outside += [str(ft["properties"].get("osm_id")) for ft in keep if not inside(keep_px(ft, proj))]
+        mine = [m for m in mine if inside(m["px"])]
+        keep = [ft for ft in keep if inside(keep_px(ft, proj))]
     # Buildings on the railway (rail_kit): its own kept where they stand, a
     # footbridge left out (on the ground it would block the track).
     from buildings import rail_kit
     from generator import osm as _osm
     from generator.renderer import _is_polygon, classify
-    rail = rail_kit.RailLand(_osm.load_cache(os.path.join(map_dir, info["osm_cache"]), tuple(info["osm_bbox"])),
-                             area, classify, _is_polygon)
+    feats_ = _osm.load_cache(os.path.join(map_dir, info["osm_cache"]), tuple(info["osm_bbox"])) or []
+    rail = rail_kit.RailLand(feats_, area, classify, _is_polygon)
+    from streets.bridges import Decks
+    decks = Decks(feats_)
     for m in mine:
         tags = (real.get(m["id"], {}).get("properties", {}).get("tags") or m["ft"]["properties"])
         m["rail"] = rail.kind(tags, m["bng"])
@@ -2161,7 +2564,7 @@ def main() -> int:
                 and rail.kind(t, transform(TO_BNG, shape(ft["geometry"]))) == "footbridge")
     footbridges += [str(ft["properties"].get("osm_id")) for ft in keep if kept_bridge(ft)]
     keep = [ft for ft in keep if not kept_bridge(ft)]
-    corners = [proj.to_latlon(x, y) for x, y in ((0, 0), (W, 0), (0, H), (W, H))]
+    corners = [proj.to_latlon(x, y) for x, y in proj.border_px()]   # a warped map's edges bend
     es, ns = zip(*[TO_BNG(lon, lat) for lat, lon in corners])
     ground = Ground(area, (int(min(es)) - 5, int(min(ns)) - 5, int(max(es)) + 5, int(max(ns)) + 5))
 
@@ -2172,7 +2575,10 @@ def main() -> int:
     # lacks placed by them; then the slivers between near outlines read in
     # that registration, and the blocks registered again.
     register_blocks(ground, mine, groups_of(len(mine), list(neighbours_touching(mine)), size))
-    new, only = lidar_buildings(ground, mine, keep, proj, W, H, rail if rail else None)
+    new, only = lidar_buildings(ground, mine, keep, proj, W, H, rail if rail else None, decks if decks else None)
+    if inside is not None:
+        outside += [m["id"] for m in new if not inside(m["px"])]
+        new = [m for m in new if inside(m["px"])]
     mine += new
     with open(os.path.join(map_dir, "lidar_only.geojson"), "w", encoding="utf-8") as f:
         json.dump({"type": "FeatureCollection", "features": only}, f)
@@ -2200,14 +2606,78 @@ def main() -> int:
     painted = painted_street(map_dir, name, (H, W))
     if painted is not None:
         street_pass(at, mine, painted, carriageways(road_list, W, H), show)
+    # Then what is left on it (STREET_FIXES): the pavement a tile narrower where a
+    # building stands on its outer tile, and buildings pushed back up to PUSH_TILES
+    # (LOG 2026-10-25 #8's harness fixes, LOG 2026-10-27 #R1). `street` is the street
+    # as it now is; `trim` its squares let go (written to the roadside masks by main,
+    # those still under a building).
+    street, trim, pushed = painted, None, 0
+    on_painted = int((painted & (at.owner > 0)).sum()) if painted is not None else 0
+    if painted is not None and STREET_FIXES:
+        side = painted_street(map_dir, name, (H, W), side_only=True)
+        street, trim = trim_street(painted, side, at.owner > 0)
+        pushed = push_pass(at, mine, street, show)
+        trim &= at.owner > 0                      # what a pushed building left is street again
+        street = painted & ~trim
+    # Service lanes under buildings: ended at the building, an archway or a gap (lane_pass).
+    lane_off, arches, lane_tally = None, {}, {}
+    if painted is not None and LANE_FIXES:
+        lanes_, ends_ = service_lanes(map_dir, name, (H, W))
+        if lanes_ is not None:
+            lane_off, arches, lane_tally = lane_pass(at, mine, street, lanes_, ends_, show)
+            if trim is not None:
+                trim &= at.owner > 0                  # (a gap gives its squares back)
+            street = street & ~lane_off
+    corner_tally = {}
+    if painted is not None and CORNER_FIXES:
+        corner_tally = corner_pass(at, mine, street, corner_points(map_dir, name), CORNER_FIXES)
+        if trim is not None:
+            trim &= at.owner > 0
+
+    return types.SimpleNamespace(**{k: v for k, v in locals().items() if not callable(v) or k == "rail"})
+
+
+def main() -> int:
+    map_dir, area = sys.argv[1], sys.argv[2]
+    show = "--report" in sys.argv
+    rect_tiles = int(sys.argv[sys.argv.index("--rect") + 1]) if "--rect" in sys.argv else RECT_TILES
+    rect_count = int(sys.argv[sys.argv.index("--rect-count") + 1]) if "--rect-count" in sys.argv else RECT_COUNT
+    names = []
+    if "--streets" in sys.argv:
+        for a in sys.argv[sys.argv.index("--streets") + 1:]:
+            if a.startswith("--"):
+                break
+            names.append(a)
+    P = place(map_dir, area, names, show, rect_tiles, rect_count)
+    (name, gj, path, keep, mine, blocks, at, painted, road_list, ground, new, only, slivers, open_gaps, shifts,
+     gains, squared, refused, rows_joined, homes_joined, footbridges, proj) = (
+        P.name, P.gj, P.path, P.keep, P.mine, P.blocks, P.at, P.painted, P.road_list, P.ground, P.new, P.only,
+        P.slivers, P.open_gaps, P.shifts, P.gains, P.squared, P.refused, P.rows_joined, P.homes_joined,
+        P.footbridges, P.proj)
 
     # --- 7: lots that do not overlap; written -----------------------------------------------
     pieces, final, lost, count = cut_into_lots(at.owner, len(mine))
+    cut_off = []
+    if P.street is not None:
+        lane, _ends = service_lanes(map_dir, name, final.shape)
+        cut_off = street_cut_offs(pieces, final, P.street & ~lane if lane is not None else P.street)
     gj["features"] = placed_features(keep, mine, pieces, at.block_of, proj)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(gj, f)
+    street = P.street
+    if P.trim is not None:
+        trim = P.trim & (final > 0)               # (a piece lost to lots gives its squares back)
+        street = painted & ~trim
+        write_trim(map_dir, name, trim)
+    arch = np.zeros(final.shape, bool)
+    if P.lane_off is not None:
+        street = street & ~P.lane_off
+        for cells in P.arches.values():
+            for x, y in cells:
+                arch[y, x] = True
+    write_lane_passages(map_dir, name, mine, P.arches, proj)
     clear_trees(map_dir, name, final > 0)
-    lanes_cut = clear_lanes(map_dir, name, final > 0, road_list)
+    lanes_cut = clear_lanes(map_dir, name, final > 0, road_list, keep=arch)
 
     # --- report ------------------------------------------------------------------------------
     real_tiles = sum(int(round(m["px"].area)) for m in mine)
@@ -2216,7 +2686,12 @@ def main() -> int:
     sh = np.array(shifts)
     print(f"buildings {len(mine)} in {len(blocks)} blocks ({sum(len(b) > 1 for b in blocks)} of 2+); "
           f"{len(keep)} left to KnoxMap")
+    if P.outside:
+        print(f"  outside the map's outline (no streets there): {len(P.outside)} buildings left out: "
+              + ", ".join(P.outside[:12]))
     print(f"  near outlines: {len(slivers)} slivers of roof closed, {open_gaps} real gaps kept")
+    print(f"  cut off by a street: {len(cut_off)} pieces dropped ({sum(t for _i, t in cut_off)} tiles): "
+          + ", ".join(str(mine[i]["id"]) for i, _t in cut_off[:12]))
     print(f"  LiDAR ({ground.source}): registered {int((np.abs(sh).sum(1) > 0).sum())} blocks, "
           f"median shift {np.median(np.abs(sh[:, 0])):.1f},{np.median(np.abs(sh[:, 1])):.1f} m; "
           f"overlap {np.mean([g[0] for g in gains]):.2f} -> {np.mean([g[1] for g in gains]):.2f}")
@@ -2232,11 +2707,17 @@ def main() -> int:
           f"neighbour: {at.kept_apart}); gave way to a neighbour {at.given_way}; tiles trimmed off a road {at.trimmed}")
     print(f"  long buildings laid straight and whole in their block: {len(at.pulled_in)}")
     if painted is not None:
-        on_st = np.unique(at.block_owner[painted & (final > 0)])
+        on_st = np.unique(at.block_owner[street & (final > 0)])
         print(f"  blocks (or their pieces) moved off the painted street (up to {STREET_REACH} tiles): "
-              f"{len(at.off_street)} ({sum(n for _b, _d, n in at.off_street)} squares); "
-              f"still on it: {len(on_st[on_st > 0])} blocks, "
-              f"{int((painted & (final > 0)).sum())} squares")
+              f"{len(at.off_street)} ({sum(n for _b, _d, n in at.off_street)} squares)")
+        if P.trim is not None:
+            print(f"  then {P.on_painted} squares still on it: the pavement trimmed under buildings "
+                  f"{int(trim.sum())} squares, buildings pushed back (up to {PUSH_TILES}) {P.pushed}")
+        if P.lane_tally:
+            t = P.lane_tally
+            print(f"  service lanes under buildings: ended at the building {t['ended']} ({t['squares ended']} squares), "
+                  f"archways {t['archway']} ({t['squares archway']}), gaps {t['gap']} ({t['squares gap']})")
+        print(f"  still on the street: {len(on_st[on_st > 0])} blocks, {int((street & (final > 0)).sum())} squares")
     print(f"  rows of homes drawn one by one joined into one building each: {rows_joined} "
           f"({homes_joined} homes)")
     if show:

@@ -72,6 +72,7 @@ TARMAC = "blends_street_01_64"    # Rules.txt street3, the smooth tarmac
 SAND = "blends_natural_01_0"      # Rules.txt sand, as under vanilla's playgrounds
 SAND_RGB, GRASS_RGB = (210, 200, 160), (117, 117, 47)   # the same on the ground bitmap; medium grass
 
+FENCE_CLEAR = 2            # squares off a fenced pitch a garden's own boundary is left out
 COURT_W, COURT_L = 10, 24          # tennis: doubles width, length
 SERVICE = 6                        # tennis: service line from the net
 MODULE_W, MODULE_L = 18, 36        # tennis: a court and its run-off
@@ -485,7 +486,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     b = info["bbox"]
     proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
     W, H = proj.width, proj.height
     P = np.load(os.path.join(map_dir, f"{name}_plots.npz"))
     building, street = P["building"], P["street"]
@@ -574,7 +575,28 @@ def main() -> int:
                  for x, y in pts)
         return on * 2 > len(pts)
 
-    kept, dropped = [], 0
+    from ground.hedgerows import merge_collinear, runs_of, unit_steps
+
+    def off_the_courts(ft) -> list:
+        """A garden's boundary less its steps on a fenced pitch or within FENCE_CLEAR of it (the
+        pitch's own fence stands there: closeboard ran beside the chain-link, user 2026-11-29)."""
+        tl = (ft.get("properties") or {}).get("tiles")
+        if not tl:
+            return [ft]
+        steps_ = unit_steps(tl)
+        keep = np.array([not any(all(bx0 - FENCE_CLEAR <= x <= bx1 + FENCE_CLEAR and by0 - FENCE_CLEAR <= y <= by1 + FENCE_CLEAR
+                                     for x, y in st_) for bx0, by0, bx1, by1 in fenced) for st_ in steps_], bool)
+        if keep.all():
+            return [ft]
+        out_ = []
+        for i0, i1 in runs_of(keep):
+            tiles_ = merge_collinear([steps_[i0][0]] + [steps_[k][1] for k in range(i0, i1)])
+            ll = [proj.to_latlon(x, y) for x, y in tiles_]
+            out_.append({"type": "Feature", "properties": {**ft["properties"], "tiles": [[int(x), int(y)] for x, y in tiles_]},
+                         "geometry": {"type": "LineString", "coordinates": [[lo, la] for la, lo in ll]}})
+        return out_
+
+    kept, dropped, cut = [], 0, 0
     for ft in fc.get("features", []):
         src = (ft.get("properties") or {}).get("source")
         if src == "sports":
@@ -582,7 +604,9 @@ def main() -> int:
         if src not in ("plots", "inspire") and inside_fenced(ft):
             dropped += 1
             continue
-        kept.append(ft)
+        parts = off_the_courts(ft)
+        cut += parts != [ft]
+        kept += parts
     for st, line, osm_id in fences:
         ring = [proj.to_latlon(px, py) for px, py in line]
         kept.append({"type": "Feature",
@@ -629,7 +653,8 @@ def main() -> int:
     print(f"pitches on the map: {len(boxes)} {count}")
     print(f"playground sand outside the railings back to grass: {resanded // 2} tiles")
     print(f"left out (no room once squared): {len(left_out)} {left_out}")
-    print(f"tiles: {len(tiles)}; fence lines: {len(fences)}; OSM fences round them left out: {dropped}")
+    print(f"tiles: {len(tiles)}; fence lines: {len(fences)}; OSM fences round them left out: {dropped}; "
+          f"garden boundaries cut back: {cut}")
     print(f"vegetation cleared: {cleared // 2} tiles")
     for kind, box, osm_id in boxes:
         x0, y0, x1, y1 = box

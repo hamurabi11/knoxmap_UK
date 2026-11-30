@@ -67,6 +67,9 @@ def fetch(kind: str, e0: int, n0: int, e1: int, n1: int, path: str) -> None:
 
 def mosaic(kind: str, box, cache: str) -> np.ndarray:
     """Height grid for box (E0, N0, E1, N1), row 0 at the north edge."""
+    conf = os.path.join(os.path.dirname(cache), "area.json")   # never ask the EA for ground it has no survey of
+    if os.path.exists(conf) and json.load(open(conf, encoding="utf-8")).get("data") == "osm_only":
+        raise RuntimeError(f"{os.path.dirname(cache)} is at the osm_only data level: no LiDAR to read")
     e0, n0, e1, n1 = box
     out = np.full((n1 - n0, e1 - e0), np.nan, dtype="float32")
     for te in range(e0, e1, TILE_M):

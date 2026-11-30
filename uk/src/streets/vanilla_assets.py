@@ -20,7 +20,7 @@ import re
 import sys
 from collections import Counter
 
-UK = re.compile(r"_uk_\d\d")
+UK = re.compile(r"_uk_?\d\d")          # (our natural ground: blends_natural_01_uk01_<n>)
 # Our sheet -> vanilla's (the rest of the name is the same piece).
 SWAP = [("street_curbs_uk_01_blend_pavement", "street_curbs_01_blend_gravel"),
         ("street_curbs_uk_01", "street_curbs_01")]

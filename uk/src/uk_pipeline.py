@@ -12,8 +12,9 @@ run (--source and --area then needed):
     source          the source map (setup_area.py / new_map.py) the hand-over reads
     roads           the road graph's: "graph" | "cost-front" (handover --roads); or KnoxMap's own
                     (Settings.straight_roads, the map rendered again from the source's download,
-                    new_map.py --from-map): "knoxmap-as-mapped" (0), "knoxmap-straight" (1,
-                    KnoxMap's default), "knoxmap-square" (2: square where the buildings are)
+                    new_map.py --from-map): "knoxmap-as-mapped" (0), "knoxmap-straight" (1), "knoxmap-clean" (4: upstream's
+                    straight with short kinks squared, octilinear.CLEAN_MODE),
+                    "knoxmap-square" (-1: square where the buildings are, octilinear.GRID_BUILT_MODE)
     buildings       "lidar": blocks.py and lidar_outlines.py, the real outlines from the LiDAR;
                     "knoxmap": KnoxMap's own fitting at Build, and its uses from OSM's points
                     (blocks, lidar_outlines, split_units and shops left out)
@@ -32,12 +33,18 @@ run (--source and --area then needed):
                     vanilla stand-ins, streets/vanilla_assets.py on the loose tiles, the ground
                     compiled by vanilla rules, no listed builds; uk_check fails if one is left)
     world_cell      [x, y]: the map's world cell (knoxbuild.placement); null: packed automatically
-    compile         compile after validating
+    compile         compile after validating (and lay the ground cover: ground_cover; off, run
+                    --only ground_cover after compiling)
     backend         "rust" | "worlded" (KNOXMAP_BACKEND for the compile; null: compile_map's default)
+  Only when set (absent from other maps' uk.json):
+    true_map        1 the survey's buildings, 0 laid out for the game (knoxbuild/procedural.py)
+    zonal_kinds     false: a landuse zone does not say what a building is (no_zonal_kinds.on)
+
+An area at the osm_only data level leaves out the steps in NEEDS_LIDAR.
 
 Steps (Building_types/README.md): roads (the hand-over, or the render), blocks, lidar_outlines, split_units,
-shops, rails, plots2, trees, sports, rails_apply, kerbs, regional, roof_plan,
-listed, build, validate, compile. A step is skipped when its stamp - its
+shops, rails, plots2, trees, sports, hedgerows, rails_apply, kerbs, regional, roof_plan,
+listed, car_parks, build, surfaces, field_prune, country_tidy, validate, compile, ground_cover (after every compile). A step is skipped when its stamp - its
 command, its code (the chain's packages; Build's knoxbuild, the listed maker's
 folder), its options and the area's data
 files - is what it was when it last finished. Each step works on the map in
@@ -70,8 +77,11 @@ TOOLS = os.path.join(KNOX, "vendor", "PZMappingTools")
 PALETTE = os.path.join(BT, "palettes", "english.json")
 
 GRAPH_ROADS = ("graph", "cost-front")
-KNOXMAP_ROADS = {"knoxmap-as-mapped": 0, "knoxmap-straight": 1, "knoxmap-square": 2}
+# "knoxmap-square" is octilinear.GRID_BUILT_MODE (it said 2, upstream 1.8's routed roads, since 2026-11-09)
+KNOXMAP_ROADS = {"knoxmap-as-mapped": 0, "knoxmap-straight": 1, "knoxmap-clean": 4, "knoxmap-square": -1}
 ALIGNMENTS = ("real", "smart", "rectilinear", "rectangle")
+# What has nothing to read at the osm_only level: LiDAR, the point cloud, the list entries
+NEEDS_LIDAR = {"blocks", "lidar_outlines", "split_units", "shops", "decks", "trees", "hedgerows", "roof_plan", "listed"}
 DEFAULTS = {"area": None, "source": None, "roads": "graph", "buildings": "lidar", "building_alignment": None,
             "uk_assets": True,
             "lanes": False, "front_anchor": None,
@@ -102,12 +112,19 @@ def steps(m: str, a: str, s: dict) -> list[tuple[str, list, list, tuple]]:
         ("lidar_outlines", [py("buildings", "lidar_outlines.py"), m, a], chain, ()),
         ("split_units", [py("buildings", "split_units.py"), m, a], chain, ()),
         ("shops", [py("buildings", "shops.py"), m, a], chain, ()),
+        # a superstore's car park deck cut out of its outline by the LiDAR (car_parks lays it)
+        ("decks", [py("buildings", "decks.py"), m, a], chain, ()),
         ("rails", [py("streets", "rails.py"), m], chain, ()),
         ("plots2", [py("ground", "plots2.py"), m, a] +
          (["--inspire-attrs", inspire] if s["inspire_attrs"] and os.path.exists(inspire) else []),
          chain, ("inspire_attrs",)),
         ("trees", [py("ground", "trees.py"), m, a], chain, ()),
         ("sports", [py("ground", "sports.py"), m], chain, ()),
+        # field hedges from the LiDAR, their gateways, hedgerow trees, the hedge foot and field
+        # furniture: after plots2 (it rewrites the fences file whole), trees and sports; before
+        # kerbs (which sets aside any line its redrawn street would stand on) and Build
+        ("hedgerows", [py("ground", "hedgerows.py"), m, a], chain + [os.path.join(KNOX, "knoxbuild", "fences_uk.py")],
+         ("uk_assets",)),
         ("rails_apply", [py("streets", "rails.py"), m, "--apply"], chain, ()),
         ("kerbs", [py("streets", "kerbs.py"), m], chain, ("uk_assets",)),
         # UK assets off: the loose tiles' UK pieces swapped or left out
@@ -116,8 +133,21 @@ def steps(m: str, a: str, s: dict) -> list[tuple[str, list, list, tuple]]:
         ("roof_plan", [py("regional", "roof_plan.py"), m, a] + (["--dormers"] if s["dormers"] else []),
          chain, ("dormers",)),
         ("listed", [os.path.join(MAKER, "apply.py"), m, a], [MAKER], ()),
-        ("build", ["-m", "knoxbuild", m], [os.path.join(KNOX, "knoxbuild")],
-         ("rooms", "world_cell", "buildings", "building_alignment")),
+        # the car parks laid out from their polygons (PLAN K): bays, aisles, islands, a supermarket's
+        # zones, by CP-SAT; after the roads, kerbs and fronts are final, before Build lays their tiles
+        ("car_parks", [py("carparks", "car_parks.py"), m], [py("carparks")], ("uk_assets",)),
+        ("build", ["-m", "knoxbuild", m], [os.path.join(KNOX, "knoxbuild"), os.path.join(HERE, "gardens")],
+         ("rooms", "world_cell", "buildings", "building_alignment") +
+         tuple(k for k in ("true_map", "zonal_kinds") if k in s)),
+        # the pavements' own surfaces (tarmac, blocks, setts, York stone) into the ground Build made:
+        # every step to Build reads the pavement as PALE_CONCRETE (streets/pavement_surfaces.py)
+        ("surfaces", [py("streets", "pavement_surfaces.py"), m], chain, ("uk_assets",)),
+        # the standing corn off any square the finished ground made track or margin (ground/field_life.py)
+        ("field_prune", [py("ground", "field_life.py"), m, "--prune"], chain, ("uk_assets",)),
+        # the last tidy against the finished ground: no tree, bush or other vegetation, no field
+        # hedge or countryside tile on a road, pavement, parking bay, track or surfaced square
+        # (kerbs, Build and the surfaces step pave after trees and hedgerows ran: ground/country_tidy.py)
+        ("country_tidy", [py("ground", "country_tidy.py"), m], chain, ("uk_assets",)),
         ("validate", [os.path.join(KNOX, "tools", "validate_tbx.py"), os.path.join(m, "buildings")],
          [os.path.join(KNOX, "tools", "validate_tbx.py")], ()),
         # UK assets off: no UK tile left anywhere in the map; the vanilla rules for its ground
@@ -129,6 +159,12 @@ def steps(m: str, a: str, s: dict) -> list[tuple[str, list, list, tuple]]:
         ("compile", [os.path.join(KNOX, "tools", "compile_map.py"), m] +
          (["--backend", s["backend"]] if s.get("backend") else []),
          [os.path.join(KNOX, "tools", "compile_map.py")], ("backend",)),
+        # the ground cover (twigs, stones, leaf litter) into the compiled lots and the biome maps the
+        # foraging zones come from (PLAN P6): after every compile, as a compile empties the lots.
+        # Skipped with the compile; a map compiled on its own (compile false: compile_map.py or
+        # compile_region.py) runs it after with --only ground_cover
+        ("ground_cover", [os.path.join(KNOX, "tools", "uk_biome_maps.py"), m],
+         [os.path.join(KNOX, "tools", "uk_biome_maps.py")], ()),
     ]
 
 
@@ -185,6 +221,15 @@ def switches(m: str, s: dict) -> None:
             if d.get("building_alignment") != s["building_alignment"]:
                 d["building_alignment"] = s["building_alignment"]
                 json.dump(d, open(sp, "w", encoding="utf-8"), indent=2)
+    if "zonal_kinds" in s:
+        flag("no_zonal_kinds.on", not s["zonal_kinds"])
+    if s.get("true_map") in (0, 1):
+        sp = os.path.join(m, "settings.json")
+        if os.path.exists(sp):
+            d = json.load(open(sp, encoding="utf-8"))
+            if d.get("true_map") != s["true_map"]:
+                d["true_map"] = s["true_map"]
+                json.dump(d, open(sp, "w", encoding="utf-8"), indent=2)
     if s.get("world_cell"):
         sys.path.insert(0, KNOX)
         from knoxbuild import placement
@@ -233,13 +278,18 @@ def main() -> int:
     if s["roads"] not in GRAPH_ROADS and s["roads"] not in KNOXMAP_ROADS:
         print(f"uk.json roads {s['roads']!r}: one of {GRAPH_ROADS + tuple(KNOXMAP_ROADS)}")
         return 2
-    skip = {"compile"} if not s.get("compile") else set()
+    skip = {"compile", "ground_cover"} if not s.get("compile") else set()
+    if arg("--only") == "ground_cover":            # after a compile of its own
+        skip.discard("ground_cover")
     # UK assets on: nothing to swap or check; off: no listed builds (they are made of UK kits)
-    skip |= {"vanilla_assets", "uk_check", "vanilla_rules"} if s.get("uk_assets", True) else {"listed"}
+    skip |= {"vanilla_assets", "uk_check", "vanilla_rules"} if s.get("uk_assets", True) else {"listed", "surfaces", "hedgerows"}
     if s.get("buildings") == "knoxmap":            # KnoxMap fits the outlines itself at Build
         # ...and finds their uses from OSM's points, as it always has: units and uses in real
         # coordinates (split_units, shops) carry through blocks.py's LiDAR frames
         skip |= {"blocks", "lidar_outlines", "split_units", "shops"}
+    from area import area_conf
+    if not area_conf.has_lidar(area):
+        skip |= NEEDS_LIDAR
     plan = [st for st in steps(m, area, s) if st[0] not in skip]
     names = [st[0] for st in plan]
     if "--list" in a:
@@ -254,7 +304,7 @@ def main() -> int:
 
     stamps_path = os.path.join(md, "uk_pipeline.json")
     stamps = json.load(open(stamps_path, encoding="utf-8")) if os.path.exists(stamps_path) else {}
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", KNOXMAP_UK_MAP="1")
     if s.get("backend"):
         env["KNOXMAP_BACKEND"] = s["backend"]
     area_sig = area_signature(area)

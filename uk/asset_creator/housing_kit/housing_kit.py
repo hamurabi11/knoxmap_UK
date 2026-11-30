@@ -113,7 +113,7 @@ def multi_brick(tones, share, mortar, kind="stretcher", sigma=3, dark=(), header
     return make
 
 
-def pebbledash(rng, paint=(214, 204, 178), glint=(1.10, 1.16), cap=255):
+def pebbledash(rng, paint=(214, 204, 178), glint=(1.10, 1.16), cap=255, shade=(0.76, 0.82)):
     """1930s pebbledash, painted cream: stones thrown into the render in
     2 px clumps, lit on top, a 2 px shadow under each; a broad mottle.
     Review (2026-10-19): single-pixel stones 3-8% off the paint averaged
@@ -124,24 +124,40 @@ def pebbledash(rng, paint=(214, 204, 178), glint=(1.10, 1.16), cap=255):
     lit = stones & (rng.random((192, WK.FACE)) < 0.6)
     tex[lit] *= rng.uniform(*glint)
     under = (np.roll(stones, 1, 0) | np.roll(stones, 2, 0)) & ~stones
-    tex[under] *= rng.uniform(0.76, 0.82)
+    tex[under] *= rng.uniform(*shade)
     mottle = ndimage.gaussian_filter(rng.normal(0, 1, (192, WK.FACE)), 3, mode="wrap")
     tex *= (1 + 0.02 * mottle / max(mottle.std(), 1e-6))[..., None]   # round 2: smaller and fainter (blotches at ±4%)
     return np.minimum(tex, cap)
 
 
-def boards_70s(rng, rgb=(90, 64, 46), board=5):
-    """Dark-stained horizontal boarding, 5 px boards (near vanilla siding's):
-    a lap shadow under each, its top edge lit; a stained timber string course
-    at the floor line (review, 2026-10-19: the listed maker's 12 px boards at
-    a darker stain read as a glazed curtain wall)."""
-    tex = np.zeros((192, WK.FACE, 3))
-    for y in range(0, 192, board):
-        tone = np.array(rgb, float) * rng.uniform(0.95, 1.05)
-        for d in range(min(board, 192 - y)):
-            k = 1.12 if d == 0 else (0.65 if d == board - 1 else 1.0)
-            tex[y + d] = tone * k + rng.normal(0, 2, (WK.FACE, 1))
-    tex[-2:] = (60, 44, 34)
+def boards_70s(rng, rgb=(140, 85, 48), board=10):
+    """Stained horizontal shiplap (1960s-70s upper floors). Review history:
+    the listed maker's 12 px boards at a darker stain read as a glazed curtain
+    wall (2026-10-19), so 5 px boards; style review (2026-11-16): 5 px boards
+    averaged to a dark band at 1x, read as shadow, not timber. Now 10 px
+    boards (150 mm shiplap), each its own stain, a lit top edge, the grain
+    along it, a two-row lap shadow under it, butt joints staggered board to
+    board. Texture review (2026-11-16): a stain of mean (85, 60, 45) sat on the
+    brown brick value (a dark band); now a warm cedar / Sadolin orange-brown,
+    the lit edge brighter. A timber string course
+    at the floor line."""
+    FACE = WK.FACE
+    tex = np.zeros((192, FACE, 3))
+    prof = np.ones(board)
+    prof[0], prof[1] = 1.38, 1.18                                # the board's rounded, lit top edge
+    prof[-3], prof[-2], prof[-1] = 0.92, 0.62, 0.42              # the lap's shadow
+    for k, y in enumerate(range(0, 192, board)):
+        n = min(board, 192 - y)
+        tone = np.array(rgb, float) * rng.uniform(0.9, 1.1) * np.array([1, 1, rng.uniform(0.96, 1.04)])
+        grain = ndimage.gaussian_filter(rng.normal(0, 1, (n, FACE)), (0.5, 5), mode="wrap")
+        grain /= max(grain.std(), 1e-6)
+        face = tone * (1 + 0.05 * grain)[..., None] * prof[:n, None, None]
+        face += rng.normal(0, 1.5, (n, FACE, 1))
+        if k % 3 == 1:                                          # a butt joint now and then (more read as brick)
+            face[1:-2, int(rng.integers(0, FACE))] *= 0.78
+        tex[y:y + n] = face
+    tex[-3:] = (66, 48, 37)                                      # the string course at the floor
+    tex[-3] *= 1.25
     return tex
 
 
@@ -152,7 +168,10 @@ def panel_70s(rng, rgb=(204, 202, 194)):
     tex = np.full((192, WK.FACE, 3), rgb, float) + rng.normal(0, 3, (192, WK.FACE, 1))
     tex *= (1 - 0.04 * np.exp(-np.arange(192) / 24))[:, None, None]
     tex[:, :1] *= 0.88                                       # the cover strip over each joint
-    tex[:2] *= 0.85                                          # the eaves' edge
+    tex *= (1 - 0.035 * np.arange(WK.FACE) / WK.FACE)[None, :, None]   # each panel a little shaded across (round 3)
+    # the eaves' shadow (drains package, 2026-11-17): the wall's thin top takes row 0 (wall_kit.paint),
+    # lit; a 2 px 0.85 band under it read as a pale cap line along the eave over a darker one
+    tex[:6] *= np.array([0.58, 0.64, 0.72, 0.82, 0.9, 0.96])[:, None, None]
     tex[-2:] = (230, 228, 220)
     return tex
 
@@ -189,7 +208,7 @@ def shiplap(rng, rgb=(230, 226, 214), board=16):
     for y in range(0, 192, board):
         tone = np.array(rgb, float) * rng.uniform(0.97, 1.02)
         for d in range(min(board, 192 - y)):
-            k = 0.72 if d < 2 else (1.04 if d == 2 else 1.0 - 0.004 * d)
+            k = (0.46, 0.6, 0.8)[d] if d < 3 else (1.05 if d == 3 else 1.0 - 0.004 * d)   # the lap's shadow (photos)
             tex[y + d] = tone * k + rng.normal(0, 2, (WK.FACE, 1))
     return tex
 
@@ -231,8 +250,10 @@ CILL_BAND = slice(120, 140)      # review (2026-10-19): 2 courses read as a pin-
 # Review (2026-10-19): at (126, 80, 67) it could not be told from the 1950s
 # and Edwardian reds; now a purple-brown multi, a wider spread, about one
 # brick in eight burnt dark, a few orange.
-_IW_COUNCIL = ([(122, 72, 70), (110, 66, 66), (134, 84, 76), (84, 54, 56), (150, 92, 66), (116, 78, 72)],
-               [0.28, 0.24, 0.18, 0.12, 0.06, 0.12], (102, 94, 88))
+# Style review (2026-11-16): that read as a muddy purple; lifted to a soft red-brown, the dark and
+# orange bricks kept for the spread.
+_IW_COUNCIL = ([(145, 72, 55), (132, 66, 52), (154, 82, 62), (120, 67, 60), (166, 94, 64), (138, 78, 62)],
+               [0.28, 0.24, 0.18, 0.12, 0.06, 0.12], (110, 100, 92))
 # Post-war council: Fletton commons, salmon-pink with dark kiss marks.
 _FLETTON = ([(170, 104, 86), (160, 96, 80), (178, 112, 92), (150, 90, 78), (166, 106, 90)],
             [0.3, 0.25, 0.2, 0.12, 0.13], (136, 128, 120))
@@ -246,7 +267,164 @@ _BUFF_80S = ([(200, 172, 120), (188, 160, 110), (208, 182, 130), (176, 148, 102)
 # orange), a band of buff bricks under the cills.
 _RED_80S = ([(160, 78, 58), (148, 70, 54), (168, 88, 64), (134, 66, 52), (154, 84, 66)],
             [0.3, 0.25, 0.2, 0.12, 0.13], (142, 128, 116))
+# Victorian polychrome (2026-11-15): a soft red stock and a buff one for its
+# bands, the same shares and dark set (banded draws both from one state).
+_RED_VIC = ([(150, 70, 54), (138, 62, 50), (160, 80, 60), (120, 58, 48)], [0.4, 0.3, 0.2, 0.1], (150, 134, 116))
+_BUFF_VIC = ([(204, 176, 124), (192, 164, 114), (212, 186, 134), (180, 152, 106)], [0.4, 0.3, 0.2, 0.1],
+             (150, 134, 116))
+# 1980s neo-Georgian: a brighter, smoother red than the starter terrace's.
+_RED_NEO = ([(170, 74, 56), (160, 68, 52), (178, 84, 62), (146, 64, 50), (168, 80, 62)],
+            [0.3, 0.25, 0.2, 0.12, 0.13], (156, 142, 128))
+_BUFF_NEO = ([(206, 180, 128), (196, 170, 118), (212, 188, 136), (186, 160, 112), (200, 174, 124)],
+             [0.3, 0.25, 0.2, 0.12, 0.13], (156, 142, 128))
 
+
+def rustic_brick(rng):
+    """Inter-war rustic facings (2026-11-15): wire-cut multis in brown-red,
+    plum and orange, short dark scratch strokes across each face, a dark
+    mortar; stretcher bond (cavity walls)."""
+    tones = np.array([(132, 70, 54), (116, 62, 56), (148, 84, 58), (98, 56, 54), (156, 96, 66)], float)
+    share = np.array([0.3, 0.24, 0.2, 0.13, 0.13])
+
+    def brick(w, h):
+        face = np.full((h, w, 3), tones[rng.choice(len(tones), p=share)] * rng.uniform(0.95, 1.05))
+        face += rng.normal(0, 4, (h, w, 1))
+        for _ in range(max(1, w // 5)):                      # the wire-cut scoring
+            y, x = rng.integers(0, h), rng.integers(0, max(1, w - 3))
+            face[y, x:x + rng.integers(2, 5)] *= 0.78
+        return face
+    tex = WK.bond_texture(brick, (92, 84, 78), rng, "stretcher")
+    tex[:2] *= 0.8
+    return tex
+
+
+def airey(rng, rgb=(176, 166, 150), plank=16):
+    """Airey precast planks: courses lapped about 250 mm deep, an exposed-
+    aggregate concrete face, a deep shadow under each lap, a lit top edge.
+    History: 12 px pale planks read as vinyl siding (2026-11-15); then 10 px
+    with post lines (style review); reference photos (2026-11-16): 250 mm
+    planks, a warm grey. Round 3 review: warmer sand-grey, coarse aggregate
+    (2 px clumps at 2x), no regular upright joints (a butt joint here and
+    there, staggered), a deeper lap shadow."""
+    FACE = WK.FACE
+    tex = np.zeros((192, FACE, 3))
+    for y in range(0, 192, plank):
+        tone = np.array(rgb, float) * rng.uniform(0.95, 1.04)
+        n = min(plank, 192 - y)
+        face = tone + rng.normal(0, 4, (n, FACE, 1))
+        dark = ndimage.binary_dilation(rng.random((n, FACE)) < 0.05, np.ones((2, 2), bool))
+        pale = ndimage.binary_dilation(rng.random((n, FACE)) < 0.025, np.ones((2, 2), bool)) & ~dark
+        face[dark] *= 0.8                                    # dark aggregate
+        face[pale] *= 1.12                                   # pale flint and quartz chips
+        face *= np.linspace(1.04, 0.92, n)[:, None, None]    # the plank's face tips out at the foot
+        face[0] *= 1.14
+        if n == plank:
+            face[-3] *= 0.6
+            face[-2] *= 0.45
+            face[-1] *= 0.36
+            if rng.random() < 0.5:                           # a butt joint, staggered plank to plank
+                face[1:-3, int(rng.integers(0, FACE))] *= 0.7
+        tex[y:y + n] = face
+    return tex
+
+
+tile_hung_tinted = WK.tile_hung_tinted     # (moved to wall_kit 2026-11-16: the listed maker's tile_hung uses it too)
+
+
+def concrete_panel_garage(rng, rgb=(152, 152, 145)):
+    """Precast concrete sectional garage panels (1950s-70s council lock-up courts; garages
+    package 2026-11-17, look-only photos asset_creator/reference/lockup_garages): a fine
+    exposed-aggregate (pebble) face in a pale grey-buff, a slim post every 1.25 m (80 px) with
+    a lit edge and a shadow, panels a little different in tone, a pale concrete coping at the
+    top under the eaves' shadow, green-grey drip streaks under it and a darker damp foot."""
+    FACE = WK.FACE                                           # a metre: a post every metre
+    tex = np.zeros((192, FACE, 3))
+    tex[:, :FACE // 2] = np.array(rgb, float) * rng.uniform(0.96, 1.04)
+    tex[:, FACE // 2:] = np.array(rgb, float) * rng.uniform(0.96, 1.04)
+    tex += rng.normal(0, 3.5, (192, FACE, 1))
+    dark = rng.random((192, FACE)) < 0.10                    # the aggregate: dark and pale chips
+    pale = (rng.random((192, FACE)) < 0.07) & ~dark
+    tex[dark] *= 0.82
+    tex[pale] *= 1.12
+    tex[:, 0:4] *= 1.04                                      # the post at the joint
+    tex[:, 0] *= 1.14
+    tex[:, 4] *= 0.74
+    tex[6:16] = np.array((172, 170, 162), float) * rng.uniform(0.97, 1.02, (10, FACE, 1))   # the coping
+    tex[6] *= 0.62                                           # (review: a darker line along its top)
+    tex[15] *= 0.66
+    for x in rng.choice(FACE, 7, replace=False):             # rain streaks from the coping
+        n = int(rng.integers(40, 130))
+        tex[16:16 + n, x:x + 2] *= np.linspace(0.84, 1.0, n)[:, None, None] * np.array((0.97, 1.0, 0.96))
+    tex[-20:] *= np.linspace(1.0, 0.74, 20)[:, None, None]   # the damp, dirty foot (about 30 cm)
+    tex[:6] *= np.array([0.58, 0.64, 0.72, 0.82, 0.9, 0.96])[:, None, None]   # the eaves' shadow
+    return np.clip(tex, 0, 255)
+
+
+def concrete_panel_tower(rng, rgb=(158, 155, 143)):
+    """Storey-high precast concrete cladding panels of a 1960s-70s council tower (system build:
+    Bison, Wates, Reema; tower package 2026-11-17, look-only photos
+    asset_creator/reference/housing_periods/council_towers: Harbour and Seaward Towers, Gosport;
+    Shirley and Redbridge Towers, Southampton): an exposed-aggregate face in a grey-buff (lit
+    about (155, 153, 142) in the photos, 2/3 of the way there from vanilla's flat grey), each
+    panel its own weathered tone; a deep horizontal joint at each floor (a dark sealant line
+    under a lit arris) carries the grid, the upright joint only a faint line (the art review:
+    a strong one a metre read as boarding); short grey-green rain streaks from under the cill
+    line only (review 2: from every joint they read as fluting), a dirtier band above the joint."""
+    FACE = WK.FACE
+    tex = np.array(rgb, float) * rng.uniform(0.95, 1.05) + np.zeros((192, FACE, 3))
+    tex += rng.normal(0, 2.0, (192, FACE, 1))
+    dark = ndimage.binary_dilation(rng.random((192, FACE)) < 0.03, np.ones((1, 2), bool))   # the aggregate
+    pale = (rng.random((192, FACE)) < 0.04) & ~dark
+    tex[dark] *= 0.91
+    tex[pale] *= 1.05
+    tex *= (1 - 0.03 * np.arange(FACE) / FACE)[None, :, None]           # each panel a little shaded across
+    tex[:, 0] *= 0.95                                                    # the upright joint, faint
+    tex[-4:] *= np.array([0.86, 0.5, 0.42, 0.9])[:, None, None]          # the floor joint (storey's foot)
+    tex[-5] *= 1.1                                                       # its lit arris
+    tex[-16:-5] *= np.linspace(1.0, 0.86, 11)[:, None, None]             # dirt gathers above the joint
+    tex[:3] *= np.array([1.08, 0.96, 0.98])[:, None, None]               # the panel's top edge under the joint
+    for x in rng.choice(FACE - 3, 2, replace=False) + 1:                 # rain streaks from under the cill
+        n = int(rng.integers(40, 66))                                    # (review 2: not from every joint)
+        tex[122:122 + n, x:x + 2] *= np.linspace(0.92, 1.0, n)[:, None, None] * np.array((0.96, 0.99, 0.95))
+    return np.clip(tex, 0, 255)
+
+
+def gained(make, gain):
+    """`make`'s texture times a per-channel gain (reference photos, 2026-11-16:
+    the colours moved 2/3 of the way from ours to the photos' lit faces)."""
+    g = np.array(gain, float)
+    return lambda rng: np.clip(make(rng) * g, 0, 255)
+
+
+def plinth(base, rgb=(34, 34, 36), rows=10):
+    """`base` with a black-painted plinth at the storey's foot (Church Street,
+    Alton, 2026-11-16: each painted cottage on a thin tarred or painted
+    plinth): for a style's ground floor; its upper floors take `base` alone
+    (every storey takes the same piece, so the plinth is a sheet of its own).
+    A lit top edge (the plinth stands a little proud), a soft sheen."""
+    def make(rng):
+        tex = base(rng)
+        tex[-rows:] = np.array(rgb, float) + rng.normal(0, 2.5, (rows, WK.FACE, 1))
+        tex[-rows:] *= np.linspace(1.12, 0.92, rows)[:, None, None]
+        tex[-rows] = np.array(rgb, float) * 1.9                # the plinth's weathered top edge
+        tex[-rows - 1] *= 0.86                                  # the render's drip over it
+        tex[-rows - 9:-rows - 1] *= np.linspace(0.985, 0.94, 8)[:, None, None]   # rain splash above it
+        return tex
+    return make
+
+
+# Painted lime render, a colour a cottage (Church Street, Alton: a terrace
+# opposite St Lawrence's in white, pink, magnolia, ochre): wall_kit.render's
+# trowel and float in each wash, white-painted cills. Each colour also as a
+# `_plinth` sheet, for the ground floor.
+RENDER_PAINTS = {
+    "render_white_bright": (228, 231, 232),   # photo, capped about 230 lit (round 3 review)
+    "render_white_cool": (226, 229, 230),
+    "render_pink": (214, 186, 192),       # photo (173, 143, 150) in shade; round 3: 25% less saturated
+    "render_magnolia": (235, 226, 205),   # review: (238, 222, 188) too yellow, near the ochre
+    "render_ochre": (224, 198, 144),
+}
+PAINTED_CILL = {"cill": ((242, 241, 236), 3)}
 
 WALLS = {
     # name: (texture maker, trim: window arches and cills as wall_kit.MATERIALS)
@@ -258,22 +436,27 @@ WALLS = {
     # brighter and the cills deeper, to show at 1x.
     # User (2026-10-19): "a bit too crimson ... tone it down": a duller,
     # browner red, still redder and darker than the 1980s orange.
-    "brick_red_edw": (multi_brick([(152, 74, 58), (142, 66, 52), (160, 82, 64), (128, 62, 50)],
-                                  [0.4, 0.3, 0.2, 0.1], (124, 100, 88), "flemish", dark={3}, header="same"),
-                      {"arch": ((198, 106, 76), 7), "cill": (WK.STONE, 3)}),
+    # Style review SR7 (2026-11-17: "a bit too red"): towards the reference photos' orange-brown
+    # (edwardian_1901_1914 bay-and-gable: hue about 14-16 degrees, not 10; less saturated),
+    # the arches with it, about 8% lighter (the art review: it sat at vanilla's value); the bays,
+    # plinths and 1930s porch drawn in it follow.
+    "brick_red_edw": (multi_brick([(162, 94, 73), (151, 86, 67), (171, 102, 78), (136, 76, 59)],
+                                  [0.4, 0.3, 0.2, 0.1], (131, 108, 95), "flemish", dark={3}, header="same"),
+                      {"arch": ((196, 116, 86), 7), "cill": (WK.STONE, 3)}),
     # 1930s: cream-painted pebbledash, a painted cill.
-    "pebbledash_cream": (pebbledash, {"cill": ((226, 222, 210), 2)}),
+    # reference photos (2026-11-16): grey-beige, not yellow-cream
+    "pebbledash_cream": (lambda rng: pebbledash(rng, (212, 203, 192)), {"cill": ((226, 222, 210), 2)}),
     # The 1960s-70s estate house's upper-floor panel between its brick ends
     # (user's references, 2026-10-19): dark-stained timber boarding, or a
     # plain white panel (painted render or board).
     "boards_stained_70s": (lambda rng: boards_70s(rng), {"cill": ((60, 44, 34), 2)}),
-    "panel_white_70s": (lambda rng: panel_70s(rng), {"cill": ((206, 204, 198), 2)}),
+    "panel_white_70s": (lambda rng: panel_70s(rng, (230, 230, 228)), {"cill": ((226, 226, 224), 2)}),   # photos: white, not grey
     # Edwardian upper floors: white roughcast (the 1930s pebbledash, finer, white).
     # review (2026-10-19): highlights clipped at 255 and glared; warmer, capped, a quarter less speckle
-    "roughcast_white": (lambda rng: pebbledash(rng, (220, 217, 206), (1.06, 1.10), 236), {"cill": ((226, 222, 210), 2)}),
+    "roughcast_white": (lambda rng: pebbledash(rng, (226, 223, 219), (1.02, 1.04), 232, (0.88, 0.92)), {"cill": ((236, 234, 228), 2)}),   # painted white (photos)
     # 1950s: red-brown mottled facing brick in stretcher bond, grey cement mortar, tile cills.
-    "brick_red_50s": (multi_brick([(142, 76, 58), (128, 68, 54), (154, 88, 66), (118, 72, 60), (148, 96, 74)],
-                                  [0.3, 0.25, 0.2, 0.12, 0.13], (124, 116, 108), dark={1, 3}),
+    "brick_red_50s": (gained(multi_brick([(142, 76, 58), (128, 68, 54), (154, 88, 66), (118, 72, 60), (148, 96, 74)],
+                                         [0.3, 0.25, 0.2, 0.12, 0.13], (124, 116, 108), dark={1, 3}), (1.28, 1.44, 1.41)),
                       {"cill": ((74, 50, 42), 3)}),                   # review: darker and deeper, to show
     # 1980s: orange-red and brown multi facing brick, stretcher bond, a soldier course over windows.
     "brick_orange_80s": (multi_brick([(176, 98, 66), (164, 88, 60), (152, 86, 62), (184, 112, 76), (132, 76, 56)],
@@ -283,14 +466,14 @@ WALLS = {
     # Inter-war council (Addison / Wheatley cottages): rough red-brown commons,
     # a plain tile cill; their upper floors or whole fronts often in
     # unpainted grey roughcast.
-    "brick_red_iwc": (multi_brick(*_IW_COUNCIL, dark={3}, sigma=4), {"cill": ((96, 58, 50), 3)}),
+    "brick_red_iwc": (gained(multi_brick(*_IW_COUNCIL, dark={3}, sigma=4), (1.35, 1.53, 1.5)), {"cill": ((96, 58, 50), 3)}),
     "roughcast_grey": (lambda rng: pebbledash(rng, (184, 180, 168)), {"cill": ((200, 196, 186), 2)}),
     # Post-war council: Flettons, a concrete cill.
     "brick_fletton": (multi_brick(*_FLETTON, dark={1, 3}, kiss=0.17), {"cill": ((168, 164, 156), 3)}),
     # 1950s-60s council flats: the same brick, the floor slab's edge at each floor.
     "brick_fletton_band": (floor_band(multi_brick(*_FLETTON, dark={1, 3}, kiss=0.17)), {"cill": ((168, 164, 156), 3)}),
     # 1960s-70s council and bungalows: dark brown multi, a concrete cill.
-    "brick_brown_70s": (multi_brick(*_BROWN_70S, dark={1, 3}), {"cill": ((150, 146, 138), 2)}),
+    "brick_brown_70s": (gained(multi_brick(*_BROWN_70S, dark={1, 3}), (1.05, 1.02, 1.09)), {"cill": ((150, 146, 138), 2)}),
     # 1980s housing association and flats: pale buff, red soldier arches, a brick-on-edge cill.
     # round 2: the soldier course red on the buff, bricks on end, 4 px past the opening each side
     "brick_buff_80s": (multi_brick(*_BUFF_80S, dark={3}), {"soldier": ((150, 72, 56), 8), "cill": ((142, 84, 64), 2)}),
@@ -305,7 +488,75 @@ WALLS = {
     # The 1960s-70s council upper floor (review, 2026-10-19: the listed maker's
     # 12 px boards read too fine there): white shiplap, 16 px boards, a 2 px shadow.
     "weatherboard_white_70s": (lambda rng: shiplap(rng), {"cill": ((206, 204, 198), 2)}),
+    # --- two more styles an era (user, 2026-11-15; showcase review) ---
+    # Victorian polychrome: red stock brick in Flemish bond, a band of two
+    # buff courses at the cill line and under the eaves / floor, buff arches.
+    "brick_red_poly": (banded(banded(multi_brick(*_RED_VIC, "flemish", dark={3}, header="same"),
+                                     multi_brick(*_BUFF_VIC, "flemish", dark={3}, header="same"), CILL_BAND),
+                              multi_brick(*_BUFF_VIC, "flemish", dark={3}, header="same"), slice(10, 20)),
+                       {"arch": ((206, 176, 122), 7), "cill": (WK.STONE, 3)}),
+    # 1930s rustic: wire-cut, scored multi facings - brown-red, plum and
+    # orange, the face scratched in short horizontal strokes; dark mortar.
+    "brick_rustic_30s": (rustic_brick, {"arch": ((110, 60, 48), 6), "cill": ((84, 54, 46), 3)}),
+    # Post-war system house (Airey): precast concrete planks lapped like
+    # weatherboard, an exposed-aggregate face, a dark lap shadow.
+    "concrete_airey": (airey, {"cill": ((168, 166, 158), 3)}),
+    # (garages package, 2026-11-17) precast concrete sectional panels: council lock-up courts
+    "concrete_panel_garage": (concrete_panel_garage, None),
+    # 1960s-70s upper floors hung with brown concrete plain tiles.
+    # Style review (2026-11-16: a dark band at 1x): lighter, the joints and each course's drip deeper, a bell-cast foot.
+    # Texture review (2026-11-16): redder (it sat on the brown brick's value), the butt joints darker, a lit lip.
+    # reference photos (2026-11-16): a warmer, lighter brown, the course rhythm dense, the joints gone
+    "tilehung_concrete_70s": (lambda rng: tile_hung_tinted(rng, (154, 104, 84), dark=0.06), None),   # round 3: browner, greyer
+    # Edwardian upper floors hung with orange-red clay tiles (brighter and
+    # more orange than the brick below), a band of club tiles a storey.
+    # Style review (2026-11-16: read as orange brick at 1x): redder, a deeper drip under each course.
+    # reference photos (2026-11-16): lighter and oranger than the brick below, a dense course rhythm.
+    "tilehung_clay_edw": (lambda rng: tile_hung_tinted(rng, (230, 146, 106), club_rows=(16,)), None),   # round 3: redder-browner, 1/3 to the Alton photo
+    # 1980s neo-Georgian: a bright red multi, a buff string course under each
+    # storey's top (the first floor's line, the eaves' band), white-painted
+    # flat arches and cills (the builders' "Georgian" look).
+    "brick_red_80s_string": (banded(multi_brick(*_RED_NEO, dark={3}),
+                                    multi_brick(*_BUFF_NEO, dark={3}), slice(5, 15)),
+                             {"arch": ((222, 218, 206), 6), "cill": ((222, 218, 206), 3)}),
 }
+# (appended after the dict's own entries: a sheet's place in the order fixes its ids)
+for _name, _rgb in RENDER_PAINTS.items():
+    WALLS[_name] = ((lambda c: lambda rng: WK.render(rng, c))(_rgb), PAINTED_CILL)
+    WALLS[_name + "_plinth"] = (plinth((lambda c: lambda rng: WK.render(rng, c))(_rgb)), dict(PAINTED_CILL, clamp_foot=True))
+# (tower package, 2026-11-17) a council tower's precast concrete cladding panels, a concrete cill
+# (appended after the render paints: a sheet's place in the order fixes its ids)
+WALLS["concrete_panel_tower"] = (concrete_panel_tower, {"cill": ((178, 174, 162), 3)})
+# ...and its end walls and plant room: the 1960s-70s brown multi, darker and more neutral (the art
+# review: Gosport's dark brick ends, about (92, 76, 64) lit, where brick_brown_70s is red-brown)
+# (review 2: more neutral, the shade cooler - red cut more than blue; the bricks 30% closer to their mean
+# so the end wall reads as one dark slab at 1x)
+def _calmed(make, k):
+    def calm(rng):
+        tex = make(rng)
+        mean = tex.reshape(-1, 3).mean(0)
+        return np.clip(mean + (tex - mean) * k, 0, 255)
+    return calm
+
+
+# (coordinator's review: the panel front and a plain brick flank read as two buildings) the floor
+# slab's edge carried round the brick at each storey's foot, in the panels' concrete, so the floor
+# lines run on round every face as the photos' frames do
+WALLS["brick_brown_tower"] = (floor_band(_calmed(gained(multi_brick(*_BROWN_70S, dark={1, 3}), (0.78, 0.88, 0.9)), 0.7),
+                                         (170, 167, 156), rows=6),   # (review 3: as light as the panels)
+                              {"cill": ((150, 146, 138), 2)})
+# Inter-war rustic upper floors (2026-11-16): hung with browner, sand-faced
+# machine-made clay tiles - duller than the Edwardian's orange-red, a sanded
+# speckle, a deep drip under each course.
+# Texture review (2026-11-16): at (150, 80, 58) with the Edwardian's drip it read as the red brick
+# below it at 1x: browner and lighter, the drip deeper, a lit lip, so each course is a line.
+WALLS["tilehung_clay_30s"] = (lambda rng: tile_hung_tinted(rng, (236, 156, 110), sand=0.07), None)   # browner than edw, lighter than brick
+# (flats2 package, 2026-11-17) 1950s-60s council flats in buff brick (reference flats 01-03: a
+# yellow-brown multi, lit about 147,114,83, darker and browner than the 1980s pale buff), the floor
+# slab's edge at each floor as the Fletton blocks'; a concrete cill.
+_BUFF_PW = ([(180, 144, 102), (168, 132, 94), (188, 154, 112), (150, 116, 84), (174, 140, 100)],
+            [0.3, 0.25, 0.2, 0.12, 0.13], (150, 140, 124))
+WALLS["brick_buff_pw_band"] = (floor_band(multi_brick(*_BUFF_PW, dark={3})), {"cill": ((168, 164, 156), 3)})
 
 
 def write_wall(name: str) -> str:
@@ -365,7 +616,27 @@ ROOFS = {
                           weather=dict(tones=[(1, 1, 1), (0.9, 0.9, 0.9), (1.05, 1.04, 1.02)],
                                        p=[0.6, 0.25, 0.15], sat=0.6, lichen=0.003, moss=0.003,
                                        clump=True, lichen_rgb=(128, 126, 106))),
+    # (tower package, 2026-11-17) a flat roof's bitumen felt, chippings rolled in: a dark grey, near
+    # flat (the art review: the tiled grey read as tiles laid over a flat roof), wide faint laps
+    # (review 2: no lap or unit edge inside a tile - they read as a grid of diamonds; darker)
+    "felt_grey": dict(course=1000, unit=1000, rgb=(66, 66, 68), spread=0.02, kind="units",
+                      stagger=False, shadow=(0, 1.0), joint=1.0,
+                      weather=dict(tones=[(1, 1, 1), (0.94, 0.94, 0.94), (1.04, 1.04, 1.03)],
+                                   p=[0.6, 0.25, 0.15], sat=0.6, lichen=0.0, moss=0.0015,
+                                   clump=True, lichen_rgb=(110, 112, 100))),
 }
+
+
+# (tower package, 2026-11-17) a covering whose flat top is walked on: that slot keeps its vanilla
+# piece's properties and is a floor too (a council tower's roof, reached by its motor room's door;
+# the palette's `flat_tops` names the piece), as vanilla's tar roofs are
+ROOF_WALKABLE = {"felt_grey": {"roofs_02": (22,)}}
+
+
+def _roof_slot(covering: str, vsheet: str, i: int):
+    if i in ROOF_WALKABLE.get(covering, {}).get(vsheet, ()):
+        return {"like": f"{vsheet}_{i}", "props": [["solidfloor", ""]]}
+    return f"{vsheet}_{i}"
 
 
 def write_roof(covering: str) -> list[str]:
@@ -384,7 +655,7 @@ def write_roof(covering: str) -> list[str]:
             tiles.append(RK.paint(t, c, None, 1000 * i + 11, top)[0])
         F.write_sheet(WK.sheet_file(name + ".png"), tiles)
         with open(WK.sheet_file(name + ".slots.json"), "w", encoding="utf-8") as f:
-            json.dump([f"{vsheet}_{i}" if t[..., 3].any() else None for i, t in enumerate(tiles)], f)
+            json.dump([_roof_slot(covering, vsheet, i) if t[..., 3].any() else None for i, t in enumerate(tiles)], f)
         _sheet_preview(name, tiles, 8)
         written.append(name)
     return written
@@ -392,7 +663,6 @@ def write_roof(covering: str) -> list[str]:
 
 # --- windows ------------------------------------------------------------------------------------
 
-WINDOW_SHEET = "fixtures_windows_uk_02"
 STAINED = (74, 52, 38)          # dark-stained softwood (Sadolin teak), the 1970s look
 WHITE = (232, 230, 222)         # painted softwood
 UPVC = (238, 238, 234)          # white uPVC, new in the 1980s
@@ -412,6 +682,18 @@ WINDOWS = [
     ("casement_iwc", 9, WHITE, "casement_small"),  # inter-war council: white timber casements, small panes
     ("casement_pw", 9, WHITE, "casement_plain"),   # post-war council: plain white casements, a top vent each side
     ("picture_white_70s", 9, WHITE, "picture"),    # 1960s-70s council: the picture window, painted white
+    # 2026-11-15, appended: the 1980s neo-Georgian estate house's white uPVC with Georgian bars
+    ("upvc_georgian_80s", 9, UPVC, "upvc_georgian"),
+    # 2026-11-16, appended (reference photos: 1919-1980 windows are wider than tall, 1.5-2:1, three
+    # or four lights with top vents). WindowShape 14: vanilla's full-width lower window, a hole the
+    # whole metre of the wall wide (about 1 m by 1 m); two on neighbouring squares meet frame to
+    # frame as one window 2 m wide, its middle a heavy mullion - the wide window of the photos.
+    ("casement_wide_30s", 14, WHITE, "wide3"),     # 1919-39: white timber, three lights, leaded top vents
+    ("crittall_wide", 14, STEEL, "wide_crittall"),  # 1930s-50s: Crittall steel, three lights, horizontal bars
+    ("upvc_wide_70s", 14, UPVC, "wide3_plain"),     # 1970s-80s: white (uPVC or painted), three lights, top vents
+    # 2026-11-16, appended (fixtures_windows_uk_04: a sheet holds 7): the 1960s-70s estate house's
+    # dark-stained softwood, as its picture_70s, in the wide pair
+    ("stained_wide_70s", 14, STAINED, "wide3_plain"),
 ]
 # kind: frame width (px on the face), transom (share down the opening; None:
 # none), the lights below it split by a mullion, the glazing bars
@@ -423,7 +705,12 @@ LAYOUTS = {
     "casement_30s": dict(f=3, transom=0.3, mullion=True, bars=((1, 1), (1, 1)), lead=True, opens="side"),
     "crittall": dict(f=2, transom=None, mullion=True, bars=((1, 1), (1, 3)), lead=False, opens="side"),
     "casement_small": dict(f=3, transom=0.3, mullion=True, bars=((1, 1), (1, 3)), lead=False, opens="side"),
+    "upvc_georgian": dict(f=5, transom=0.28, mullion=True, bars=((2, 1), (2, 3)), lead=False, opens="top"),
     "casement_plain": dict(f=4, transom=0.26, mullion=True, bars=((1, 1), (1, 1)), lead=False, opens="side"),
+    # wide windows: `lights` upright lights, each with a top vent over it
+    "wide3": dict(f=3, transom=0.3, mullion=False, lights=3, bars=((1, 1), (1, 1)), lead=True, opens="top"),
+    "wide_crittall": dict(f=2, transom=0.3, mullion=False, lights=3, bars=((1, 1), (1, 2)), lead=False, opens="top"),
+    "wide3_plain": dict(f=4, transom=0.3, mullion=False, lights=3, bars=((1, 1), (1, 1)), lead=False, opens="top"),
 }
 PANE = (96, 114, 114)           # paler and clearer than the listed maker's old glass
 
@@ -495,6 +782,9 @@ def draw_window(kind: str, frame, state: str, box, rng) -> np.ndarray:
     WIN._rect(a, u1 - 1, v0, u1, v1, shade)
     WIN._rect(a, u0 - 1, v1, u1 + 1, v1 + 3, tuple(fr * 0.85))  # the sill
     WIN._rect(a, u0 - 1, v1, u1 + 1, v1 + 1, tuple(np.minimum(fr + 40, 255)))
+    if L.get("lights"):                                          # a wide window: the reveal's shadow on its top and left
+        a[v0:v0 + 2, u0:u1, :3] = (a[v0:v0 + 2, u0:u1, :3] * 0.5).astype(np.uint8)
+        a[v0:v1, u0:u0 + 1, :3] = (a[v0:v1, u0:u0 + 1, :3] * 0.6).astype(np.uint8)
     ix0, iy0, ix1, iy1 = u0 + f, v0 + f, u1 - f, v1 - f
     rail = max(2, f - 1)
     # The lights: (x0, y0, x1, y1, bars, upper?)
@@ -506,7 +796,19 @@ def draw_window(kind: str, frame, state: str, box, rng) -> np.ndarray:
         WIN._rect(a, ix0, t - rail // 2, ix1, t - rail // 2 + rail, frame)
         top_y = t - rail // 2 + rail
     midx = (ix0 + ix1) // 2
-    if L["transom"] is not None:
+    n = L.get("lights", 0)
+    if n >= 2:
+        edges = [round(ix0 + (ix1 - ix0) * k / n) for k in range(n + 1)]
+        y1 = (t - rail // 2) if L["transom"] is not None else None
+        for e in edges[1:-1]:
+            WIN._rect(a, e - rail // 2, iy0, e - rail // 2 + rail, iy1, frame)
+        for k in range(n):
+            x0 = edges[k] + (rail - rail // 2 if k else 0)
+            x1 = edges[k + 1] - (rail // 2 if k < n - 1 else 0)
+            if y1 is not None:
+                lights.append((x0, iy0, x1, y1, L["bars"][0], True))
+            lights.append((x0, top_y, x1, iy1, L["bars"][1], False))
+    elif L["transom"] is not None:
         y1 = t - rail // 2
         if L["lead"]:                                               # a top light over each casement
             WIN._rect(a, midx - rail // 2, iy0, midx - rail // 2 + rail, y1, frame)
@@ -514,7 +816,9 @@ def draw_window(kind: str, frame, state: str, box, rng) -> np.ndarray:
                        (midx - rail // 2 + rail, iy0, ix1, y1, L["bars"][0], True)]
         else:
             lights.append((ix0, iy0, ix1, y1, L["bars"][0], True))
-    if L["mullion"]:
+    if n >= 2:
+        pass
+    elif L["mullion"]:
         WIN._rect(a, midx - rail // 2, top_y, midx - rail // 2 + rail, iy1, frame)
         lights += [(ix0, top_y, midx - rail // 2, iy1, L["bars"][1], False),
                    (midx - rail // 2 + rail, top_y, ix1, iy1, L["bars"][1], False)]
@@ -573,7 +877,9 @@ def write_windows() -> list[str]:
                 for j, side in enumerate(("W", "N")):
                     slot = off + 2 * k + j
                     tiles[slot] = WIN.project(tex, side)
-                    slots[slot] = {"like": f"fixtures_windows_white_{WIN.VANILLA_SLOT[state] + j}",
+                    # the vanilla window of the same WindowShape (white_16/17 the tall sash, shape 9)
+                    like = WIN.VANILLA_SLOT[state] - 16 + 2 * (shape - 1) + j
+                    slots[slot] = {"like": f"fixtures_windows_white_{like}",
                                    "WindowShape": shape, "name": name}
         blank = np.zeros((256, 128, 4), np.uint8)
         F.write_sheet(WK.sheet_file(sheet + ".png"), [t if t is not None else blank for t in tiles])

@@ -15,8 +15,10 @@ def tbx(width, height, floors, rooms=2, extra_attrs=""):
         entry("exterior_walls", West="ew_000", North="ew_001", NorthWest="ew_002", SouthEast="ew_003",
               WestDoor="ew_010", NorthDoor="ew_011", WestWindow9="ew_020", NorthWindow9="ew_021"),
         entry("exterior_wall_trim", West="tr_000", North="tr_001", NorthWest="tr_002", SouthEast="tr_003",
+              WestWindow="tr_020", NorthWindow="tr_021",
               WestDoor="tr_010", NorthDoor="tr_011"),
         entry("grime_wall", West="gr_000", North="gr_001", NorthWest="gr_002", SouthEast="gr_003",
+              WestWindow="gr_020", NorthWindow="gr_021",
               WestDoor="gr_010", NorthDoor="gr_011"),
         entry("doors", West="door_000", North="door_001"),
         entry("door_frames", West="frame_000", North="frame_001"),
@@ -73,10 +75,17 @@ class BuildTilesTests(unittest.TestCase):
         self.assertEqual(self.square(t, 4, 3), ["ew_3", "tr_3", "gr_3"])           # the post at the corner
         self.assertEqual(self.square(t, 5, 5), [])
 
-    def test_upper_levels_have_no_trim_or_grime_outside(self):
+    def test_upper_levels_have_neither_grime_nor_trim_outside(self):
         t = tbx(4, 3, [(grid(4, 3), []), (grid(4, 3), [])])
         self.assertEqual(self.square(t, 1, 3, z=1), ["ew_1"])
         self.assertEqual(self.square(t, 1, 3, z=0), ["ew_1", "tr_1", "gr_1"])
+
+    def test_upper_floor_exterior_windows_and_doors_have_no_grime(self):
+        objects = [dict(type="window", x=1, y=3, dir="N"),
+                   dict(type="door", x=2, y=3, dir="N")]
+        t = tbx(4, 3, [(grid(4, 3), []), (grid(4, 3), objects)])
+        for x in (1, 2):
+            self.assertFalse(any(tile.startswith("gr_") for tile in self.square(t, x, 3, z=1)))
 
     def test_a_wall_between_two_rooms_belongs_to_the_room_on_its_south_or_east(self):
         g = [[1, 1, 2, 2], [1, 1, 2, 2], [1, 1, 2, 2]]
@@ -94,13 +103,26 @@ class BuildTilesTests(unittest.TestCase):
     def test_a_window_with_curtains_and_shutters(self):
         obj = dict(type="window", x=2, y=3, dir="N", CurtainsTile=7, ShuttersTile=8)
         t = tbx(5, 3, [(grid(5, 3), [obj])])
-        self.assertEqual(self.square(t, 2, 3), ["ew_21", "sh_2", "sh_3", "fixtures_windows_white_17"])
+        self.assertEqual(self.square(t, 2, 3), ["ew_21", "tr_21", "gr_21",
+                                                "sh_2", "sh_3", "fixtures_windows_white_17"])
         self.assertEqual(self.square(t, 1, 3), ["ew_1", "tr_1", "gr_1", "sh_2"])
         self.assertEqual(self.square(t, 3, 3), ["ew_1", "tr_1", "gr_1", "sh_3"])
         self.assertEqual(self.square(t, 2, 2), ["floorA_0", "cur_3"])               # on the inside
         inside = dict(type="window", x=2, y=0, dir="N", CurtainsTile=7)
         t = tbx(5, 3, [(grid(5, 3), [inside])])
         self.assertEqual(self.square(t, 2, 0), ["floorA_0", "iwA_21", "fixtures_windows_white_17", "cur_2"])
+
+    def test_a_window_keeps_the_trim_and_grime_of_its_wall(self):
+        # The trim and grime tables name one window tile, not one per cut-out, so a
+        # numbered wall variant falls back to it instead of dropping the overlays.
+        obj = dict(type="window", x=2, y=3, dir="N", Tile=6)
+        t = tbx(5, 3, [(grid(5, 3), [obj])])
+        self.assertEqual(self.square(t, 2, 3), ["ew_21", "tr_21", "gr_21",
+                                                "fixtures_windows_white_17"])
+        b = parse_tbx(t)
+        b.entries[2]["NorthWindow9"] = "gr_029"      # a table that does name the variant
+        self.assertEqual(level_tiles(b, 0)[(2, 3)], ["ew_21", "tr_21", "gr_029",
+                                                     "fixtures_windows_white_17"])
 
     def test_a_floor_with_the_wrong_number_of_rooms_is_refused(self):
         with self.assertRaises(ValueError):
@@ -286,6 +308,28 @@ class AdditionalBuildingRulesTests(unittest.TestCase):
             self.assertIn("ew_0", tiles)          # `a`'s east wall
             self.assertNotIn("ew_3", tiles)       # no post over it
 
+    def test_adjacent_row_house_outside_edge_keeps_neighbours_walls(self):
+        from knoxbuild.buildtiles import compose_lots
+        a = parse_tbx(tbx(4, 3, [(grid(4, 3), [])]))
+        b = parse_tbx(tbx(4, 5, [(grid(4, 5), [])]))
+        world = compose_lots([(b, 4, 0, 0), (a, 0, 2, 0)])
+        # `a`'s SouthEast corner post at (4, 5) must not erase `b`'s south wall.
+        self.assertIn("ew_1", world[(4, 5, 0)])
+        # `a`'s east exterior wall at (4, 2) must not replace `b`'s interior wall.
+        self.assertIn("iwA_0", world[(4, 2, 0)])
+        self.assertNotIn("ew_0", world[(4, 2, 0)])
+
+    def test_adjacent_house_cannot_erase_half_of_an_interior_corner(self):
+        from knoxbuild.buildtiles import compose_lots
+
+        house = parse_tbx(tbx(4, 4, [(grid(4, 4), [])]))
+        corner = (4, 2, 0)
+        right = (house, 4, 2, 0)
+        left = (house, 0, 0, 0)
+        expected = compose_lots([right])[corner]
+        self.assertIn("iwA_2", expected)
+        for lots in ([right, left], [left, right]):
+            self.assertEqual(compose_lots(lots)[corner], expected)
 
 
 class RoofCompositionTests(unittest.TestCase):
@@ -306,6 +350,7 @@ class RoofCompositionTests(unittest.TestCase):
                 tiles = buildtiles.compose_lots(lots)[(5, 5, 2)]
                 self.assertIn("slope_s1", tiles)
                 self.assertEqual(tiles.count("cap_w"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

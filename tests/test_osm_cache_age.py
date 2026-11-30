@@ -33,8 +33,15 @@ class AnOlderDownload(unittest.TestCase):
         self.path = os.path.join(tempfile.mkdtemp(), "m_osm.json.gz")
 
     def test_fetching_still_refuses_one_made_with_an_older_filter_list(self):
-        write_cache(self.path, BOX, osm.FILTERS_VERSION - 1, [ROAD])
+        # KnoxMap UK: the list before is read too where osm.FILTERS_COMPATIBLE says so
+        older = min((osm.FILTERS_VERSION,) + osm.FILTERS_COMPATIBLE.get(osm.FILTERS_VERSION, ())) - 1
+        write_cache(self.path, BOX, older, [ROAD])
         self.assertIsNone(osm.load_cache(self.path, BOX))
+
+    def test_a_compatible_older_list_is_read(self):
+        for older in osm.FILTERS_COMPATIBLE.get(osm.FILTERS_VERSION, ()):
+            write_cache(self.path, BOX, older, [ROAD])
+            self.assertIsNotNone(osm.load_cache(self.path, BOX))
 
     def test_reading_takes_whatever_is_there(self):
         write_cache(self.path, BOX, osm.FILTERS_VERSION - 4, [ROAD])

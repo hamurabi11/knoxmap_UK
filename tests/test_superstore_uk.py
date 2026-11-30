@@ -71,9 +71,9 @@ class Superstore(unittest.TestCase):
         rooms = {i for i, r in enumerate(ground.rooms, 1) if r.kind != P.KIND}
         self.assertEqual(rooms - reachable(ground), set())
 
-    def test_no_pillars_on_the_sales_floor(self):
-        # (a pillar's walls flicker under B42's cutaway as you walk round it)
-        self.assertEqual(sum(r.kind == P.KIND for r in self.big.storeys[0].rooms), 0)
+    def test_pillars_on_the_sales_floor(self):
+        # (user, 2026-10-29: "big supermarkets aren't showing the pillars")
+        self.assertGreater(sum(r.kind == P.KIND for r in self.big.storeys[0].rooms), 0)
 
     def test_a_smaller_store_is_a_supermarket(self):
         _roof, small = store(36, 30, "E")
@@ -142,6 +142,70 @@ class Front(unittest.TestCase):
             if kitchen in rooms:
                 sides |= rooms - {kitchen}
         self.assertEqual(sides, {cafe})
+
+
+def _pillar_cells(plan):
+    return [(x, y) for y, row in enumerate(plan.grid) for x, v in enumerate(row)
+            if v and plan.rooms[v - 1].kind == P.KIND]
+
+
+class LightsAndPillars(unittest.TestCase):
+    """(user, 2026-10-29: "big supermarkets aren't showing the pillars and have dark areas
+    where I can't find light switches") - Sainsbury's (78 x 103) and Waitrose's (85 x 63)
+    sizes, and an east-facing store."""
+    SIZES = ((78, 103, "S"), (85, 63, "S"), (80, 60, "E"))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stores = {s: store(*s)[1] for s in cls.SIZES}
+
+    def test_every_room_has_a_light_switch(self):
+        for size, b in self.stores.items():
+            for z, plan in enumerate(b.storeys):
+                rooms = {v for row in plan.grid for v in row if v and plan.rooms[v - 1].kind != P.KIND}
+                lit = {plan.grid[y][x] for r, x, y, _o in plan.furniture if r == L.SWITCH}
+                self.assertEqual(rooms - lit, set(), (size, z))
+
+    def test_big_departments_have_pillars(self):
+        for size, b in self.stores.items():
+            g = b.storeys[0]
+            area = collections.Counter(v for row in g.grid for v in row if v)
+            beside = collections.Counter()
+            for x, y in _pillar_cells(g):
+                beside[g.grid[y + 1][x]] += 1
+            for i, r in enumerate(g.rooms, 1):
+                z = g.zones.get(i, "")
+                if r.kind in P.SALES and z != "entrance" and area[i] >= P.MIN_AREA:
+                    self.assertGreater(beside[i], 0, (size, i, r.kind, area[i]))
+
+    def test_a_pillar_stands_in_one_room_and_nothing_on_it(self):
+        from knoxbuild import catalog as C
+        for size, b in self.stores.items():
+            g = b.storeys[0]
+            solid = {c for r, x, y, o in g.furniture if C.FURNITURE_LAYERS.get(r, "Furniture") == "Furniture"
+                     and r in C.FURNITURE and o in C.FURNITURE[r] for c in L._cells_for(r, x, y, o)}
+            for x, y in _pillar_cells(g):
+                self.assertNotIn((x, y), solid, size)
+                ring = {g.grid[y + dy][x + dx] for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy}
+                self.assertEqual(len(ring), 1, (size, x, y))
+
+    def test_every_fitting_can_still_be_reached(self):
+        for size, b in self.stores.items():
+            self.assertEqual(S.unreachable(b.storeys[0]), [], size)
+
+    def test_a_room_with_no_wall_is_joined_to_its_own_kind(self):
+        # a gigamart open on every side inside another: no wall to hang a switch on
+        w = h = 9
+        grid = [[2 if 3 <= x <= 5 and 3 <= y <= 5 else 1 for x in range(w)] for y in range(h)]
+        plan = L.Plan(width=w, height=h, rooms=[L.Room(0, 0, 8, 8, kind="gigamart"),
+                                                L.Room(3, 3, 5, 5, kind="gigamart")], grid=grid, drawn=True)
+        plan.zones = {1: "aisles", 2: "aisles"}
+        S._open(plan, {1, 2})
+        S._light_every_room(L, plan)
+        self.assertEqual(len(plan.rooms), 1)
+        self.assertEqual({v for row in plan.grid for v in row}, {1})
+        self.assertEqual(plan.open_edge, set())
+        self.assertEqual(sum(r == L.SWITCH for r, *_ in plan.furniture), 1)
 
 
 class Pillars(unittest.TestCase):

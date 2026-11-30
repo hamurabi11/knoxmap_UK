@@ -21,10 +21,16 @@ import sys
 
 STEAM = r"C:\Program Files (x86)\Steam\steamapps"
 _FLOORS: set | None = None
+_STAIRS: set | None = None
 
 
 def _read_tdef(path: str) -> dict:
     """{tile name: set of property keys} of one .tiles file (B42 'tdef' or older)."""
+    return {name: set(props) for name, props in read_tdef_props(path).items()}
+
+
+def read_tdef_props(path: str) -> dict:
+    """{tile name: {property: value}} of one .tiles file (B42 'tdef' or older)."""
     out = {}
     d = open(path, "rb").read()
     o = 0
@@ -47,34 +53,56 @@ def _read_tdef(path: str) -> dict:
         cols, rows, _tid, ntiles = i32(), i32(), i32(), i32()
         for t in range(ntiles):
             np_ = i32()
-            keys = set()
+            props = {}
             for _p in range(np_):
-                keys.add(line()); line()
-            out[f"{name}_{t}"] = keys
+                k = line()
+                props[k] = line()
+            out[f"{name}_{t}"] = props
     return out
 
 
 def floor_tiles() -> set:
-    global _FLOORS
     if _FLOORS is None:
-        paths = glob.glob(os.path.join(STEAM, "common", "ProjectZomboid", "media", "*.tiles"))
-        paths += glob.glob(os.path.join(os.path.expanduser("~"), "Zomboid", "mods", "*", "**", "*.tiles"), recursive=True)
-        paths += glob.glob(os.path.join(STEAM, "workshop", "content", "108600", "*", "mods", "*", "**", "*.tiles"),
-                           recursive=True)
-        floors = set()
-        for p in paths:
-            try:
-                for name, keys in _read_tdef(p).items():
-                    if "solidfloor" in keys:
-                        floors.add(name)
-            except Exception:
-                continue
-        _FLOORS = floors
+        _read_tiles()
     return _FLOORS
 
 
+def stair_tiles() -> set:
+    """Tiles with a stairs property (stairsBN, stairsMW, stairsTN ...)."""
+    if _STAIRS is None:
+        _read_tiles()
+    return _STAIRS
+
+
+def tiledef_paths() -> list:
+    """The game's .tiles files, then the installed mods' and the Workshop's."""
+    media = os.path.join(STEAM, "common", "ProjectZomboid", "media")
+    # the game's own: in media/tile_definitions/ since its update of 2026-11-09, in media/ before
+    paths = glob.glob(os.path.join(media, "*.tiles")) + glob.glob(os.path.join(media, "tile_definitions", "*.tiles"))
+    paths += glob.glob(os.path.join(os.path.expanduser("~"), "Zomboid", "mods", "*", "**", "*.tiles"), recursive=True)
+    paths += glob.glob(os.path.join(STEAM, "workshop", "content", "108600", "*", "mods", "*", "**", "*.tiles"),
+                       recursive=True)
+    return paths
+
+
+def _read_tiles() -> None:
+    global _FLOORS, _STAIRS
+    floors, stairs = set(), set()
+    for p in tiledef_paths():
+        try:
+            for name, keys in _read_tdef(p).items():
+                if "solidfloor" in keys:
+                    floors.add(name)
+                if any(k.startswith("stairs") for k in keys):
+                    stairs.add(name)
+        except Exception:
+            continue
+    _FLOORS, _STAIRS = floors, stairs
+
+
 def _ground_squares(lots: str, cx: int, cy: int):
-    """{(x, y): [tile names]} of a cell's ground level."""
+    """{(x, y): [tile names]} of a cell's ground level, less the stairwells: squares over a basement's stairs, which
+    are open (no floor) for the stairs to come up through."""
     h = open(os.path.join(lots, f"{cx}_{cy}.lotheader"), "rb").read()
     o = 4
     _ver, n = struct.unpack_from("<2I", h, o); o += 8
@@ -85,7 +113,8 @@ def _ground_squares(lots: str, cx: int, cy: int):
     p = open(os.path.join(lots, f"world_{cx}_{cy}.lotpack"), "rb").read()
     nch = struct.unpack_from("<I", p, 8)[0]
     offs = struct.unpack_from(f"<{nch}q", p, 12)
-    out = {}
+    out, wells = {}, set()
+    stairs = stair_tiles()
     for ci in range(nch):
         q = offs[ci]
         if q < 0:
@@ -99,11 +128,13 @@ def _ground_squares(lots: str, cx: int, cy: int):
                 continue
             vals = struct.unpack_from(f"<{v}i", p, q); q += 4 * v
             zi, rem = divmod(i, 64)
+            x, y = divmod(rem, 8)
             if minz + zi == 0 and len(vals) > 1:
-                x, y = divmod(rem, 8)
                 out[(bx + x, by + y)] = [names[t] for t in vals[1:]]
+            elif minz + zi == -1 and any(names[t] in stairs for t in vals[1:]):
+                wells.add((bx + x, by + y))
             i += 1
-    return out
+    return {k: v for k, v in out.items() if k not in wells}
 
 
 def ground_floor_failures(lots: str, cells=None) -> list:

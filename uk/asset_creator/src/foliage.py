@@ -77,6 +77,18 @@ def meadow(flowers, seed):
     return {"geometry": []}
 
 
+def sward(flowers, seed, clumps=10, every=2):
+    """Pasture grass in small tufts over the whole square, reaching its corners so neighbouring
+    squares join into swathes (patchy as vanilla's long-grass overlays; the review: fewer, bigger
+    rosettes read as a grid of lettuces); flowers or seed heads in one tuft of `every`."""
+    rng = random.Random(seed)
+    for n in range(clumps):
+        species = flowers if (flowers and n % every == 0) else "sward"
+        cx, cy = 0.5 + rng.uniform(-0.45, 0.45), 0.5 + rng.uniform(-0.45, 0.45)
+        cross(cx, cy, species, rng.randrange(4), rng.uniform(0.7, 1.1), rng.uniform(0, 90))
+    return {"geometry": []}
+
+
 SHRUBS = {   # species: (height m, half-width m, its core's colour)
     "hawthorn": (1.6, 0.44, (38, 62, 30)),
     "elder": (1.8, 0.45, (50, 78, 36)),
@@ -135,7 +147,9 @@ SLOTS = [
     slot("rushes", plants, ("rushes", 3, 22, (0.8, 1.1), 0.25)),
     slot("hawthorn", shrub, ("hawthorn", 23)), slot("elder", shrub, ("elder", 24)),
     slot("holly", shrub, ("holly", 25)), slot("gorse", shrub, ("gorse", 26)),
-    slot("empty"), slot("empty"), slot("empty"), slot("empty"),
+    # pasture sward (user, 2026-11-10): in place of vanilla's dry long-grass tufts on painted grass
+    slot("sward", sward, (None, 31)), slot("sward_fog", sward, ("sward_fog", 32)),
+    slot("sward_buttercups", sward, ("sward_buttercups", 33, 10, 1)), slot("sward_daisies", sward, ("sward_daisies", 34, 10, 2)),
 ]
 so.SHEETS[SHEET] = SLOTS
 

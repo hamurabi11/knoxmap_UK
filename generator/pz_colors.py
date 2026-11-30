@@ -29,9 +29,18 @@ PALE_CONCRETE = (120, 120, 120)  # street — pale concrete slabs: pavements, ke
 PAVING = (170, 160, 130)         # sandstone slabs — squares, plazas
 CLAY = (110, 80, 60)             # clay — running tracks
 DIRT = (120, 70, 20)
+# Ground the relief and climate passes use (generator/renderer.py): "Dirt
+# Grass" and "Gravel Dirt" in the stock Rules.txt.
+DIRT_GRASS = (80, 55, 20)
+GRAVEL_DIRT = (140, 70, 15)
 WATER = (0, 138, 255)
 DARK_POTHOLE = (110, 100, 100)
 LIGHT_POTHOLE = (130, 120, 120)
+
+# Ploughed fields: furrowed dirt, rows running across the map (H) or down it
+# (V). Stock WorldEd Rules.txt has both ("Horizontal Dirt", "Vertical Dirt").
+DIRT_ROWS_H = (120, 110, 95)
+DIRT_ROWS_V = (120, 100, 75)
 
 # Vegetation colors — used in the `_veg.bmp` bitmap. Several of these are
 # only valid when painted on top of a specific landscape color (see guide).
@@ -46,6 +55,33 @@ BUSHES = (250, 0, 160)                  # bushes, any ground — hedges
 DENSE_BUSHES_GRASS = (200, 0, 200)      # must sit on DARK_GRASS — wetland
 FLOWERS = (200, 100, 200)               # flowers, any ground — cemeteries
 VEG_NOTHING = (0, 0, 0)
+# Standing corn, two kinds, for fields ("Farm Corn 1/2 (dead)" in the stock
+# Rules.txt: vegetation_farm_01_32..47, low bushes you push through).
+CORN_1 = (255, 128, 0)
+CORN_2 = (220, 100, 0)
+# Rock, for tundra and bare ground ("Boulders" and "Boulders (walkable)" in
+# the stock Rules.txt). BOULDERS block the way; ROCKS can be walked over.
+BOULDERS = (140, 160, 140)
+ROCKS = (100, 120, 100)
+
+# The big trees, each one a single tile whose picture is several tiles across.
+# Build 42's own world generator plants them as the ordinary tree of a wood -
+# in its maple forest a jumbo XL or XXL comes up thirty times more often than
+# a plain tree - and KnoxMap placed none at all, which is why generated woods
+# and parks read as scrub beside Knox County's. The rules for these colours
+# are written by worlded/patch_rules_b42_trees.py; the renderer keeps a clear
+# square around each (generator/rendering/vegetation.py), as the game does,
+# because the picture of one leans over its neighbours.
+TREE_BIG = (255, 0, 1)                  # jumbo: a 2x2 square to itself
+TREE_HUGE = (255, 0, 2)                 # jumbo XL: 3x3
+TREE_GIANT = (255, 0, 3)                # jumbo XXL: 5x5
+# And the other end of it: a young tree, a quarter or half grown. TREES is
+# whatever the rule it falls under calls a tree, which in a wood or a park is
+# a grown one, so without this every tree in a park was the same height.
+TREE_SMALL = (255, 0, 4)
+# How wide a square each one needs, in tiles - the footprints the game's own
+# tree features use (media/lua/server/WorldGen/features/tree).
+BIG_TREE_ROOM = {TREE_BIG: 2, TREE_HUGE: 3, TREE_GIANT: 5}
 
 # Road details on the vegetation bitmap, placed by the rules that
 # worlded/patch_rules_roads.py adds: a kerb on each edge of a pavement tile
@@ -58,6 +94,18 @@ KERB_NW = (12, 34, 204)
 KERB_SW = (12, 34, 205)
 KERB_NE = (12, 34, 206)
 KERB_SE = (12, 34, 207)
+# A kerb on a diagonal edge, which the four square kerbs above cannot draw: on a
+# street that crosses the tile grid at an angle the tarmac is diagonal to the
+# square, not beside it. Two per direction - the pair the game's own sheet gives
+# for that 45-degree edge (tools/preview_diag_kerbs.py lists them all).
+KERB_DNW_0 = (12, 34, 208)
+KERB_DNW_1 = (12, 34, 209)
+KERB_DNE_0 = (12, 34, 210)
+KERB_DNE_1 = (12, 34, 211)
+KERB_DSW_0 = (12, 34, 212)
+KERB_DSW_1 = (12, 34, 213)
+KERB_DSE_0 = (12, 34, 214)
+KERB_DSE_1 = (12, 34, 215)
 LINE_YELLOW_N = (12, 35, 200)
 LINE_YELLOW_W = (12, 35, 201)
 LINE_WHITE_N = (12, 35, 202)
@@ -78,6 +126,33 @@ STORM_DRAIN = (12, 36, 207)
 LITTER = (12, 36, 208)
 MAILBOX = (12, 36, 209)
 BIN = (12, 36, 210)
+# A utility pole on the verge, from the street decoration sheet's bare pole.
+# Painted only when the rules carry it: a colour with no rule behind it is
+# dropped with a warning.
+UTILITY_POLE = (12, 36, 211)
+# Benches, the news kiosk and the blue collection box, one colour per square
+# (worlded/patch_rules_roads.py). A bench is two squares long. The catalogue
+# draws the backless bench in two axes only - orient W runs it along y, orient
+# N along x - so a kerb running north-south takes BENCH_Y.
+BENCH_Y = ((12, 41, 200), (12, 41, 201))
+BENCH_X = ((12, 41, 202), (12, 41, 203))
+KIOSK_N = (12, 41, 212)
+KIOSK_E = (12, 41, 213)
+KIOSK_S = (12, 41, 214)
+KIOSK_W = (12, 41, 215)
+POSTBOX_N = (12, 41, 216)
+POSTBOX_E = (12, 41, 217)
+POSTBOX_S = (12, 41, 218)
+POSTBOX_W = (12, 41, 219)
+# A manhole cover on the pavement.
+MANHOLE = (12, 41, 220)
+# A dog house and a swing in a back yard (knoxbuild/yards.py).
+DOG_HOUSE = (12, 41, 221)
+# Concrete wheel stops across the mouth of a kerbside bay (knoxbuild/build.py).
+# Three squares each, across the bay: PARKING_BLOCK_X runs along x (for a bay
+# on a north-south road), PARKING_BLOCK_Y along y.
+PARKING_BLOCK_X = ((12, 41, 230), (12, 41, 231), (12, 41, 232))
+PARKING_BLOCK_Y = ((12, 41, 233), (12, 41, 234), (12, 41, 235))
 # Speed limit signs from Erika's Tiles, painted only when that mod is set up:
 # (limit, facing) -> colour. A sign faces the traffic that drives past it.
 SPEED_SIGNS = {(25, "S"): (12, 38, 200), (25, "E"): (12, 38, 201),
@@ -109,8 +184,71 @@ BED_NE = (12, 37, 220)
 BED_E = (12, 37, 221)
 BED_SE = (12, 37, 222)
 BED_SOIL = (12, 37, 223)
+# Works yards (knoxbuild/works.py): what stands along a works' walls, and its
+# dumpster, a two-tile piece set as two colours each way it faces.
+WORKS_PALLET = (12, 39, 200)
+WORKS_BRICKS = (12, 39, 201)
+WORKS_DRUM = (12, 39, 202)
+WORKS_BARREL = (12, 39, 203)
+WORKS_CRATE = (12, 39, 204)
+WORKS_TIRES = (12, 39, 205)
+DUMPSTER_BLUE_S0 = (12, 39, 206)
+DUMPSTER_BLUE_S1 = (12, 39, 207)
+DUMPSTER_BLUE_E0 = (12, 39, 208)
+DUMPSTER_BLUE_E1 = (12, 39, 209)
+DUMPSTER_ORANGE_S0 = (12, 39, 210)
+DUMPSTER_ORANGE_S1 = (12, 39, 211)
+DUMPSTER_ORANGE_E0 = (12, 39, 212)
+DUMPSTER_ORANGE_E1 = (12, 39, 213)
 # Ground: the stone slabs of a front path or a stoop (Rules.txt "Paving Stone 4").
 PAVING_STONE = (190, 180, 180)
+# KnoxMap UK's other pavements (asset_creator/Tile_creator/src/pavements.py; their rules
+# from register.py). Painted only by Building_types' last ground pass
+# (streets/pavement_surfaces.py, after Build): every step before reads the pavement as
+# PALE_CONCRETE. Colours no Rules.txt rule had.
+FOOTWAY_TARMAC = (118, 118, 122)    # blends_street_uk_04: a tarmac footway
+BLOCK_RED = (140, 90, 80)           # blends_street_uk_05: red brindle herringbone blocks
+BLOCK_BUFF = (175, 160, 120)        # blends_street_uk_06: buff herringbone blocks (precincts)
+SETTS = (125, 125, 131)             # blends_street_uk_07: granite setts (footway or carriageway)
+YORK_STONE = (150, 135, 100)        # blends_street_uk_08: York stone flags
+# KnoxMap UK's countryside ground (asset_creator/Tile_creator/src/countryside.py; their rules
+# from register.py COUNTRY_RULES). Painted only by Building_types' last ground pass
+# (streets/country_ground.py, called by pavement_surfaces.py after Build): fields by their
+# crop (CROME), margins, gateway mud, farm tracks. Every step before reads a field as the
+# grass Generate drew and a track as DIRT. Colours no Rules.txt rule had.
+# Fields: blends_fields_uk_01, a 16-slot set each, in countryside.GROUND's order.
+FIELD_SETS = ["pasture", "margin", "stubble_x", "stubble_y", "plough_x", "plough_y", "mud", "rape",
+              "rape_flowering"]
+FIELD_COLOURS = {name: (128, 150, 40 + k) for k, name in enumerate(FIELD_SETS)}
+# The two-rut track: blends_tracks_uk_01, a set per (axis, offset across the track, m), in
+# countryside.TWIN's order. axis: x / y the run along world x / y; d1 along (1, 1), d2 along
+# (1, -1); offset: the square's centre from the track's centre line (y - line's y for x; x - line's
+# x for y; ((x - y) - line's) / sqrt 2 for d1; ((x + y) - line's) / sqrt 2 for d2).
+_D45 = 0.707
+TWIN_SETS = [(ax, off) for ax in ("x", "y") for off in (-1.0, 0.0, 1.0, -0.5, 0.5)] + \
+            [(ax, off) for ax in ("d1", "d2") for off in (0.0, -_D45, _D45, -2 * _D45, 2 * _D45)]
+TWIN_COLOURS = {key: (133, 108, 40 + k) for k, key in enumerate(TWIN_SETS)}
+# The other tracks and lanes: blends_tracks_uk_02, in countryside.TRACKS' order.
+TRACK2_SETS = ["hardcore", "concrete_x", "concrete_y", "lane_x", "lane_y", "lane_edge"]
+TRACK2_COLOURS = {name: (133, 108, 70 + k) for k, name in enumerate(TRACK2_SETS)}
+# The two-rut track's bends: blends_tracks_uk_03, CORNER_N x CORNER_N squares round each bend's
+# vertex (a square's centre) for each pair of runs leaving it, in countryside.CORNERS' order; a
+# square (i, j) from the vertex, row by row from the north-west.
+CORNER_SETS = [((-1, -1), (0, 1)), ((-1, -1), (1, 0)), ((-1, 0), (0, -1)), ((-1, 0), (0, 1)),
+               ((-1, 0), (1, -1)), ((-1, 0), (1, 1)), ((-1, 1), (0, -1)), ((-1, 1), (1, 0)),
+               ((0, -1), (1, 0)), ((0, -1), (1, 1)), ((0, 1), (1, -1)), ((0, 1), (1, 0))]
+CORNER_N = 5
+CORNER_COLOURS = {(c, i, j): (139, 100 + c, 40 + (j + CORNER_N // 2) * CORNER_N + i + CORNER_N // 2)
+                  for c in range(len(CORNER_SETS)) for j in range(-(CORNER_N // 2), CORNER_N // 2 + 1)
+                  for i in range(-(CORNER_N // 2), CORNER_N // 2 + 1)}
+COUNTRY_COLOURS = set(FIELD_COLOURS.values()) | set(TWIN_COLOURS.values()) | set(TRACK2_COLOURS.values()) |     set(CORNER_COLOURS.values())
+# Track cross-sections: rail, sleepers, rail, over solid ballast.
+RAIL_NE_SW = (200, 30, 200)
+RAIL_NW_SE = (201, 31, 201)
+RAIL_NE_SW_W = (202, 32, 202)
+RAIL_NE_SW_E = (203, 33, 203)
+RAIL_NW_SE_N = (204, 34, 204)
+RAIL_NW_SE_S = (205, 35, 205)
 
 # Zombie spawn map: grayscale, 10x smaller than landscape/vegetation.
 # (0,0,0) = no spawns, (255,255,255) = max spawn density.
@@ -120,12 +258,17 @@ LANDSCAPE_COLORS = {
     DARK_GRASS, MEDIUM_GRASS, LIGHT_GRASS, SAND,
     DARK_ASPHALT, MEDIUM_ASPHALT, LIGHT_ASPHALT, DARKEST_ASPHALT,
     PALE_CONCRETE, PAVING, CLAY, DIRT,
-    WATER, DARK_POTHOLE, LIGHT_POTHOLE,
-}
+    RAIL_NE_SW, RAIL_NW_SE, RAIL_NE_SW_W, RAIL_NE_SW_E,
+    RAIL_NW_SE_N, RAIL_NW_SE_S,
+    WATER, DARK_POTHOLE, LIGHT_POTHOLE, DIRT_ROWS_H, DIRT_ROWS_V,
+    DIRT_GRASS, GRAVEL_DIRT,
+    FOOTWAY_TARMAC, BLOCK_RED, BLOCK_BUFF, SETTS, YORK_STONE,
+} | COUNTRY_COLOURS
 VEGETATION_COLORS = {
     TREES, TREES_DARK_GRASS, SPARSE_TREES, GRASS_ON_DARK,
     LOT_OF_GRASS_AND_TREES, BUSHES_TREES_DARK_GRASS, VEG_NOTHING,
     BUSHES, DENSE_BUSHES_GRASS, FLOWERS,
+    TREE_BIG, TREE_HUGE, TREE_GIANT, CORN_1, CORN_2, BOULDERS, ROCKS,
 }
 
 CELL_SIZE = 300  # tiles per cell side — fixed by the game engine

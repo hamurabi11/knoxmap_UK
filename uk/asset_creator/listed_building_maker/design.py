@@ -30,7 +30,7 @@ WALL_ORDER = ["wall.render", "wall.painted_brick", "wall.red_brick", "wall.flint
 BARN_ORDER = ["wall.weatherboard", "wall.red_brick", "wall.flint", "wall.timber_frame", "wall.stone",
               "wall.render", "wall.painted_brick", "wall.tile_hung", "wall.blue_brick"]
 # Wall material -> the house wall kit (Tile_creator/build/sheets/<group>/walls_house_uk_01_<kit>),
-# or a palette style where there is no kit (stone: vanilla's; brick after 1840: Victorian).
+# or a palette style where there is no kit (stone: vanilla's; polychrome Victorian brick: uk_victorian_poly).
 WALL_KIT = {"wall.render": "render_white", "wall.painted_brick": "brick_painted", "wall.red_brick": "brick_flemish",
             "wall.flint": "flint", "wall.stone": "stone", "wall.timber_frame": "timber_white",
             "wall.weatherboard": "weatherboard_white", "wall.tile_hung": "tile_hung", "wall.blue_brick": "brick_chequer"}
@@ -42,7 +42,18 @@ CREAM = re.compile(r"\b(cream|ochre|buff|yellow)\b", re.I)
 # commercial kit's boarding over the gap under its floor (commercial_kit/farm.py).
 STADDLE = re.compile(r"\bstaddle", re.I)
 NOGGING = re.compile(r"brick[- ]?nogg|brick infill|infilled? (with|in) brick|brick panels", re.I)
-CHIMNEY = {"flint": "fixtures_fireplaces_01_068", "stone": "fixtures_fireplaces_01_068"}   # else red brick, 064
+# A flint house's stacks are red brick (its dressings' brick), not stone (style review, 2026-11-16).
+CHIMNEY = {"stone": "fixtures_fireplaces_01_068",
+           # (chimneys, 2026-11-17) housing_kit/roof_details.py's stacks: a brick front's own brick, else
+           # the warm stock brick (vanilla's 064 read pink against the clay roofs)
+           "brick_flemish": "fixtures_chimneys_uk_01_001", "brick_chequer": "fixtures_chimneys_uk_01_001",
+           "flint": "fixtures_chimneys_uk_01_001", "brick_painted": "fixtures_chimneys_uk_01_001"}
+CHIMNEY_STOCK = "fixtures_chimneys_uk_01_000"
+
+# Victorian brick with bands or dressings of another colour: the palette's polychrome style.
+POLYCHROME = re.compile(r"polychrom|(yellow|buff|blue|gault) brick (bands?|dressings|banding)|"
+                        r"bands? of (yellow|buff|blue) brick", re.I)
+GEORGIAN = (1714, 1840)
 ROOF_KIT = {"roof.plain_tile": "tile", "roof.slate": "slate", "roof.stone_slate": "slate", "roof.thatch": "thatch"}
 # makers/window_kit.py WINDOWS, in its order (a window's West sprite is slot 2 k).
 WINDOW_KIT = ["sash_georgian", "sash_victorian", "casement", "casement_leaded", "mullion", "sash_arched"]
@@ -50,7 +61,14 @@ WINDOW_KIT = ["sash_georgian", "sash_victorian", "casement", "casement_leaded", 
 DOOR_FOR = [("door.boarded", "oak_cottage"), ("door.six_panel", "hardwood_fanlight"),
             ("door.fanlight", "hardwood_fanlight"), ("door.four_panel", "black_victorian"),
             ("door.panelled", "black_victorian")]
-DOOR_BY_ERA = [(1700, "oak_cottage"), (1840, "hardwood_fanlight"), (1900, "black_victorian"), (9999, "blue_edwardian")]
+# By era (style review, 2026-11-16): a boarded oak door before the Georgian, a fanlit
+# hardwood door to 1840, a dark four-panel Victorian (one of these by list entry), a
+# glazed Edwardian, the 1930s sunburst fanlight, uPVC after. A cottage before 1840 keeps
+# its boarded door (design: COTTAGE_KINDS); a "panelled door" before 1840 is the fanlit one.
+DOOR_BY_ERA = [(1714, "oak_cottage"), (1840, "hardwood_fanlight"),
+               (1901, ("black_victorian", "green_victorian", "red_victorian")),
+               (1919, "blue_edwardian"), (1945, "hardwood_fanlight"), (9999, "white_upvc")]
+COTTAGE_KINDS = ("cottage", "barn")
 WINDOW_BY_ERA = [(1700, "casement_leaded"), (1840, "sash_georgian"), (9999, "sash_victorian")]
 MAX_LEVEL_GAP = 1
 
@@ -95,9 +113,54 @@ def wall_of(reading: L.Reading) -> str | None:
     return next((f for f in order if reading.has(f)), None)
 
 
+# SR4 (style review, 2026-11-16): a listed style's parts besides its wall, roof and windows, as
+# the palette's own styles carry them (palette fields: export_regional.house_parts reads them, and
+# apply.py's listed_parts sets them on a listed building in place of its old style's):
+# - eaves gutters on every roof but thatch ("missing the horizontal drain pipe" on listed brick
+#   and lime render): cast iron, as the palette's Georgian to Edwardian styles (a palette or
+#   vanilla wall's style keeps its own);
+# - white-painted casements in a timber frame or white boarding ("the windows should be white"),
+#   the kit's white casement in place of its dark leaded one;
+# - a Georgian brick front's dressings ("missing external ornamentation"; the ED parts of
+#   uk_georgian_town): stone keystone heads (gauged red ones were lost red on red), stone cills,
+#   a plain white eaves cornice (dentils read as a row of dots), a projecting plinth, a doorcase;
+# - a tarred weatherboard front's white heads, cills and bargeboards on a red brick plinth ("needs
+#   more contrast").
+LISTED_GUTTER = "cast_iron"
+LISTED_SOIL = "cast_iron"     # drains package (2026-11-17): a listed home's soil stack (none under thatch:
+                              # its overhang stands out past the stack's top and vent)
+WHITE_CASEMENTS = {"timber_white", "timber_brick", "weatherboard_white"}
+GEORGIAN_BRICK = {"brick_flemish", "brick_chequer"}
+GEORGIAN_WINDOWS = {"sash_georgian", "sash_arched"}
+GEORGIAN_PARTS = {"window_heads": "keystone_stone", "cills": "stone", "wall_trim": {"cornice": "cornice_white"},
+                  "plinth": "plinth_flemish", "porch": "doorcase"}
+TARRED_PARTS = {"window_heads": "lintel_painted", "cills": "painted", "wall_trim": {"plinth": "plinth_brick"},
+                "bargeboards": "plain_white"}
+
+
+def listed_parts(wall: str, roof: str, window: str) -> dict:
+    """The palette fields a listed kit style "uk_<wall>__<roof>__<window>" carries (above)."""
+    out = {"gutter": "none" if roof == "thatch" else LISTED_GUTTER, "soil_stack": "none" if roof == "thatch" else LISTED_SOIL}
+    if wall in WHITE_CASEMENTS and window == "casement_leaded":
+        out["window"] = f"fixtures_windows_uk_01_{2 * WINDOW_KIT.index('casement'):03d}"
+    for want, parts in ((wall in GEORGIAN_BRICK and window in GEORGIAN_WINDOWS, GEORGIAN_PARTS),
+                        (wall == "weatherboard_black", TARRED_PARTS)):
+        if want:
+            out.update({k: dict(v) if isinstance(v, dict) else v for k, v in parts.items()})
+    return out
+
+
+LISTED_WALL = "listed_wall_"
+LISTED_WALL_FIELDS = ("wall", "shaped", "caps", "caps_shallow", "caps_30")
+
+
+OVERHANG_WALLS = {"timber_white", "timber_brick"}       # SR5: timber frames whose tile roofs overhang
+
+
 def style_spec(name: str, palette: dict) -> dict:
     """A palette `add` spec for a style name "uk_<wall>__<roof>__<window>"
-    (roof and window may be empty: the wall style's own)."""
+    (roof and window may be empty: the wall style's own); a kit wall's with
+    its listed_parts."""
     wall, roof, window = name[3:].split("__")
     if wall in KITS:
         sheet = f"walls_house_uk_01_{wall}"
@@ -106,7 +169,13 @@ def style_spec(name: str, palette: dict) -> dict:
                 "trim_from": "timber",                    # no trim: vanilla brick's dark storey trim shows on render
                 "grime": wall not in LIGHT,               # nor its soot line at each storey's foot
                 "shutters": False,                        # nor outside shutters (American)
-                "chimney": CHIMNEY.get(wall, "fixtures_fireplaces_01_064")}
+                "chimney": CHIMNEY.get(wall, CHIMNEY_STOCK)}
+        # SR8 (2026-11-17): the palette's listed_wall_<wall> style swaps the drawn sheet for the
+        # game's own wall set (white weatherboard on vanilla's clapboard) while its wall_set is
+        # "vanilla"; "kit" keeps the drawn one
+        game = {s["name"]: s for s in palette.get("add", [])}.get(LISTED_WALL + wall) or {}
+        if game.get("wall_set") == "vanilla":
+            spec.update({k: game[k] for k in LISTED_WALL_FIELDS if game.get(k)})
     else:
         added = {s["name"]: s for s in palette.get("add", [])}
         spec = dict(added.get(wall) or {"like": wall})
@@ -116,6 +185,14 @@ def style_spec(name: str, palette: dict) -> dict:
         spec["roof_sheet"], spec["roof_sheet_30"] = f"roofs_uk_01_{roof}", f"roofs_30_uk_01_{roof}"
     if window:
         spec["window"] = f"fixtures_windows_uk_01_{2 * WINDOW_KIT.index(window):03d}"
+    if wall in KITS:
+        spec.update(listed_parts(wall, roof, window))
+    else:                                 # a palette or vanilla wall (stone): its gutter, none under thatch
+        spec["gutter"] = "none" if roof == "thatch" else spec.get("gutter") or LISTED_GUTTER
+    # SR5 (2026-11-17): a thatch, and a timber frame's plain tile, carried a little past the
+    # walls (the user: "the roof overhang would really work here"; regional_uk.overhang_kit)
+    if roof == "thatch" or (roof == "tile" and wall in OVERHANG_WALLS):
+        spec["eaves_overhang"] = roof
     spec["by_id_only"] = True
     return spec
 
@@ -165,6 +242,9 @@ def trims_of(reading: L.Reading, style: str | None) -> dict:
     out = {}
     if reading.has("trim.plinth"):
         out["plinth"] = "plinth_black" if painted else "plinth_brick"
+    elif painted and reading.kind in ("cottage", "farmhouse"):
+        # a painted or rendered cottage's black-painted plinth, named or not (build round 6, 2026-11-16)
+        out["plinth"] = "plinth_black"
     if reading.has("trim.band"):
         out["band"] = "band_white" if painted else "band_stone"
     if reading.has("trim.cornice"):
@@ -178,8 +258,12 @@ def wall_kit(reading: L.Reading, wall: str | None) -> str | None:
     if wall is None:
         return "stone" if reading.kind == "church" else None
     kit = WALL_KIT[wall]
-    if wall == "wall.red_brick" and (reading.era or 1800) >= 1840:
-        return "victorian"                                # no Victorian kit: the palette's deep red brick
+    era = reading.era or 1800
+    if wall == "wall.red_brick" and era >= GEORGIAN[1]:
+        # (was the palette's vanilla "victorian", American siding: style review, 2026-11-16)
+        return "uk_victorian_poly" if POLYCHROME.search(reading.body) else "brick_flemish"
+    if wall == "wall.red_brick" and (reading.has("wall.blue_brick") or GEORGIAN[0] <= era):
+        return "brick_chequer"      # Georgian brick: Flemish bond with grey headers (north Hampshire's)
     if wall == "wall.render" and CREAM.search(reading.body):
         return "render_cream"
     if wall == "wall.timber_frame" and NOGGING.search(reading.body):
@@ -200,8 +284,10 @@ def design(reading: L.Reading, entry: dict, lidar: dict | None, palette: dict) -
         wall = "wall.weatherboard"      # a barn's frame is seen as its boarding ("timber-framed ... weather-boarded walls")
     base = wall_kit(reading, wall)
     roof = _first(reading, list(ROOF_KIT))
+    if roof == "roof.slate" and reading.has("roof.plain_tile") and (reading.era or 1800) < GEORGIAN[1]:
+        roof = "roof.plain_tile"        # a Georgian house's main roof is tile, slate on a later range (north Hampshire)
     if base or roof:
-        base = base or (lidar or {}).get("style") or "red_brick"
+        base = base or (lidar or {}).get("style") or "brick_flemish"
         window = window_of(reading)
         spec["style"] = f"uk_{base}__{ROOF_KIT.get(roof, '')}__{window}"
         spec["wall"], spec["roof"], spec["window"] = wall, roof, window
@@ -220,8 +306,16 @@ def design(reading: L.Reading, entry: dict, lidar: dict | None, palette: dict) -
     spec["attic"] = reading.attic
     # front door
     door = next((d for f, d in DOOR_FOR if reading.has(f)), None)
-    # (a barn's door, unnamed, is boarded: a fanlit hardwood door went on a granary)
-    spec["door"] = door or ("oak_cottage" if reading.kind == "barn" else _by_era(DOOR_BY_ERA, reading.era))
+    early = (reading.era or 1800) < GEORGIAN[1]
+    if door == "black_victorian" and early and not reading.has("door.four_panel"):
+        door = "hardwood_fanlight"      # a Georgian "panelled door"
+    # (a barn's door, unnamed, is boarded: a fanlit hardwood door went on a granary; so is a cottage's before 1840)
+    if not door and (reading.kind == "barn" or (reading.kind in COTTAGE_KINDS and early)):
+        spec["door"] = "oak_cottage"
+    else:
+        spec["door"] = door or _by_era(DOOR_BY_ERA, reading.era)
+        if isinstance(spec["door"], tuple):     # one of several, by list entry
+            spec["door"] = spec["door"][int(re.sub(r"\D", "", str(entry["entry"])) or 0) % len(spec["door"])]
     spec["door_from"] = "listing" if door else "era"
     spec["door_surround"] = surround_of(reading)
     spec["wall_trim"] = trims_of(reading, spec.get("style"))

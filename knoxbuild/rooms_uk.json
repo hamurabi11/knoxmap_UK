@@ -313,6 +313,9 @@
           "breakfast_room",
           "openplan"
       ],
+      "_fallbacks": "fallbacks: by storeys, the programmes a house tries after its own when that has no layout for it (ROOMS-2.2).",
+      "fallbacks": {"1": ["bungalow", "cottage_one"], "2": ["terrace_victorian", "starter_80s", "cottage"],
+                    "3": ["townhouse_modern", "cottage_three"]},
       "_shops": "Homes over shops: shop_house (one home: a house's rooms above, a maisonette over two floors), shop_flats (a flat a floor), shop_flats2 (two flats a floor), by the building's homes (knox_homes) and storeys. unit on a room: which flat it is in; a room opens only from its own flat (a flat_hall from the landing). Each falls back to fewer homes when its homes do not fit (two flats a floor, then one, then one home over the shop).",
       "_flats": "A block of flats (shops.py's flats): stage 1 a floor's shared hall or landing and stairs and a zone for each flat (its homes over its storeys, 2-4 a floor), the zones the same on every floor of the same outline; stage 2 each zone a flat_unit. Fewer flats a floor when they do not fit. Each floor its own count: no more flats than its floor gives flat_split_m2 each.",
       "flat_min_m2": 22,
@@ -386,6 +389,35 @@
       [[{"kind": "hall", "front": 1}, {"kind": "living", "front": 1}, {"kind": "dining", "optional": true}, {"kind": "kitchen", "back": 1}, {"kind": "bathroom"}, {"kind": "cupboard", "optional": true, "value": 1}, {"kind": "cupboard", "optional": true, "value": 1}],
        [{"kind": "landing"}, {"kind": "bed_double", "optional": true}, {"kind": "bed_single", "optional": true}, {"kind": "box", "optional": true}, {"kind": "cupboard", "optional": true, "value": 1}, {"kind": "cupboard", "optional": true, "value": 1}]]
     ],
+
+    "_cottage": "The smallest houses (3-4 squares wide, 16-40 m2 a floor): two up two down or one up one down, the bathroom upstairs, else behind the kitchen, else a shower room of 4 m2 (ROOMS-2.3).",
+    "cottage": {
+      "kinds": {"living": {"side": 2, "area": [7, 24]}, "kitchen": {"area": [4, 14]}, "bed_double": {"side": 2, "area": [6, 17]}, "bed_single": {"area": [4, 10]}},
+      "variants": [
+        [[{"kind": "hall"}, {"kind": "living", "front": 1}, {"kind": "kitchen"}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "bathroom"}, {"kind": "cupboard", "optional": true, "value": 1}]],
+        [[{"kind": "hall"}, {"kind": "living", "front": 1}, {"kind": "kitchen"}, {"kind": "bathroom", "from": ["hall", "kitchen"]}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "cupboard", "optional": true, "value": 1}]],
+        [[{"kind": "hall"}, {"kind": "living", "front": 1}, {"kind": "kitchen"}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "bathroom", "area": [4, 6]}, {"kind": "cupboard", "optional": true, "value": 1}]],
+        [[{"kind": "hall"}, {"kind": "living", "front": 1}, {"kind": "kitchen"}, {"kind": "bathroom", "area": [4, 6], "from": ["hall", "kitchen"]}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "cupboard", "optional": true, "value": 1}]]
+      ]
+    },
+
+    "cottage_one": {
+      "kinds": {"living": {"side": 2, "area": [7, 24]}, "kitchen": {"area": [4, 14]}, "bed_double": {"side": 2, "area": [6, 17]}, "bed_single": {"area": [4, 10]}},
+      "variants": [
+        [[{"kind": "living", "front": 1, "root": true}, {"kind": "kitchen"}, {"kind": "bed_double", "from": ["living"]}, {"kind": "bathroom", "from": ["living", "kitchen", "bed_double"]}, {"kind": "cupboard", "optional": true, "value": 1}]],
+        [[{"kind": "living", "front": 1, "root": true}, {"kind": "kitchen"}, {"kind": "bed_double", "from": ["living"]}, {"kind": "bathroom", "area": [4, 6], "from": ["living", "kitchen", "bed_double"]}, {"kind": "cupboard", "optional": true, "value": 1}]],
+        [[{"kind": "living", "front": 1, "root": true}, {"kind": "kitchen"}, {"kind": "bathroom", "area": [4, 6], "from": ["living", "kitchen", "bed_double"]}, {"kind": "cupboard", "optional": true, "value": 1}]]
+      ]
+    },
+
+    "cottage_three": {
+      "kinds": {"living": {"side": 2, "area": [7, 24]}, "kitchen": {"area": [4, 14]}, "bed_double": {"side": 2, "area": [6, 17]}, "bed_single": {"area": [4, 10]}},
+      "variants": [
+        [[{"kind": "hall"}, {"kind": "living", "front": 1}, {"kind": "kitchen"}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "bathroom"}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "cupboard", "optional": true, "value": 1}]],
+        [[{"kind": "hall"}, {"kind": "living", "front": 1}, {"kind": "kitchen"}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "bathroom", "area": [4, 6]}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "cupboard", "optional": true, "value": 1}]],
+        [[{"kind": "hall"}, {"kind": "living", "front": 1}, {"kind": "kitchen"}, {"kind": "bathroom", "area": [4, 6], "from": ["hall", "kitchen"]}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "cupboard", "optional": true, "value": 1}], [{"kind": "landing"}, {"kind": "bed_double"}, {"kind": "bed_single", "optional": true}, {"kind": "cupboard", "optional": true, "value": 1}]]
+      ]
+    },
 
     "bungalow": [
       [[{"kind": "hall", "front": 1}, {"kind": "living", "front": 2}, {"kind": "dining", "optional": true}, {"kind": "kitchen", "back": 1, "prefer": "hall"}, {"kind": "bed_double", "main": true}, {"kind": "bed_double", "optional": true}, {"kind": "bed_single", "optional": true}, {"kind": "bathroom"}, {"kind": "cupboard", "optional": true, "value": 1}, {"kind": "cupboard", "optional": true, "value": 1}]],

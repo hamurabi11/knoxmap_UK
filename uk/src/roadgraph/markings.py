@@ -17,6 +17,12 @@ stretch gets no lines.
   and town streets at least CENTRE_MIN wide; none in a junction's mouth.
   KnoxMap's American solid yellow is taken off (handover.redress).
 - Edge lines (Generate's): kept only on A and B roads out of town.
+- Lane lines: a one-way carriageway of two lanes or more (OSM lanes; a
+  motorway's or a slip road's carriageway, a roundabout, a one-way street)
+  gets broken white lines between its lanes, its width shared equally, on
+  stretches along the grid CENTRE_RUN tiles long; a motorway's carriageway
+  solid white edge lines along both its edges too (a merged dual
+  carriageway its two outer edges). (2026-11-01: the M3 had none.)
 - Give-way lines: at each junction, every arm that is not part of the road
   through it (the two arms of highest rank, then the straightest pair) gets
   a double broken white line across it at the mouth - across its approach
@@ -49,6 +55,8 @@ leaves square-on and straight and its mouth row is whole; nothing beside a
   broken lines across (the studs), a stop line across each approach lane
   STOP_BACK tiles before it, and a signal head on the kerb beside each stop
   line facing the traffic (ours, on green: furniture.signal).
+- Blister tactile paving at each end of a crossing, on the pavement by the kerb:
+  red at a zebra or signals, buff at an uncontrolled one (tactile).
 - Belisha beacons, junction signals, signs and the street furniture:
   furniture.py, after the markings.
 """
@@ -59,6 +67,7 @@ import math
 import os
 
 import numpy as np
+from scipy import ndimage
 import shapely
 
 from . import decals, furniture
@@ -71,6 +80,11 @@ BAR_NS, BAR_EW = 48, 49
 LINES = "street_trafficlines_01_"
 CENTRE_CLASSES = ("motorway", "a_road", "b_road", "minor")
 CENTRE_MIN = 6               # a town street this wide or more has a centre line
+# A country lane (minor or local, mostly out of town: RURAL_SHARE of its line outside the town mask)
+# has no centre line, as the lanes round Odiham (Geograph photos, 2026-11-03: 8 of 13 unmarked; the
+# wider Bidden Road short dashes, kept as its B-road peers): user, "country lanes to feel English".
+RURAL_SHARE = 0.5
+LANE_CLASSES = ("minor", "local")
 DASH, GAP = 4, 8             # tiles: a centre line's marks and gaps
 HAZARD_DASH, HAZARD_GAP = 6, 3
 HAZARD = 20                  # tiles from a junction the warning line runs
@@ -155,12 +169,61 @@ def has_centre(link) -> bool:
     return not one_way and (link.cls in CENTRE_CLASSES or (link.cls == "local" and link.width >= CENTRE_MIN))
 
 
-def centre_lines(m: Marks, paths, links, owner, arms, bent=None):
+def rural(path, town) -> bool:
+    """Whether a road's routed line runs mostly out of town (RURAL_SHARE)."""
+    if town is None:
+        return False
+    H, W = town.shape
+    pts = [(int(x), int(y)) for x, y in path if 0 <= int(y) < H and 0 <= int(x) < W]
+    return bool(pts) and sum(not town[y, x] for x, y in pts) >= RURAL_SHARE * len(pts)
+
+
+# A country lane's worn edge (asset_creator lane_edges.py: street_curbs_uk_01_lane_edge, slot =
+# grass * 16 + edge * 4 + variant; the lanes round Odiham have no kerb, a ragged edge into the verge):
+# on each carriageway square of a country lane (LANE_CLASSES, rural) with the verge beside it, the
+# piece for that side, its variant by the square. Laid last: a marking keeps its square.
+LANE_EDGE_SHEET = "street_curbs_uk_01_lane_edge"
+LANE_EDGE_SIDES = (("n", 0, -1), ("w", -1, 0), ("e", 1, 0), ("s", 0, 1))   # its order in the sheet
+
+
+def lane_edges(m: Marks, paths, links, owner, half, town, kerbside=None) -> None:
+    """kerbside: the pavement and verge squares (a village street's pavement is no verge to wear into)."""
+    H, W = owner.shape
+    road = owner > 0
+    half_sq = np.zeros((H, W), bool)
+    for x, y in half:
+        if 0 <= y < H and 0 <= x < W:
+            road[y, x] = half_sq[y, x] = True
+    for i, path in paths.items():
+        l = links[i]
+        if l.cls not in LANE_CLASSES or not rural(path, town):
+            continue
+        mine = owner == i + 1
+        # its squares and the half squares along its edge (the painted carriageway's outer row:
+        # the verge meets the road there, not at the link's own squares)
+        mine |= half_sq & ndimage.binary_dilation(mine)
+        ys, xs = np.nonzero(mine)
+        for x, y in zip(xs.tolist(), ys.tolist()):
+            open_ = [(k, edge) for k, (edge, dx, dy) in enumerate(LANE_EDGE_SIDES)
+                     if 0 <= x + dx < W and 0 <= y + dy < H and not road[y + dy, x + dx]
+                     and not (kerbside is not None and kerbside[y + dy, x + dx])]
+            if not open_:
+                continue
+            # a square with the verge on two sides (a staircase step): the side by the square
+            k, _edge = open_[(x + y) % len(open_)]
+            v = (x * 7 + y * 13) % 4
+            m.put(x, y, "FloorOverlay", f"{LANE_EDGE_SHEET}_{k * 4 + v}", "lane edge")
+
+
+def centre_lines(m: Marks, paths, links, owner, arms, bent=None, town=None):
     degree = {c: len(a) for c, a in arms.items()}
     mouth = {c: max(h for _i, _d, h in a) + 2 for c, a in arms.items()}
     for i, path in paths.items():
         l = links[i]
         if not has_centre(l):
+            continue
+        if l.cls in LANE_CLASSES and rural(path, town):
+            m.count["country lanes left unmarked"] = m.count.get("country lanes left unmarked", 0) + 1
             continue
         vs = vertices(path)
         total = sum(math.dist(a, b) for a, b in zip(vs, vs[1:]))
@@ -192,6 +255,69 @@ def centre_lines(m: Marks, paths, links, owner, arms, bent=None):
                                 m.put(x, y, "FloorOverlay", decals.tile(f"double_white_{side}"), "double white line")
                             else:
                                 m.put(x, y, "FloorOverlay", LINES + str(FADED_WHITE + EDGE[side]), "centre line")
+            s += math.dist(a, b)
+
+
+LANE_W = 3                   # tiles a lane needs, at least, to have a lane line beside it
+
+
+def lanes_of(link) -> int:
+    try:
+        return int(float(str(link.tags.get("lanes", "0")).split(";")[0]))
+    except ValueError:
+        return 0
+
+
+def one_way(link) -> bool:
+    return (link.tags.get("oneway") in ("yes", "1", "-1") or link.tags.get("junction") in ("roundabout", "circular")
+            or link.cls == "motorway")
+
+
+def lane_lines(m: Marks, paths, links, owner, arms):
+    """Lane lines between the lanes of multi-lane one-way carriageways, and a motorway's
+    edge lines (see the module's notes), on long stretches along the grid."""
+    mouth = {c: max(h for _i, _d, h in a) + 2 for c, a in arms.items() if len(a) >= 3}
+    H, W = owner.shape
+    for i, path in paths.items():
+        l = links[i]
+        dual = bool(l.tags.get("dual_carriageway"))
+        n = lanes_of(l)
+        lanes = n >= 2 and one_way(l) and not dual and l.width >= LANE_W * n - 1
+        edges = l.cls == "motorway"
+        if not lanes and not edges:
+            continue
+        w = int(l.width)
+        vs = vertices(path)
+        total = sum(math.dist(a, b) for a, b in zip(vs, vs[1:]))
+        skip0, skip1 = mouth.get(tuple(vs[0]), 0), mouth.get(tuple(vs[-1]), 0)
+        offs = [(round(k * w / n), "lane") for k in range(1, n)] if lanes else []
+        if edges:
+            offs += [(0, "edge"), (w, "edge")]
+        s = 0.0
+        for a, b in zip(vs, vs[1:]):
+            d = _axis(_unit(a, b))
+            ln = int(round(math.dist(a, b)))
+            if d is None or ln < CENTRE_RUN:
+                s += math.dist(a, b)
+                continue
+            for k in range(ln):
+                at = s + k + 0.5
+                if not (skip0 <= at <= total - skip1):
+                    continue
+                for off, kind in offs:
+                    if kind == "lane" and (at % (DASH + GAP)) >= DASH:
+                        continue
+                    if d[0]:                                  # along x: lines on north edges
+                        x = int(min(a[0], b[0]) + k) if d[0] > 0 else int(max(a[0], b[0]) - 1 - k)
+                        yl = int(round(a[1] - w / 2 + off))
+                        x_, y_, side = (x, yl, "N") if off < w else (x, yl - 1, "S")
+                    else:                                     # along y: lines on west edges
+                        y = int(min(a[1], b[1]) + k) if d[1] > 0 else int(max(a[1], b[1]) - 1 - k)
+                        xl = int(round(a[0] - w / 2 + off))
+                        x_, y_, side = (xl, y, "W") if off < w else (xl - 1, y, "E")
+                    if 0 <= y_ < H and 0 <= x_ < W and owner[y_, x_] == i + 1:
+                        tile = LINES + str((FADED_WHITE if kind == "lane" else FRESH_WHITE) + EDGE[side])
+                        m.put(x_, y_, "FloorOverlay", tile, "lane line" if kind == "lane" else "motorway edge line")
             s += math.dist(a, b)
 
 
@@ -396,7 +522,44 @@ def painted(lidar, proj, lonlat, width) -> bool:
     return float(np.nanmean(here)) >= ZEBRA_BRIGHT * float(np.nanpercentile(round_, 25))
 
 
-def crossings(m: Marks, nodes, proj, links, paths, owner, ground_ok, hand, lidar, zebras=None, signals=None):
+# Blister tactile paving at each end of a crossing (pavements.py, 2026-10-29): on the
+# pavement squares beside the kerb, TACTILE_ROWS of them, a floor overlay over the paving -
+# red at a controlled crossing (a zebra or signals: DfT's guidance), buff at an uncontrolled
+# one (crossing=uncontrolled / unmarked, or marked with no paint in the LiDAR: a dropped kerb).
+TACTILE = {"red": "blends_street_uk_10_", "buff": "blends_street_uk_09_"}
+TACTILE_SLOTS = (0, 5, 6, 7)                 # the set's four full tiles
+TACTILE_ROWS = (-0.5, 0.5)                   # along the road from the crossing's middle: two squares
+TACTILE_REACH = 3                            # squares out from the carriageway's edge to find the pavement
+
+
+def tactile(m: Marks, owner, i, q, ax, pave, colour: str) -> int:
+    """The tactile at both ends of the crossing of link i at q (ax: along the road): the first
+    pavement square beyond the carriageway on each of TACTILE_ROWS. How many squares laid."""
+    if pave is None:
+        return 0
+    H, W = owner.shape
+    c = (1, 0) if ax[0] == 0 else (0, 1)                 # across the road
+    laid = 0
+    for k in TACTILE_ROWS:
+        row = sorted(_across(owner, i, (q[0] + ax[0] * k, q[1] + ax[1] * k), ax),
+                     key=lambda t: t[0] * c[0] + t[1] * c[1])
+        if not row:
+            continue
+        for (x, y), s in ((row[0], -1), (row[-1], 1)):
+            for _ in range(TACTILE_REACH):
+                x, y = x + c[0] * s, y + c[1] * s
+                if not (0 <= y < H and 0 <= x < W) or owner[y, x] not in (0, i + 1):
+                    break
+                if owner[y, x] == 0 and pave[y, x]:
+                    tile = TACTILE[colour] + str(TACTILE_SLOTS[(x * 7 + y * 13) % 4])
+                    m.put(x, y, "FloorOverlay", tile, f"tactile paving ({colour})")
+                    laid += 1
+                    break
+    return laid
+
+
+def crossings(m: Marks, nodes, proj, links, paths, owner, ground_ok, hand, lidar, zebras=None, signals=None,
+              pave=None):
     heads = []
     for lonlat, tags in nodes:
         kind = (tags.get("crossing") or "").lower()
@@ -407,6 +570,13 @@ def crossings(m: Marks, nodes, proj, links, paths, owner, ground_ok, hand, lidar
         signal = kind == "traffic_signals" or ref in ("pelican", "puffin", "toucan", "pegasus")
         marked = kind in ("marked", "uncontrolled") and (tags.get("crossing:markings") or "").lower() != "no"
         if not (zebra or signal or marked):
+            if kind in ("uncontrolled", "unmarked"):     # no markings, a dropped kerb: its tactile only
+                got = on_graph(lonlat, proj, links, paths)
+                if got is not None:
+                    i, q, d = got
+                    ax = _axis((round(d[0]), round(d[1]))) if abs(abs(d[0]) - abs(d[1])) > 0.5 else None
+                    if ax is not None:
+                        tactile(m, owner, i, q, ax, pave, "buff")
             continue
         got = on_graph(lonlat, proj, links, paths)
         if got is None:
@@ -447,24 +617,28 @@ def crossings(m: Marks, nodes, proj, links, paths, owner, ground_ok, hand, lidar
                             heads.append((x, y))
                             break
             m.count["signal crossings"] = m.count.get("signal crossings", 0) + 1
+            tactile(m, owner, i, q, ax, pave, "red")
             if signals is not None:
                 signals.append((q, ax))
             continue
         if not zebra and not (lidar is not None and painted(lidar, proj, lonlat, links[i].width)):
             m.count["marked crossing without paint in the LiDAR"] = \
                 m.count.get("marked crossing without paint in the LiDAR", 0) + 1
+            tactile(m, owner, i, q, ax, pave, "buff")      # no zebra: an uncontrolled crossing
             continue
         q = decals.zebra(m, owner, i, q, ax, ZEBRA_DEPTH)
         if q is None:
             continue
         m.count["zebra crossings"] = m.count.get("zebra crossings", 0) + 1
+        tactile(m, owner, i, q, ax, pave, "red")
         if zebras is not None:
             zebras.append((q, ax))
     return heads
 
 
-def lay(paths, links, owner, half, town, bayed, bays, kerbside, ground_ok, hand, proj, area, lidar=None):
-    """Every marking: (tile rows, counts, signal head squares)."""
+def lay(paths, links, owner, half, town, bayed, bays, kerbside, ground_ok, hand, proj, area, lidar=None, pave=None):
+    """Every marking: (tile rows, counts, signal head squares). pave: the pavement squares,
+    the crossings' tactile paving's (None: no tactile)."""
     m = Marks()
     arms = junctions(paths, links)
     nodes = load_nodes(area)
@@ -478,14 +652,15 @@ def lay(paths, links, owner, half, town, bayed, bays, kerbside, ground_ok, hand,
             if near is not None and math.dist(near, (x, y)) <= 3 * NODE_REACH:
                 minis.add(near)
     bent = decals.bends(paths, links, arms, town)
-    centre_lines(m, paths, links, owner, arms, bent)
+    centre_lines(m, paths, links, owner, arms, bent, town)
+    lane_lines(m, paths, links, owner, arms)
     drawn: list = []
     eligible = give_ways(m, paths, links, owner, arms, minis, hand, drawn)
     yellow_lines(m, paths, links, owner, kerbside, arms, bayed, town, half)
     bay_lines(m, owner, bays)
     zebras: list = []
     signals: list = []
-    heads = crossings(m, nodes, proj, links, paths, owner, ground_ok, hand, lidar, zebras, signals)
+    heads = crossings(m, nodes, proj, links, paths, owner, ground_ok, hand, lidar, zebras, signals, pave)
     m.count["junction arms giving way"] = eligible
     # Beacons, junction signals, signs, post boxes, benches... (furniture.py),
     # off the road: the half squares are road too (painted, owned by no link;
@@ -498,6 +673,7 @@ def lay(paths, links, owner, half, town, bayed, bays, kerbside, ground_ok, hand,
     heads = list(heads) + sorted(furniture.lay(m, nodes, proj, links, paths, road, ground_ok, hand, arms, zebras,
                                                area, town, through_pair, on_graph, limits, signals))
     decals.lay(m, owner, paths, links, arms, minis, drawn, limits, bent, nodes, proj, hand)
+    lane_edges(m, paths, links, owner, half, town, kerbside)
     return m.rows(), m.count, heads
 
 

@@ -200,11 +200,13 @@ def moved_rigid(sq: Square, move) -> list:
     return out
 
 
-def placed(sq: Square, paths: dict, street: np.ndarray, passage_ways=None) -> np.ndarray:
+def placed(sq: Square, paths: dict, street: np.ndarray, passage_ways=None, sides=None, lanes=None):
     """Where blocks.py would put the square's buildings on this routing: its own steps,
-    as blocks.main runs them (`street`: the street as painted, for street_pass;
-    `passage_ways`: OSM ways run under a building, as if tagged a passage). Each
-    square's lot (0 none)."""
+    as blocks.place runs them (`street`: the street as painted, for street_pass, and
+    `sides` its verge and pavement, for the trim; `passage_ways`: OSM ways run under a
+    building, as if tagged a passage; `lanes` the service lanes' carriageway, for
+    blocks.lane_pass). (each square's lot, 0 none; the street squares the trim and the
+    lane pass let go - blocks.STREET_FIXES, LANE_FIXES - or None)"""
     move = _move(sq, paths)
     mpt = sq.info["meters_per_tile"]
     index = {id(l): i for i, l in enumerate(sq.links)}
@@ -252,8 +254,20 @@ def placed(sq: Square, paths: dict, street: np.ndarray, passage_ways=None) -> np
                           road_list, proj, at, B.RECT_TILES, B.RECT_COUNT, False)
         B.straighten_pass(at, mine, False)
         B.street_pass(at, mine, street, B.carriageways(road_list, W, H), False)
+        trim = None
+        if B.STREET_FIXES and sides is not None:
+            st2, trim = B.trim_street(street, sides, at.owner > 0)
+            B.push_pass(at, mine, st2)
+            trim &= at.owner > 0
+        if B.LANE_FIXES and lanes is not None:
+            st3 = street & ~trim if trim is not None else street
+            off, _arches, _t = B.lane_pass(at, mine, st3, lanes, B.lane_ends(sq.links, paths))
+            trim = off | (trim & (at.owner > 0) if trim is not None else False)
         _pieces, final, _lost, _count = B.cut_into_lots(at.owner, len(mine))
-    return final
+    if trim is None:
+        return final, None
+    # the trimmed pavement only where a building still stands; a lane let go wherever it is
+    return final, trim & ((final > 0) | ~(sides if sides is not None else np.zeros_like(trim)).astype(bool))
 
 
 def slope_at(line, d) -> str:
@@ -398,8 +412,12 @@ def score(sq: Square, paths: dict, built: np.ndarray | None = None, junctions=No
     street = road | verge | pave | bays
     if passage is not None:
         street = street & ~passage                    # a passage runs under its building: not overlap
-    lots = placed(sq, paths, street, passage_ways) if built is None else None
+    cls = np.array(["-"] + [l.cls for l in sq.links])
+    lanes = cls[np.clip(owner, 0, len(sq.links))] == "service"
+    lots, trim = placed(sq, paths, street, passage_ways, verge | pave, lanes) if built is None else (None, None)
     built = lots > 0 if built is None else built
+    if trim is not None:
+        street = street & ~trim                       # blocks.py's trim: no longer street
     x0, y0, x1, y1 = sq.box
     win = (slice(y0, y1), slice(x0, x1))
     out = {"links routed": len(paths)}
@@ -449,8 +467,10 @@ def score(sq: Square, paths: dict, built: np.ndarray | None = None, junctions=No
     tot, tb = sum(length.values()) or 1.0, sum(built_up.values()) or 1.0
     out["length share"] = {k: v / tot for k, v in length.items()}
     out["built-up length share"] = {k: v / tb for k, v in built_up.items()}
+    if trim is not None:
+        verge, pave = verge & ~trim, pave & ~trim
     return out, {"road": road, "verge": verge, "pave": pave | bays, "built": built, "on": on, "owner": owner,
-                 "wedge": wedge, "lots": lots}
+                 "wedge": wedge, "lots": lots, "trim": trim}
 
 
 def picture(sq: Square, masks: dict, paths: dict, title: str, S: int = 2) -> Image.Image:

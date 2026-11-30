@@ -3,7 +3,11 @@ game cannot remove such an object (it logs "Failed to find all parts of a
 multi-tile object!"), and one session hung on tens of thousands of those
 (LOG 2026-10-18). Run after compile, before install.
 
-    python multitile_check.py <knoxmap map dir> [--rebuild-table]
+    python multitile_check.py <knoxmap map dir> [<map dir> ...] [--rebuild-table]
+
+Several maps (ones compiled together by Knoxmap/tools/compile_region.py) are checked against
+all their lots at once: an object whose pieces sit either side of the line between two maps'
+lot files is whole in game, and is not counted (LOG 2026-11-10, 2026-11-15).
 
 What "in place" means is learnt from the game's own maps, not from
 SpriteGridPos alone (vanilla's rugs, for one, are not laid along their grid
@@ -44,7 +48,7 @@ def multi_sprites() -> dict:
     """{sprite: (object key, (gx, gy, gz))} for every multi-tile sprite known."""
     import pack
     out = {}
-    paths = [os.path.join(pack.game_dir(), "media", "newtiledefinitions.tiles")]
+    paths = [pack.vanilla_tdef()]
     paths += [p for p in PACK_TILES if os.path.exists(p)]
     for path in paths:
         for sheet, tiles in pack.read_tdef(path).items():
@@ -143,38 +147,44 @@ def main() -> int:
     if not args:
         print(__doc__)
         return 2
-    map_dir = args[0]
     sprites = multi_sprites()
-    table = build_table(sprites) if ("--rebuild-table" in sys.argv or not os.path.exists(TABLE)) \
-        else json.load(open(TABLE))
-    lots = os.path.join(map_dir, "lots")
+    table = build_table(sprites) if ("--rebuild-table" in sys.argv or not os.path.exists(TABLE))         else json.load(open(TABLE))
     failed: list = []
-    at = placements(lots, sprites, failed=failed)
-    # The map's world origin (world x of map x 0), for reporting map squares.
-    ox = oy = 0
-    pzw = glob.glob(os.path.join(map_dir, "*.pzw"))
-    if pzw:
-        m = re.search(r'<worldOrigin origin="(-?\d+),(-?\d+)"', open(pzw[0], encoding="utf-8").read())
-        if m:
-            ox, oy = int(m.group(1)) * 300, int(m.group(2)) * 300   # world cells are 300 squares
-    broken = collections.Counter()
-    where = collections.defaultdict(list)
-    parts = 0
-    for (x, y, z), names in at.items():
-        for n in names:
-            parts += 1
-            want = expected(n, sprites, table)
-            missing = [s for s in want if s[3] not in at.get((x + s[0], y + s[1], z + s[2]), ())]
-            if missing:
-                broken[sprites[n][0].split("|")[0]] += 1
-                where[sprites[n][0].split("|")[0]].append((x - ox, y - oy, z, n))
-    total = sum(broken.values())
-    print(f"{os.path.basename(os.path.normpath(map_dir))}: multi-tile parts {parts}; "
-          f"with a piece missing or out of place: {total}")
-    for sheet, c in broken.most_common():
-        print(f"  {sheet}: {c}  e.g. map {where[sheet][:3]}")
+    per_map = [placements(os.path.join(d, "lots"), sprites, failed=failed) for d in args]
+    at = collections.defaultdict(list)                # every map's lots: the world as the game loads it
+    for one in per_map:
+        for p, names in one.items():
+            at[p].extend(names)
+    total = parts = 0
+    for map_dir, mine in zip(args, per_map):
+        # The map's world origin (world x of map x 0), for reporting map squares.
+        ox = oy = 0
+        pzw = glob.glob(os.path.join(map_dir, "*.pzw"))
+        if pzw:
+            m = re.search(r'<worldOrigin origin="(-?\d+),(-?\d+)"', open(pzw[0], encoding="utf-8").read())
+            if m:
+                ox, oy = int(m.group(1)) * 300, int(m.group(2)) * 300   # world cells are 300 squares
+        broken = collections.Counter()
+        where = collections.defaultdict(list)
+        n_parts = 0
+        for (x, y, z), names in mine.items():
+            for n in names:
+                n_parts += 1
+                want = expected(n, sprites, table)
+                missing = [s for s in want if s[3] not in at.get((x + s[0], y + s[1], z + s[2]), ())]
+                if missing:
+                    broken[sprites[n][0].split("|")[0]] += 1
+                    where[sprites[n][0].split("|")[0]].append((x - ox, y - oy, z, n))
+        n_broken = sum(broken.values())
+        print(f"{os.path.basename(os.path.normpath(map_dir))}: multi-tile parts {n_parts}; "
+              f"with a piece missing or out of place: {n_broken}"
+              + (f" (checked with the other {len(args) - 1} map(s)' lots)" if len(args) > 1 else ""))
+        for sheet, c in broken.most_common():
+            print(f"  {sheet}: {c}  e.g. map {where[sheet][:3]}")
+        total += n_broken
+        parts += n_parts
     if failed or not parts:
-        print(f"  NOT CHECKED: {'cells unreadable ' + str(failed[:5]) if failed else 'no multi-tile parts in ' + lots}")
+        print(f"  NOT CHECKED: {'cells unreadable ' + str(failed[:5]) if failed else 'no multi-tile parts'}")
         return 2
     return 1 if total else 0
 

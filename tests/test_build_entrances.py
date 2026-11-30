@@ -124,6 +124,37 @@ class TheSideAFrontDoorFaces(unittest.TestCase):
             tiles[10:12, :] = C.MEDIUM_ASPHALT      # the road along the shore
         self.assertEqual(self.ground(paint)(10, 16, 6, 4), "N")
 
+    def test_a_skipped_side_is_not_looked_from(self):
+        # KnoxMap UK: a terrace house's party wall (LOG 2026-11-13): the paving past the house
+        # next door is not its street.
+        def paint(tiles, C):
+            tiles[:, 0:2] = C.MEDIUM_ASPHALT        # a road to the west, far
+            tiles[30:32, :] = C.PALE_CONCRETE       # a yard path to the south, nearer
+        side = self.ground(paint)
+        self.assertEqual(side(8, 20, 6, 6), "S")
+        self.assertEqual(side(8, 20, 6, 6, skip={"S"}), "W")
+
+
+class NoFrontOnAPartyWall(unittest.TestCase):
+    """KnoxMap UK (LOG 2026-11-13): the sides of a building that stand against another's tiles.
+    A row's front handed to every unit, or paving seen past the next house, put the door on a
+    party wall; the layout then took the back (Alton's courtyard flats, walled in)."""
+
+    def test_a_terrace_along_y_has_party_walls_north_and_south(self):
+        owner = np.full((40, 40), -1, dtype=np.int32)
+        for i in range(4):
+            owner[6 * i:6 * i + 6, 5:13] = i
+        mask = np.ones((6, 8), dtype=bool)
+        sides = [build._party_sides(owner, i, 5, 6 * i, mask) for i in range(4)]
+        self.assertEqual(sides, [{"S"}, {"N", "S"}, {"N", "S"}, {"N"}])
+
+    def test_a_small_neighbour_is_not_a_party_wall(self):
+        owner = np.full((40, 40), -1, dtype=np.int32)
+        owner[10:20, 10:20] = 0
+        owner[12:14, 20:22] = 1                      # a shed against two squares of the east wall
+        mask = np.ones((10, 10), dtype=bool)
+        self.assertEqual(build._party_sides(owner, 0, 10, 10, mask), set())
+
 
 class TheDoorIsOnTheStreet(unittest.TestCase):
     """Which room the door is in matters less than which way it faces.

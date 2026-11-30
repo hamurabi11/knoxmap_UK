@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 
 import knoxfiles
 
@@ -34,6 +35,13 @@ import knoxfiles
 # AssaultRifle takes MagazineType Base.556Clip and AmmoType base:bullets_556
 # (media/scripts/generated/items/weapon.txt).
 ITEMS = ["Base.AssaultRifle", "Base.556Clip", "Base.556Clip", "Base.556Box"]
+
+# KnoxMap UK (user, 2026-11-29): a rifle only at a military site; a map without one has a shotgun.
+UK_ITEMS = ["Base.DoubleBarrelShotgun", "Base.ShotgunShellsBox", "Base.ShotgunShellsBox"]
+# A military site by name, where KnoxMap kinds it something else (RAF Odiham's police are "police").
+UK_MILITARY = re.compile(r"\b(RAF|Royal Air Force|Army|Royal Military Police|Barracks|Garrison|"
+                         r"Territorial Army|Ministry of Defence|MoD)\b")
+UK_NOT_MILITARY = re.compile(r"\b(Salvation|Cadet|Cadets|Association|Club|Surplus|Museum)\b", re.I)
 
 # Where to look, best first. A kind from the placements CSV; "gunshop" is not
 # a kind but a use, and is matched separately.
@@ -97,8 +105,24 @@ def choose(rows: list[dict], gunshops: set[str]) -> dict | None:
     return dict(_biggest(rows), _found_as="any")
 
 
+def uk_military(row: dict) -> bool:
+    """A military site (KnoxMap UK): KnoxMap's own kind, or the building's name."""
+    name = row.get("name") or ""
+    return row["kind"] == "military" or bool(UK_MILITARY.search(name) and not UK_NOT_MILITARY.search(name))
+
+
+def choose_uk(rows: list[dict], gunshops: set[str]) -> dict | None:
+    """As choose, for a UK map: the rifle at a military site, else a shotgun where choose would go."""
+    bases = [r for r in rows if uk_military(r)]
+    if bases:
+        return dict(_biggest(bases), _found_as="military", _items=ITEMS)
+    pick = choose(rows, gunshops)
+    return dict(pick, _items=UK_ITEMS, _no_rifles=True) if pick else None
+
+
 def write(out_dir: str, map_name: str, pick: dict | None,
-          world_origin: tuple[int, int], cell_size: int) -> dict | None:
+          world_origin: tuple[int, int], cell_size: int,
+          size: tuple[int, int] | None = None) -> dict | None:
     """Record the choice in world coordinates, for the mod builder to ship.
 
     The tile coordinates in `rows` are this map's own; the game knows the map
@@ -122,7 +146,9 @@ def write(out_dir: str, map_name: str, pick: dict | None,
         "y": int(oy + pick["tile_y"]),
         "w": int(pick["width"]),
         "h": int(pick["height"]),
-        "items": ITEMS,
+        "items": pick.get("_items", ITEMS),
     }
+    if pick.get("_no_rifles") and size:     # KnoxMap UK: no military site, no military rifles in its loot
+        out["no_rifles"] = [int(ox), int(oy), int(size[0]), int(size[1])]
     knoxfiles.write(path, out, indent=2, ensure_ascii=False)
     return out

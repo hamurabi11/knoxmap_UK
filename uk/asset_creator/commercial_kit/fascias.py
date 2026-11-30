@@ -191,7 +191,12 @@ def pieces(img: Image.Image) -> list[dict]:
             for i in range(n)]
 
 
-PROUD = 0.03                   # m a board stands off its wall, so it draws over the shop front
+# m a board stands off its wall's face, in depth only, so it draws over the shop front and wall.
+# As far as vanilla's own wall signs (location_shop_mall_signs_01, ..._genericsigns_01: 18-19
+# levels before the wall's preset depth). At 0.03 m it rounded to the wall's depth, a level
+# behind it (our face is at the kit's wall thickness): the wall won, and a sign showed only
+# from inside, with that wall cut away (in game, 2026-10-26).
+PROUD = 0.33
 
 
 def _depth(side: str, tile: np.ndarray) -> np.ndarray:

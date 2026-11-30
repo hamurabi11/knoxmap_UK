@@ -28,24 +28,73 @@ Cells are 256 tiles; the map's tile 0,0 is world tile (world origin cell x 300).
 """
 from __future__ import annotations
 
-import json
+from collections import OrderedDict
 import os
 import re
 import struct
+import subprocess
 import sys
+import tempfile
 
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 CELL = 256
+# The broadleaf species sheets (worlded/patch_rules_b42_trees.py DECIDUOUS).
+SUMMER_SHEETS = {"e_redmaple_1", "e_americanlinden_1", "e_yellowwood_1",
+                 "e_riverbirch_1", "e_dogwood_1", "e_easternredbud_1",
+                 "e_cockspurhawthorn_1", "e_carolinasilverbell_1"}
 CHUNKS = 32
 CHUNK = 8
 LEVEL_PX = 96          # screen height of one storey at 1x
 
+# Persistent module-level LRU cache for decoded tile sheets and resized sprites
+_SHEETS: OrderedDict[str, Image.Image | None] = OrderedDict()
+_MAX_SHEETS = 48
+_SPRITE_CACHE: OrderedDict[tuple[str, int], tuple | None] = OrderedDict()
+_MAX_SPRITE_CACHE = 16384
+_GRID: dict[str, tuple[int, int]] = {}   # sheet file -> (cols, rows), Tilesets.txt (KnoxMap UK)
+# The ground under the picture. map_dzi.py asks for (0, 0, 0, 0): blocks to stitch.
+BACKGROUND = (24, 26, 28, 255)
+
+
+def _lru_get(cache: OrderedDict, key):
+    if key in cache:
+        cache.move_to_end(key)
+        return True, cache[key]
+    return False, None
+
+
+def _lru_put(cache: OrderedDict, key, value, limit: int) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > limit:
+        cache.popitem(last=False)
+
+
+def _sheet_grid(tiles_dir) -> dict[str, tuple[int, int]]:
+    """Each sheet's grid, from the tools' Tilesets.txt (KnoxMap UK): most
+    sprites are 128x256, but the jumbo trees are 384x512 to 896x1024 a
+    sprite, and cut on a 128x256 grid they came out as a slice of a crown or
+    nothing. Read once, like the sheets and sprites (module caches)."""
+    if not _GRID:
+        _GRID[""] = (0, 0)          # read, even when the file is missing
+        tilesets = tiles_dir.parent.parent / "config" / "Tilesets.txt"
+        if tilesets.exists():
+            text = tilesets.read_text(encoding="utf-8", errors="replace")
+            for fname, cols_, rows_ in re.findall(r"file\s*=\s*\S*?([^/\s]+)\s+size\s*=\s*(\d+)\s*,\s*(\d+)", text):
+                _GRID[fname] = (int(cols_), int(rows_))
+    return _GRID
+
+
+def _is_floor(name: str) -> bool:
+    return name.startswith(("blends_", "floors_")) or "_blend_" in name
+
 
 def read_header(path: str) -> tuple[list[str], int, int]:
-    data = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        data = fh.read()
     pos = 4 if data[:4] == b"LOTH" else 0
     pos += 4                                   # version
     (count,) = struct.unpack_from("<i", data, pos); pos += 4
@@ -58,16 +107,17 @@ def read_header(path: str) -> tuple[list[str], int, int]:
     return names, lo, hi
 
 
-def read_squares(pack: str, names: list[str], lo: int, hi: int,
-                 want: tuple[int, int, int, int]) -> dict:
-    """{(cell-local x, y, z): [tile names]} for squares inside `want` (x0, y0, x1, y1)."""
-    data = open(pack, "rb").read()
+def _iter_squares(pack: str, names: list[str], lo: int, hi: int,
+                  want: tuple[int, int, int, int],
+                  max_level: int | None = None):
+    """Yield (sx, sy, z, ids) for squares inside `want` without building a dict."""
+    with open(pack, "rb") as fh:
+        data = fh.read()
     pos = 4 if data[:4] == b"LOTP" else 0
     pos += 4
     (n,) = struct.unpack_from("<i", data, pos); pos += 4
     offsets = struct.unpack_from(f"<{n}q", data, pos)
     wx0, wy0, wx1, wy1 = want
-    out = {}
     for cx in range(CHUNKS):
         for cy in range(CHUNKS):
             bx, by = cx * CHUNK, cy * CHUNK
@@ -90,20 +140,165 @@ def read_squares(pack: str, names: list[str], lo: int, hi: int,
                             continue
                         _room = struct.unpack_from("<i", data, p); p += 4
                         ids = struct.unpack_from(f"<{count - 1}i", data, p); p += 4 * (count - 1)
+                        if max_level is not None and z > max_level:
+                            continue
                         sx, sy = bx + x, by + y
                         if wx0 <= sx < wx1 and wy0 <= sy < wy1:
-                            out[(sx, sy, z)] = [names[i] for i in ids]
-    return out
+                            yield sx, sy, z, ids
+
+
+def read_squares(pack: str, names: list[str], lo: int, hi: int,
+                 want: tuple[int, int, int, int]) -> dict:
+    """{(cell-local x, y, z): [tile names]} for squares inside `want` (x0, y0, x1, y1)."""
+    return {
+        (sx, sy, z): [names[i] for i in ids]
+        for sx, sy, z, ids in _iter_squares(pack, names, lo, hi, want)
+    }
+
+
+def _sprite_for(name: str, tw: int, tiles_dir):
+    import numpy as np
+
+    key = (name, tw)
+    hit, cached = _lru_get(_SPRITE_CACHE, key)
+    if hit:
+        return cached
+    resample = Image.BILINEAR if tw <= 16 else Image.LANCZOS
+    entry = None
+    m = re.match(r"^(.*)_(\d+)$", name)
+    if m:
+        sheet_name, idx = m.group(1), int(m.group(2))
+        # A broadleaf tree is stored as its bare picture (sizes 0-3) and
+        # the game draws the season's; the picture shows summer, which is
+        # four rows of four on: bare, snow, spring, summer.
+        if sheet_name in SUMMER_SHEETS and idx < 4:
+            idx += 12
+        shit, sheet = _lru_get(_SHEETS, sheet_name)
+        if not shit:
+            path = tiles_dir / f"{sheet_name}.png"
+            sheet = Image.open(path).convert("RGBA") if path.exists() else None
+            _lru_put(_SHEETS, sheet_name, sheet, _MAX_SHEETS)
+        if sheet is not None:
+            grid = _sheet_grid(tiles_dir)
+            cols, rows = grid.get(sheet_name, (max(1, sheet.width // 128), max(1, sheet.height // 256)))
+            cw, ch = sheet.width // cols, sheet.height // rows
+            cx, cy = (idx % cols) * cw, (idx // cols) * ch
+            if cy + ch <= sheet.height:
+                im = sheet.crop((cx, cy, cx + cw, cy + ch)).resize(
+                    (max(1, tw * cw // 128), max(1, tw * 2 * ch // 256)), resample)
+                # A sprite bigger than a tile (KnoxMap UK: the jumbo trees)
+                # stands on it: the same bottom middle as a normal one.
+                lx, ly = -((im.width - tw) // 2), -(im.height - tw * 2)
+                bbox = im.getbbox()
+                if bbox is not None:
+                    ox, oy, x1, y1 = bbox
+                    rgba_u8 = np.ascontiguousarray(im.crop(bbox), dtype=np.uint8)
+                    arr = rgba_u8.astype(np.uint16)
+                    a = arr[:, :, 3:4]
+                    opaque = bool(np.all(rgba_u8[:, :, 3] == 255))
+                    entry = (lx + ox, ly + oy, x1 - ox, y1 - oy, arr[:, :, :3] * a, 255 - a, opaque, rgba_u8)
+    _lru_put(_SPRITE_CACHE, key, entry, _MAX_SPRITE_CACHE)
+    return entry
+
+
+def _write_sprite_bank(path: str, names: list[str], tw: int, tiles_dir) -> int:
+    entries = []
+    for name in names:
+        sp = _sprite_for(name, tw, tiles_dir)
+        if sp is not None:
+            ox, oy, sw, sh, _pre, _inv, opaque, rgba_u8 = sp
+            entries.append((name.encode("utf-8"), ox, oy, sw, sh, 1 if opaque else 0, rgba_u8.tobytes()))
+    with open(path, "wb") as fh:
+        fh.write(b"SPR1")
+        fh.write(struct.pack("<I", len(entries)))
+        for bname, ox, oy, sw, sh, opaque, raw in entries:
+            fh.write(struct.pack("<H", len(bname)))
+            fh.write(bname)
+            fh.write(struct.pack("<hhhhB", ox, oy, sw, sh, opaque))
+            fh.write(raw)
+    return len(entries)
+
+
+def _render_rust(lots: str, ox: int, oy: int, X: int, Y: int, W: int, H: int,
+                 tw: int, max_level: int | None, skip_blends: bool,
+                 tiles_dir, progress=None) -> tuple[bool, Image.Image | None]:
+    """Use the Rust `knoxlots` binary when built. Returns (handled, image_or_none)."""
+    if os.environ.get("KNOXMAP_PYTHON_RENDER") == "1":
+        return False, None
+    try:
+        from tools.compile_map import knoxlots_exe
+        exe = knoxlots_exe()
+    except Exception:
+        exe = None
+    if exe is None:
+        return False, None
+
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+
+    if progress:
+        progress(2, "Scanning compiled tile names…")
+    tl = subprocess.run(
+        [str(exe), "tile-list", lots, str(ox), str(oy), str(X), str(Y), str(W), str(H)],
+        capture_output=True, text=True, **kw,
+    )
+    if tl.returncode != 0:
+        return False, None
+    names = [line for line in tl.stdout.splitlines() if line]
+    if not names:
+        return True, None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        spr_path = os.path.join(tmp, "sprites.bin")
+        raw_path = os.path.join(tmp, "canvas.raw")
+        if progress:
+            progress(5, f"Preparing {len(names)} tile sprites…")
+        _write_sprite_bank(spr_path, names, tw, tiles_dir)
+        cmd = [str(exe), "render", lots, spr_path, raw_path,
+               str(ox), str(oy), str(X), str(Y), str(W), str(H), str(tw)]
+        if max_level is not None:
+            cmd.extend(["--max-level", str(max_level)])
+        if skip_blends:
+            cmd.append("--skip-blends")
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", **kw,
+        )
+        assert proc.stderr is not None
+        for line in proc.stderr:
+            if progress and line.startswith("PROGRESS "):
+                parts = line.rstrip("\r\n").split(" ", 2)
+                if len(parts) == 3:
+                    try:
+                        progress(int(parts[1]), parts[2])
+                    except ValueError:
+                        pass
+        rc = proc.wait()
+        if rc == 3:
+            return True, None
+        if rc != 0 or not os.path.isfile(raw_path):
+            return False, None
+        with open(raw_path, "rb") as fh:
+            hdr = fh.read(16)
+            if len(hdr) != 16 or hdr[:4] != b"RAW1":
+                return False, None
+            cw, ch, _pad = struct.unpack("<III", hdr[4:16])
+            rgb_bytes = fh.read()
+        im = Image.frombuffer("RGB", (cw, ch), rgb_bytes, "raw", "RGB", 0, 1).convert("RGBA")
+        return True, im
 
 
 def render(map_dir: str, X: int, Y: int, W: int, H: int,
            max_level: int | None = None, scale: float = 1.0,
-           world: bool = False) -> Image.Image | None:
+           world: bool = False, background=BACKGROUND,
+           progress=None) -> Image.Image | None:
     """An area of a compiled map, drawn the way the game draws it.
 
     Returns the picture, or None when nothing in that area has been compiled
     yet. The caller decides what to do with it - the command line writes it
-    out, knoxbuild/picture.py frames it.
+    out, knoxbuild/picture.py frames it. background: the ground under it
+    (KnoxMap UK: map_dzi.py's blocks are see-through, (0, 0, 0, 0)).
     """
     import knoxpaths
     from knoxbuild.world import WORLD_ORIGIN_CELLS, _project_box
@@ -118,11 +313,39 @@ def render(map_dir: str, X: int, Y: int, W: int, H: int,
         box = _project_box(os.path.join(map_dir, f"{name}.pzw")) or WORLD_ORIGIN_CELLS
         ox, oy = box[0] * 300, box[1] * 300
         lots = os.path.join(map_dir, "lots")
-    squares: dict[tuple[int, int, int], list[str]] = {}
+    tiles_dir = knoxpaths.mapping_tools_dir() / "Tiles" / "2x"
+    tw = max(4, round(64 * scale))
+    skip_blends = (scale < 0.25)
+
+    # The Rust renderer draws on the usual ground only, and square by square
+    # (KnoxMap UK: a see-through background, and a storey's floors before
+    # what stands on them, are drawn here).
+    if tuple(background) == BACKGROUND:
+        handled, rust_img = _render_rust(
+            lots, ox, oy, X, Y, W, H, tw, max_level, skip_blends, tiles_dir, progress=progress,
+        )
+        if handled:
+            return rust_img
+
+    # Stream populated squares directly into per-level buckets (sorted in-place
+    # and freed level-by-level) instead of holding both a giant dict and a
+    # sorted copy of every square in RAM.
+    by_z: dict[int, list[tuple[int, int, int, tuple[str, ...]]]] = {}
+    intern: dict[tuple[str, ...], tuple[str, ...]] = {}
     top = 0
     wx0, wy0 = ox + X, oy + Y
-    for cxw in range(wx0 // CELL, (wx0 + W - 1) // CELL + 1):
-        for cyw in range(wy0 // CELL, (wy0 + H - 1) // CELL + 1):
+    # At very small scales (broad county/town overviews), individual grass blend
+    # overlays are sub-pixel and skipping them cuts out over a million alpha-blends.
+    cxs = range(wx0 // CELL, (wx0 + W - 1) // CELL + 1)
+    cys = range(wy0 // CELL, (wy0 + H - 1) // CELL + 1)
+    total_cells = max(1, len(cxs) * len(cys))
+    done_cells = 0
+    for cxw in cxs:
+        for cyw in cys:
+            done_cells += 1
+            if progress:
+                pct = int(45 * done_cells / total_cells)
+                progress(pct, f"Reading compiled cells ({done_cells}/{total_cells})…")
             header = os.path.join(lots, f"{cxw}_{cyw}.lotheader")
             pack = os.path.join(lots, f"world_{cxw}_{cyw}.lotpack")
             if not (os.path.exists(header) and os.path.exists(pack)):
@@ -130,89 +353,139 @@ def render(map_dir: str, X: int, Y: int, W: int, H: int,
             names, lo, hi = read_header(header)
             base_x, base_y = cxw * CELL, cyw * CELL
             local = (wx0 - base_x, wy0 - base_y, wx0 + W - base_x, wy0 + H - base_y)
-            for (sx, sy, z), tiles in read_squares(pack, names, lo, hi, local).items():
-                squares[(base_x + sx - wx0, base_y + sy - wy0, z)] = tiles
-                top = max(top, z)
-    if not squares:
+            local_intern: dict[tuple[int, ...], tuple[str, ...]] = {}
+            for sx, sy, z, ids in _iter_squares(pack, names, lo, hi, local, max_level=max_level):
+                tiles = local_intern.get(ids)
+                if tiles is None:
+                    raw = tuple(names[i] for i in ids)
+                    if skip_blends:
+                        # Keep the base terrain tile (raw[0] on z == 0, which is
+                        # itself a blends_natural / blends_street tile) and only
+                        # skip extra blend overlays stacked on top of it.
+                        head = raw[:1] if z == 0 else ()
+                        tail = tuple(t for t in raw[len(head):] if not t.startswith("blends_"))
+                        raw = head + tail
+                    tiles = intern.setdefault(raw, raw) if raw else ()
+                    local_intern[ids] = tiles
+                if not tiles:
+                    continue
+                dx = base_x + sx - wx0
+                dy = base_y + sy - wy0
+                bucket = by_z.get(z)
+                if bucket is None:
+                    bucket = []
+                    by_z[z] = bucket
+                bucket.append((dx + dy, dx, dy, tiles))
+                if z > top:
+                    top = z
+    intern.clear()
+    if not by_z:
         return None
     if max_level is not None:
         top = min(top, max_level)
-    return draw_squares(squares, W, H, top, scale)
+    return _composite(by_z, W, H, top, tw, tiles_dir, background, progress)
 
 
 def draw_squares(squares: dict, W: int, H: int, top: int,
-                 scale: float = 1.0) -> Image.Image:
+                 scale: float = 1.0, background=BACKGROUND) -> Image.Image:
     """Stack tiles {(x, y, z): [tile names]} isometrically, as the game draws
     them (KnoxMap UK: split from render() so one building's .tbx can be drawn
     without a compiled map - knoxbuild/rooms_uk pictures)."""
     import knoxpaths
     tiles_dir = knoxpaths.mapping_tools_dir() / "Tiles" / "2x"
-    sheets: dict[str, Image.Image | None] = {}
-    cache: dict[str, Image.Image | None] = {}
-    # Each sheet's grid, from the tools' Tilesets.txt: most sprites are
-    # 128x256, but the jumbo trees are 384x512 to 896x1024 a sprite, and cut
-    # on a 128x256 grid they came out as a slice of a crown or nothing.
-    grid: dict[str, tuple[int, int]] = {}
-    tilesets = knoxpaths.mapping_tools_dir() / "config" / "Tilesets.txt"
-    if tilesets.exists():
-        text = tilesets.read_text(encoding="utf-8", errors="replace")
-        for fname, cols_, rows_ in re.findall(r"file\s*=\s*\S*?([^/\s]+)\s+size\s*=\s*(\d+)\s*,\s*(\d+)", text):
-            grid[fname] = (int(cols_), int(rows_))
+    by_z: dict[int, list[tuple[int, int, int, tuple[str, ...]]]] = {}
+    for (dx, dy, z), tile_names in squares.items():
+        if tile_names and 0 <= z <= top and 0 <= dx < W and 0 <= dy < H:
+            by_z.setdefault(z, []).append((dx + dy, dx, dy, tuple(tile_names)))
+    return _composite(by_z, W, H, top, max(4, round(64 * scale)), tiles_dir, background)
 
-    def image(name: str):
-        if name in cache:
-            return cache[name]
-        img = None
-        m = re.match(r"^(.*)_(\d+)$", name)
-        if m:
-            sheet_name, idx = m.group(1), int(m.group(2))
-            if sheet_name not in sheets:
-                path = tiles_dir / f"{sheet_name}.png"
-                sheets[sheet_name] = Image.open(path).convert("RGBA") if path.exists() else None
-            sheet = sheets[sheet_name]
-            if sheet is not None:
-                cols, rows = grid.get(sheet_name, (max(1, sheet.width // 128), max(1, sheet.height // 256)))
-                cw, ch = sheet.width // cols, sheet.height // rows
-                cx, cy = (idx % cols) * cw, (idx // cols) * ch
-                if cy + ch <= sheet.height:
-                    img = sheet.crop((cx, cy, cx + cw, cy + ch)).resize(
-                        (max(1, TW * cw // 128), max(1, TW * 2 * ch // 256)), Image.LANCZOS)
-        cache[name] = img
-        return img
+
+def _composite(by_z: dict, W: int, H: int, top: int, tw: int, tiles_dir,
+               background=BACKGROUND, progress=None) -> Image.Image:
+    """The squares of by_z ({z: [(dx + dy, dx, dy, tile names)]}, emptied as it
+    goes) stacked on one canvas."""
+    import numpy as np
+
+    def sprite_for(name: str):
+        return _sprite_for(name, tw, tiles_dir)
 
     # Sprites are shrunk before they are stacked, so a whole district can be
     # drawn: at full size two square kilometres is a 96,000-pixel-wide image.
-    TW = max(4, round(64 * scale))
+    TW = tw
     half, quarter, level_px = TW // 2, TW // 4, round(LEVEL_PX * TW / 64)
     width = (W + H) * half + TW
     height = (W + H) * quarter + 2 * TW + (top + 1) * level_px
-    canvas = Image.new("RGBA", (width, height), (24, 26, 28, 255))
+    # A see-through background (KnoxMap UK, map_dzi.py) keeps an alpha channel,
+    # premultiplied, so the same blend serves both.
+    bg = tuple(background) + (255,) * (4 - len(background))
+    clear = bg[3] < 255
+    canvas = np.empty((height, width, 4 if clear else 3), dtype=np.uint8)
+    canvas[:] = tuple(c * bg[3] // 255 for c in bg[:3]) + (bg[3],) if clear else bg[:3]
     lift = (top + 1) * level_px
-    # The game draws a storey at a time, bottom up, its floors first and then
-    # everything standing on them, each back to front. (Floors square by
-    # square with the objects painted a later square's ground over the foot
-    # of anything reaching into it: the angled garden walls, 2026-10-12.)
-    def is_floor(name: str) -> bool:
-        return name.startswith(("blends_", "floors_")) or "_blend_" in name
 
-    for z, floors in ((z, f) for z in range(0, top + 1) for f in (True, False)):
-        for s in range(W + H - 1):
-            for dx in range(max(0, s - H + 1), min(W, s + 1)):
-                dy = s - dx
-                for name in squares.get((dx, dy, z), ()):
-                    if is_floor(name) != floors:
+    # The game draws a storey at a time, bottom up, its floors first and then
+    # everything standing on them, each back to front (KnoxMap UK: floors
+    # square by square with the objects painted a later square's ground over
+    # the foot of anything reaching into it - the angled garden walls,
+    # 2026-10-12). Iterating sorted populated squares per level skips empty
+    # coordinates, and each level's list is freed once it has been composited.
+    split: dict[tuple[str, ...], tuple[tuple[str, ...], tuple[str, ...]]] = {}
+    total_squares = max(1, sum(len(v) for v in by_z.values()))
+    done_squares = 0
+    for z in sorted(by_z):
+        rows = by_z.pop(z)
+        if progress:
+            pct = 45 + int(50 * done_squares / total_squares)
+            progress(pct, f"Sorting level {z} ({len(rows):,} tiles)…")
+        rows.sort()
+        for floors in (True, False):
+            for _diag, dx, dy, tile_names in rows:
+                parts = split.get(tile_names)
+                if parts is None:
+                    parts = split[tile_names] = (tuple(n for n in tile_names if _is_floor(n)),
+                                                 tuple(n for n in tile_names if not _is_floor(n)))
+                if not floors:
+                    done_squares += 1
+                    if progress and (done_squares & 0x7FFF) == 0:
+                        pct = 45 + int(50 * done_squares / total_squares)
+                        progress(pct, f"Drawing level {z} ({done_squares:,}/{total_squares:,} tiles)…")
+                px = (dx - dy) * half + H * half
+                py = (dx + dy) * quarter + lift - z * level_px - TW * 3 // 2
+                for name in parts[0 if floors else 1]:
+                    sp = sprite_for(name)
+                    if sp is None:
                         continue
-                    img = image(name)
-                    if img is not None:
-                        # A sprite bigger than a tile stands on it: the same
-                        # bottom middle as a normal one.
-                        x = (dx - dy) * half + H * half - (img.width - TW) // 2
-                        y = (dx + dy) * quarter + lift - z * level_px - TW * 3 // 2 - (img.height - TW * 2)
-                        if x < 0 or y < 0:
-                            img = img.crop((max(0, -x), max(0, -y), img.width, img.height))
-                            x, y = max(0, x), max(0, y)
-                        canvas.alpha_composite(img, (x, y))
-    return canvas
+                    ox, oy, sw, sh, pre_rgb, inv_a, opaque, rgba_u8 = sp
+                    x0, y0 = px + ox, py + oy
+                    x1, y1 = x0 + sw, y0 + sh
+                    if x1 <= 0 or y1 <= 0 or x0 >= width or y0 >= height:
+                        continue
+                    sx0 = max(0, -x0)
+                    sy0 = max(0, -y0)
+                    sx1 = sw - max(0, x1 - width)
+                    sy1 = sh - max(0, y1 - height)
+                    cx0, cy0 = x0 + sx0, y0 + sy0
+                    cx1, cy1 = x0 + sx1, y0 + sy1
+                    dst = canvas[cy0:cy1, cx0:cx1]
+                    whole = sx0 == 0 and sy0 == 0 and sx1 == sw and sy1 == sh
+                    if opaque:
+                        src = rgba_u8 if whole else rgba_u8[sy0:sy1, sx0:sx1]
+                        dst[:] = src if clear else src[:, :, :3]
+                    else:
+                        pre = pre_rgb if whole else pre_rgb[sy0:sy1, sx0:sx1]
+                        inv = inv_a if whole else inv_a[sy0:sy1, sx0:sx1]
+                        if clear:
+                            t = pre + dst[:, :, :3] * inv
+                            dst[:, :, :3] = (t + (t >> 8) + 1) >> 8
+                            t = (255 - inv) * 255 + dst[:, :, 3:] * inv
+                            dst[:, :, 3:] = (t + (t >> 8) + 1) >> 8
+                        else:
+                            t = pre + dst * inv
+                            dst[:] = (t + (t >> 8) + 1) >> 8
+        del rows
+    if clear:
+        return Image.frombuffer("RGBa", (width, height), canvas.tobytes(), "raw", "RGBa", 0, 1).convert("RGBA")
+    return Image.fromarray(canvas, "RGB").convert("RGBA")
 
 
 def main(argv: list[str]) -> int:

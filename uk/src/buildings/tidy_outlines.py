@@ -130,7 +130,7 @@ def main() -> int:
         info = json.load(f)
     b = info["bbox"]
     proj = Projector.build(b["south"], b["west"], b["north"], b["east"],
-                           info["meters_per_tile"], info.get("rotation") or 0.0)
+                           info["meters_per_tile"], info.get("rotation") or 0.0, warp=info.get("warp"))
     path = os.path.join(map_dir, f"{name}_buildings.geojson")
     orig = os.path.join(map_dir, f"{name}_buildings.orig.geojson")
     if not os.path.exists(orig):

@@ -20,9 +20,9 @@ SHEETS = os.path.normpath(os.path.join(HERE, "..", "build", "sheets"))
 # (folder, what is in it, the sheet-name prefixes that go there), first match wins.
 GROUPS = [
     ("ground", "floors and what is painted on them: pavement, tarmac, grass, dirt, kerbs, road markings, drains",
-     ("blends_", "street_curbs_", "road_markings_", "street_drains_")),
+     ("blends_", "street_curbs_", "road_markings_", "street_drains_", "car_park_markings_", "car_ramps_", "road_cracks_")),
     ("street", "street furniture: signs, lamps, bins, benches, post boxes, pub signs",
-     ("road_signs_", "street_furniture_", "street_lighting_", "pub_signs_")),
+     ("road_signs_", "street_furniture_", "street_lighting_", "pub_signs_", "bridge_parts_")),
     ("nature", "plants: hedges, bushes, countryside", ("vegetation_", "countryside_")),
     ("walls_garden", "garden and boundary walls", ("walls_garden_", "boundaries_")),
     ("walls_house", "house wall kits, one sheet a material (listed_building_maker/makers/wall_kit.py)",

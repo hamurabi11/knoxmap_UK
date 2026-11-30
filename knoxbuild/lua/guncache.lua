@@ -37,16 +37,11 @@ local NEEDED_CAPACITY = 12
 
 --- The square a container sits on, or nil.
 -- OnFillContainer(roomName, containerType, itemContainer) is the signature
--- the game's own LootLog.lua uses, and the square comes off the container's
--- parent, as it does there. This used to take whichever argument answered
--- getSourceGrid, which is not how vanilla finds the square and is not a
--- method the object has: Build 42 hands the event an ItemPickerContainer,
--- and indexing a Java object for a method it has not got raises inside
--- Kahlua. The pcall caught it, but the engine logs the whole stack trace
--- before the pcall ever sees it, so every container filled anywhere near one
--- of these boxes wrote a page of Java into console.txt.
+-- the game's own LootLog.lua uses, but nested bags can pass a different Java
+-- userdata. Kahlua logs a missing method before pcall can catch it.
 local function squareOf(container)
-    if container == nil or type(container) ~= "userdata" then return nil end
+    if container == nil or type(container) ~= "userdata"
+        or not instanceof(container, "ItemContainer") then return nil end
     local ok, square = pcall(function()
         local parent = container:getParent()
         return parent and parent:getSquare() or nil
@@ -65,10 +60,35 @@ local function boxFor(x, y)
     return nil
 end
 
+-- KnoxMap UK: a map with no military site has no military rifles in its ordinary loot either. Only
+-- inside that map's own area (`area`, world squares), so Knox County and other maps are left alone.
+local RIFLES = { ["Base.AssaultRifle"] = true, ["Base.AssaultRifle2"] = true }
+
+local function inNoRifleArea(x, y)
+    for _, box in ipairs(KnoxMapGunCache.boxes) do
+        local a = box.noRifles
+        if a and x >= a.x and x < a.x + a.w and y >= a.y and y < a.y + a.h then return true end
+    end
+    return false
+end
+
+local function takeRifles(container, depth)
+    local items = container:getItems()
+    for i = items:size() - 1, 0, -1 do
+        local item = items:get(i)
+        if RIFLES[item:getFullType()] then
+            container:Remove(item)
+        elseif depth < 3 and instanceof(item, "InventoryContainer") then
+            takeRifles(item:getInventory(), depth + 1)      -- a rifle case, a weapon bag
+        end
+    end
+end
+
 local function onFillContainer(_roomName, _containerType, container)
     if #KnoxMapGunCache.boxes == 0 then return end
     local square = squareOf(container)
     if not square then return end
+    if inNoRifleArea(square:getX(), square:getY()) then takeRifles(container, 0) end
 
     local ok, kind = pcall(function() return container:getType() end)
     if ok and kind and SKIP[kind] then return end

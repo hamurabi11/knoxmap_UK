@@ -88,9 +88,10 @@ def _world_origin_tiles(project_dir: str) -> tuple[int, int]:
     for entry in os.listdir(project_dir):
         if not entry.endswith(".pzw"):
             continue
-        text = open(os.path.join(project_dir, entry),
-                    encoding="utf-8", errors="replace").read()
-        m = re.search(r'<worldOrigin origin="(\d+),(\d+)"', text)
+        with open(os.path.join(project_dir, entry),
+                  encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        m = re.search(r'<worldOrigin origin="(-?\d+),(-?\d+)"', text)
         if m:
             return int(m.group(1)) * 300, int(m.group(2)) * 300
     return 0, 0
@@ -155,6 +156,69 @@ def _spawn_tiles(project_dir: str, limit: int) -> list[tuple[int, int]]:
         chosen.append(nxt)
         nearest = np.minimum(nearest, ((arr - arr[nxt]) ** 2).sum(axis=1))
     return [spots[i] for i in chosen]
+
+
+# The new-game spawn picker draws a map with no image of its own from its
+# paper-map data, and to do that it sizes the "visited" overlay from a world
+# that has not been loaded yet: IsoMetaGrid still holds its 10,000,000 and
+# -10,000,000 placeholders, the size comes to -127246320, and the picker
+# throws NegativeArraySizeException and draws nothing (WorldMapVisited,
+# MapSpawnSelect.lua). Knox County avoids it by shipping a picture,
+# spawnSelectImagePyramid.zip, which the picker shows instead. So do these:
+# the map's own top-down preview, cut the same way - 256-pixel tiles named
+# tile<column>x<row>.png, each level half the one before, down to three
+# tiles a side. The picker only needs an overview, so it is drawn at most
+# this many pixels across rather than Knox County's 158 MB.
+SPAWN_PICTURE_MAX_PX = 4096
+PYRAMID_TILE = 256
+
+
+def write_spawn_pyramid(project_dir: str, map_dir: str) -> bool:
+    """spawnSelectImagePyramid.zip from the map's preview. False without one."""
+    import io
+    import zipfile
+
+    from PIL import Image
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from tools.terrain_source import project_origin
+
+    name = os.path.basename(os.path.normpath(project_dir))
+    preview = os.path.join(project_dir, f"{name}_preview.png")
+    if not os.path.exists(preview):
+        return False
+    Image.MAX_IMAGE_PIXELS = None          # a town's preview is a pixel a tile
+    with Image.open(preview) as src:
+        w, h = src.size                    # tiles: the preview is one pixel to a tile
+        scale = min(1.0, SPAWN_PICTURE_MAX_PX / max(w, h))
+        image = src.convert("RGBA").resize(
+            (max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+    ox, oy = project_origin(project_dir)
+    with zipfile.ZipFile(os.path.join(map_dir, "spawnSelectImagePyramid.zip"), "w",
+                         zipfile.ZIP_STORED) as z:
+        z.writestr("pyramid.txt", "VERSION=1\n"
+                   f"bounds={ox} {oy} {ox + w} {oy + h}\n"
+                   f"imageSize={image.width} {image.height}\n"
+                   "minFilter=linear\nmagFilter=linear\n")
+        level = 0
+        while True:
+            cols = -(-image.width // PYRAMID_TILE)
+            rows = -(-image.height // PYRAMID_TILE)
+            z.writestr(f"{level}/", b"")
+            for cx in range(cols):
+                for cy in range(rows):
+                    tile = Image.new("RGBA", (PYRAMID_TILE, PYRAMID_TILE), (0, 0, 0, 0))
+                    tile.paste(image.crop((cx * PYRAMID_TILE, cy * PYRAMID_TILE,
+                                           min(image.width, (cx + 1) * PYRAMID_TILE),
+                                           min(image.height, (cy + 1) * PYRAMID_TILE))))
+                    raw = io.BytesIO()
+                    tile.save(raw, format="PNG")
+                    z.writestr(f"{level}/tile{cx}x{cy}.png", raw.getvalue())
+            if cols <= 3 and rows <= 3:
+                break
+            image = image.resize((max(1, -(-image.width // 2)), max(1, -(-image.height // 2))),
+                                 Image.LANCZOS)
+            level += 1
+    return True
 
 
 def write_spawnpoints(project_dir: str, map_dir: str, limit: int = 8) -> int:
@@ -260,6 +324,15 @@ def write_objects(project_dir: str, map_dir: str) -> dict[str, int]:
                 rows.append(f'  {{ name = "{name}", type = "{kind}", x = {x}, y = {y}, '
                             f'z = {z}, width = {w}, height = {h} }}')
                 counts[kind] = counts.get(kind, 0) + 1
+    # KnoxMap UK: the foraging zones of its woods, hedges, fields and lawns (tools/uk_biome_maps.py),
+    # as vanilla's maps have them: without them foraging found nothing on most of the map
+    forage = os.path.join(project_dir, "biomemaps", "forage_zones.json")
+    if os.path.exists(forage):
+        import json as _json
+        with open(forage, encoding="utf-8") as f:
+            for kind, x, y, w, h in _json.load(f):
+                rows.append(f'  {{ name = "", type = "{kind}", x = {x}, y = {y}, z = 0, width = {w}, height = {h} }}')
+                counts[kind] = counts.get(kind, 0) + 1
     with open(os.path.join(map_dir, "objects.lua"), "w", encoding="utf-8") as f:
         f.write("objects = {\n" + ",\n".join(rows) + ("\n" if rows else "") + "}\n")
     return counts
@@ -312,6 +385,78 @@ def write_fills(mod_root: str) -> bool:
     lua_dir = os.path.join(mod_root, "common", "media", "lua", "server", "KnoxMap")
     os.makedirs(lua_dir, exist_ok=True)
     shutil.copy2(source, os.path.join(lua_dir, "KnoxMapFills.lua"))
+    return True
+
+
+def write_uk_trees(mod_root: str, used: bool) -> bool:
+    """KnoxMap UK: ship knoxbuild/lua/uktrees.lua with a map that stands the English trees (the
+    e_uk* sheets, asset_creator/Tile_creator/src/uk_trees.py, which writes it): vanilla's erosion
+    gives only its own species their seasons, this gives ours theirs. Client side."""
+    source = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "knoxbuild", "lua", "uktrees.lua")
+    if not used or not os.path.exists(source):
+        return False
+    lua_dir = os.path.join(mod_root, "common", "media", "lua", "client", "KnoxMap")
+    os.makedirs(lua_dir, exist_ok=True)
+    shutil.copy2(source, os.path.join(lua_dir, "KnoxMapUKTrees.lua"))
+    return True
+
+
+def write_uk_biomes(project_dir: str, mod_root: str, map_dir: str) -> int:
+    """KnoxMap UK: the map's biome maps (tools/uk_biome_maps.py: <map>/biomemaps/) into its maps/
+    folder, where B42's world generator reads them (the foraging zones, green channel), and
+    knoxbuild/lua/ukbiomes.lua (our biomes and their pixels) with them. How many."""
+    import glob as _glob
+    # The foraging zones come from these: as a chunk is made the game builds its zones from the biome
+    # map (ZoneGenerator.genForaging), over objects.lua's, and a cell with none is all DeepForest
+    # (LOG 2026-11-12 #3). The ground cover they do not bring (the generator lays only grass on our
+    # ground): uk_biome_maps.py lays it into the lots. KNOXMAP_UK_BIOME_MAPS=0 leaves them out.
+    if os.environ.get("KNOXMAP_UK_BIOME_MAPS") == "0":
+        for stale in (os.path.join(map_dir, "maps"),):
+            shutil.rmtree(stale, ignore_errors=True)
+        stale_lua = os.path.join(mod_root, "common", "media", "lua", "server", "KnoxMap", "KnoxMapUKBiomes.lua")
+        if os.path.exists(stale_lua):
+            os.remove(stale_lua)
+        return 0
+    src = os.path.join(project_dir, "biomemaps")
+    pngs = sorted(_glob.glob(os.path.join(src, "biomemap_*.png")))
+    lua = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "knoxbuild", "lua", "ukbiomes.lua")
+    if not pngs or not os.path.exists(lua):
+        return 0
+    dest = os.path.join(map_dir, "maps")
+    os.makedirs(dest, exist_ok=True)
+    for f in pngs:
+        shutil.copy2(f, os.path.join(dest, os.path.basename(f)))
+    lua_dir = os.path.join(mod_root, "common", "media", "lua", "server", "KnoxMap")
+    os.makedirs(lua_dir, exist_ok=True)
+    shutil.copy2(lua, os.path.join(lua_dir, "KnoxMapUKBiomes.lua"))
+    return len(pngs)
+
+
+def write_uk_garden(mod_root: str, used: bool) -> bool:
+    """KnoxMap UK: ship knoxbuild/lua/ukgarden.lua with a map whose gardens have our pieces (garden_uk_01,
+    Building_types/src/gardens): the Dalek compost bin a composter, as vanilla's MOCompost.lua. Server side."""
+    source = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "knoxbuild", "lua", "ukgarden.lua")
+    if not used or not os.path.exists(source):
+        return False
+    lua_dir = os.path.join(mod_root, "common", "media", "lua", "server", "KnoxMap")
+    os.makedirs(lua_dir, exist_ok=True)
+    shutil.copy2(source, os.path.join(lua_dir, "KnoxMapUKGarden.lua"))
+    return True
+
+
+def write_uk_lawn(mod_root: str, used: bool) -> bool:
+    """KnoxMap UK: ship knoxbuild/lua/uklawn.lua with a map whose gardens have mown lawns
+    (blends_natural_01_uk04): the stripes grow out a few weeks into the world. Server side."""
+    source = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "knoxbuild", "lua", "uklawn.lua")
+    if not used or not os.path.exists(source):
+        return False
+    lua_dir = os.path.join(mod_root, "common", "media", "lua", "server", "KnoxMap")
+    os.makedirs(lua_dir, exist_ok=True)
+    shutil.copy2(source, os.path.join(lua_dir, "KnoxMapUKLawn.lua"))
     return True
 
 
@@ -371,6 +516,7 @@ def write_gun_cache(project_dir: str, mod_root: str, mod_id: str) -> dict | None
     os.makedirs(lua_dir, exist_ok=True)
     shutil.copy2(handler, os.path.join(lua_dir, "KnoxMapGunCache.lua"))
 
+    a = [int(v) for v in box.get("no_rifles") or []]
     items = ", ".join(_lua_string(i) for i in box.get("items") or [])
     safe_id = _re.sub(r"[^A-Za-z0-9_]", "_", mod_id) or "map"
     lines = [
@@ -384,6 +530,7 @@ def write_gun_cache(project_dir: str, mod_root: str, mod_id: str) -> dict | None
         f"    x = {int(box['x'])}, y = {int(box['y'])},",
         f"    w = {int(box['w'])}, h = {int(box['h'])},",
         f"    items = {{ {items} }},",
+        *([f"    noRifles = {{ x = {a[0]}, y = {a[1]}, w = {a[2]}, h = {a[3]} }},"] if a else []),
         "})",
         "",
     ]
@@ -394,8 +541,13 @@ def write_gun_cache(project_dir: str, mod_root: str, mod_id: str) -> dict | None
 
 
 def _lua_string(value: str) -> str:
-    """A Lua string literal. Map names carry apostrophes and backslashes."""
-    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """A Lua string literal. Map names carry apostrophes and backslashes, and
+    place names are written in any script - knoxbuild/worldmap.py's lua_string
+    is the one that decides how, so a name that reaches the game one way reaches
+    it the same way in every file KnoxMap writes."""
+    from knoxbuild.worldmap import lua_string
+
+    return lua_string(str(value))
 
 
 def write_spawn_selector(project_dir: str, mod_root: str, mod_id: str,
@@ -417,14 +569,17 @@ def write_spawn_selector(project_dir: str, mod_root: str, mod_id: str,
     import json as _json
     import re as _re
 
+    from knoxbuild.worldmap import lua_text
+
     annotations = os.path.join(project_dir, "worldmap-annotations.lua")
     pois, town = [], name
     if os.path.exists(annotations):
-        text = open(annotations, encoding="utf-8").read()
+        with open(annotations, encoding="utf-8", errors="replace") as f:
+            text = f.read()
         found = _re.findall(r'addUntranslatedText\("((?:[^"\\]|\\.)*)", "([a-z-]+)", '
                             r'(-?[\d.]+), (-?[\d.]+)\)', text)
         for label, style, x, y in found:
-            label = label.replace('\\"', '"').replace("\\\\", "\\")
+            label = lua_text(label)
             if style == "text-town":
                 town = label
             elif style in SPAWN_SELECTOR_STYLES and len(pois) < SPAWN_SELECTOR_MAX_POIS:
@@ -440,8 +595,7 @@ def write_spawn_selector(project_dir: str, mod_root: str, mod_id: str,
         return 0
     ox, oy = _world_origin_tiles(project_dir)
 
-    def lua_str(s: str) -> str:
-        return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+    lua_str = _lua_string
 
     entries = "\n".join(
         f'        {{ type = "custom_poi", group = {lua_str(group)}, name = {lua_str(label)}, '
@@ -481,6 +635,35 @@ Events.OnGameBoot.Add(addToSpawnSelector)
 KNOXMAP_URL = "https://github.com/spytheeuclidean-a11y/knoxmap"
 
 
+# The Workshop shows the preview square and small, and refuses a big file
+# (tools/workshop_check.py). The mod list shows poster.png the same way.
+PREVIEW_SIDE = 512
+
+
+def write_preview(project_dir: str, mod_root: str) -> bool:
+    """preview.png and poster.png from the map's own preview: a square of
+    PREVIEW_SIDE pixels with the whole map in it, on a dark ground. False
+    without a map preview to make them from."""
+    from PIL import Image
+
+    name = os.path.basename(os.path.normpath(project_dir))
+    source = os.path.join(project_dir, f"{name}_preview.png")
+    if not os.path.exists(source):
+        return False
+    Image.MAX_IMAGE_PIXELS = None          # a town's preview is a pixel a tile
+    with Image.open(source) as src:
+        image = src.convert("RGB")
+    image.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE), Image.LANCZOS)
+    square = Image.new("RGB", (PREVIEW_SIDE, PREVIEW_SIDE), (24, 26, 22))
+    square.paste(image, ((PREVIEW_SIDE - image.width) // 2, (PREVIEW_SIDE - image.height) // 2))
+    square.save(os.path.join(mod_root, "preview.png"), optimize=True)
+    # that file: the root, common/ and 42/.
+    for where in ("", "common", "42"):
+        os.makedirs(os.path.join(mod_root, where), exist_ok=True)
+        square.save(os.path.join(mod_root, where, "poster.png"), optimize=True)
+    return True
+
+
 def write_attribution(project_dir: str, mod_root: str, name: str) -> None:
     """ATTRIBUTION.txt at the root of every mod: what the map is made from.
 
@@ -493,6 +676,9 @@ def write_attribution(project_dir: str, mod_root: str, name: str) -> None:
     """
     import datetime
     import json as _json
+
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from knoxbuild import credits as _credits
 
     info = {}
     for entry in os.listdir(project_dir):
@@ -512,10 +698,27 @@ buildings theme is published under ODbL as well, and is itself OpenStreetMap
 with machine-detected roofprints layered under it. Credit "Building data (c)
 Overture Maps Foundation" alongside OpenStreetMap if you publish this map.
 """ if overture else ""
+    # Optional data layers (knoxdata/) carry their own attribution, recorded
+    # beside the map when generate applied them (docs/DATASETS.md).
+    used_layers = []
+    for entry in os.listdir(project_dir):
+        if entry.endswith("_knoxdata.json"):
+            try:
+                with open(os.path.join(project_dir, entry), encoding="utf-8") as f:
+                    used_layers = _json.load(f).get("used") or []
+            except (OSError, ValueError):
+                used_layers = []
+            break
+    layer_lines = _credits.dataset_lines(used_layers)
+    from_layers = ("\nOPTIONAL DATA\n"
+                   + "\n".join(f"  - {line}" for line in layer_lines) + "\n"
+                   if layer_lines else "")
     text = f"""{name}
 {"=" * len(name)}
 
 A Project Zomboid map generated with KnoxMap ({KNOXMAP_URL}).
+
+{_credits.plain()}
 
 MAP DATA
 Map data (c) OpenStreetMap contributors, available under the Open Database
@@ -527,7 +730,7 @@ the OpenStreetMap data inside this area (south, west, north, east):
 downloaded on or before {datetime.date.today().isoformat()}, using the open-source
 method in KnoxMap at the address above. If you publish this map, keep this
 file with it and credit "Map data (c) OpenStreetMap contributors".
-{from_overture}
+{from_overture}{from_layers}
 Buildings' interiors, residents and zombies are invented by the generator and
 do not describe the real places or anyone connected with them. Not for
 navigation or any real-world use.
@@ -549,9 +752,82 @@ KnoxMap is not made, endorsed or supported by The Indie Stone.
 # game's own maximum had been left at 3 GB; nothing had told them to look.
 BIG_MAP_CELLS = 40
 
+# Every save, the game writes each room's and each building's state - seen,
+# explored, alarmed, lights on - into map_meta.bin through one 10 MB buffer
+# that never grows (SliceY.SliceBuffer, IsoMetaGrid.savePart): 8 bytes a
+# cell, 10 a room, 23 a building. Hamburg's 1.6 million rooms came to 21 MB,
+# and every save and hot-save threw BufferOverflowException and wrote
+# nothing. Knox County itself is 1.2 MB, which a map that is not standalone
+# shares the buffer with. The budget leaves room for what else goes in.
+SAVE_BUFFER = 10_485_760
+META_BUDGET = 9_000_000
+META_CELL, META_ROOM, META_BUILDING = 8, 10, 23
+KNOX_COUNTY_META = 1_160_348
+# Build 42's world grid spans at least -250..250 on each axis; savePart writes
+# two integers even for a cell without a lot header. Count populated cells again
+# below for a conservative reserve, including Knox County's existing cells.
+META_EMPTY_GRID_RESERVE = 501 * 501 * META_CELL
+
+
+def save_bytes(cells: list[str]) -> int:
+    """What this map's cells put in the game's map_meta.bin buffer."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from tools.building_stats import read_header
+    total = 0
+    for path in cells:
+        if not path.endswith(".lotheader"):
+            continue
+        try:
+            _names, _lo, _hi, rooms, buildings = read_header(path)
+        except Exception:  # noqa: BLE001 - an unreadable header counts as nothing
+            continue
+        total += META_CELL + META_ROOM * len(rooms) + META_BUILDING * len(buildings)
+    return total
+
+
+def _has_airport(project_dir: str) -> bool:
+    """Whether this map contains an airport (airfield/apron areas or hangar/terminal buildings)."""
+    import csv as _csv
+    import glob as _glob
+    import json as _json
+
+    for path in _glob.glob(os.path.join(project_dir, "*_areas.geojson")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = _json.load(fh)
+            for feat in data.get("features") or ():
+                if (feat.get("properties") or {}).get("category") in ("airfield", "apron"):
+                    return True
+        except (OSError, ValueError):
+            continue
+    for path in _glob.glob(os.path.join(project_dir, "*_placements.csv")):
+        try:
+            with open(path, newline="", encoding="utf-8") as fh:
+                for row in _csv.DictReader(fh):
+                    if row.get("kind") in ("hangar", "terminal"):
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+# Build 42 does not list a mod whose folder has neither 42/ nor common/, and the
+# Workshop copy of Project Russia Tiles has neither; Setup makes a link-only copy.
+RUSSIA_SHIM_NOTE = (
+    "Project Russia Tiles: if the game does not list it although you are",
+    "subscribed, run KnoxMap Setup again - it makes a small link-only copy so",
+    "Build 42 lists the mod. The mod's Workshop copy has no 42/ or common/",
+    "folder; please tell the mod's author.",
+)
+
 
 def write_server_setup(mod_root: str, mod_id: str, name: str,
-                       map_folder: str, needs_erika: bool = False) -> str:
+                       map_folder: str, needs_erika: bool = False,
+                       standalone: bool = False,
+                       needs_airport: bool = False,
+                       needs_melos: bool = False,
+                       needs_russia: bool = False,
+                       fence_mods: tuple[str, ...] = ()) -> str:
     """The files and lines a dedicated server needs, ready to copy.
 
     A map mod is enough for a player on their own; a server needs three more
@@ -561,6 +837,14 @@ def write_server_setup(mod_root: str, mod_id: str, name: str,
     this map's real names is the difference between five minutes and an
     evening on a wiki.
     """
+    tile_mods = (([knoxpaths_module().ERIKAS_TILES_MOD_ID] if needs_erika else [])
+                 + ([knoxpaths_module().MELOS_TILES_MOD_ID] if needs_melos else [])
+                 + ([knoxpaths_module().PROJECT_RUSSIA_MOD_ID] if needs_russia else []))
+    tile_workshop = (([knoxpaths_module().ERIKAS_TILES_WORKSHOP_ID] if needs_erika else [])
+                     + ([knoxpaths_module().MELOS_TILES_WORKSHOP_ID] if needs_melos else [])
+                     + ([knoxpaths_module().PROJECT_RUSSIA_WORKSHOP_ID] if needs_russia else []))
+    airport_mods = [m for m, _w in knoxpaths_module().AIRPORT_REQUIRED_MODS] if needs_airport else []
+    mods_line = ";".join(dict.fromkeys([*tile_mods, *airport_mods, *fence_mods, mod_id]))
     server = os.path.join(mod_root, "server")
     os.makedirs(server, exist_ok=True)
     regions = f"{map_folder}_spawnregions.lua"
@@ -572,9 +856,10 @@ def write_server_setup(mod_root: str, mod_id: str, name: str,
                 "    return {\n"
                 f'        {{ name = "{name}", '
                 f'file = "media/maps/{map_folder}/spawnpoints.lua" }},\n'
-                '        { name = "Muldraugh, KY", '
-                'file = "media/maps/Muldraugh, KY/spawnpoints.lua" },\n'
-                "    }\n"
+                + ("" if standalone else
+                   '        { name = "Muldraugh, KY", '
+                   'file = "media/maps/Muldraugh, KY/spawnpoints.lua" },\n')
+                + "    }\n"
                 "end\n")
     heading = f"{name} on a dedicated server"
     lines = [
@@ -598,26 +883,51 @@ def write_server_setup(mod_root: str, mod_id: str, name: str,
         "",
         "2. In your server's .ini (Zomboid/Server/<name>.ini), set:",
         "",
-        f"      Mods={mod_id}",
-        f"      Map={map_folder};Muldraugh, KY",
+        f"      Mods={mods_line}",
+        (f"      Map={map_folder}" if standalone
+         else f"      Map={map_folder};Muldraugh, KY"),
         "",
+    ] + ([
+        "   This map is standalone: it is the whole world, and Muldraugh, KY",
+        "   is not loaded, so do not add it. If the game will not load the map",
+        "   without it, install the map again without Standalone and use",
+        f"   Map={map_folder};Muldraugh, KY instead.",
+    ] if standalone else [
         "   Keep Muldraugh, KY at the end: the game reads the vanilla lot",
         "   definitions from it, and this map inherits them.",
+    ]) + [
         "   If either line already has entries, add to them with a semicolon",
         "   between - do not replace what is there.",
         "   Spell both exactly as above. Most servers run Linux, where the",
         "   map folder name is case sensitive and a wrong capital is simply",
         "   a map that is not there.",
         "",] + ([
-        f"   This map is built with Erika's Tiles, so the server needs that",
-        f"   mod as well and so does every player:",
+        "   This map uses custom tile packs, so the server and every player",
+        "   need those mods as well:",
         "",
-        f"      Mods={knoxpaths_module().ERIKAS_TILES_MOD_ID};{mod_id}",
-        f"      WorkshopItems={knoxpaths_module().ERIKAS_TILES_WORKSHOP_ID}",
+        f"      Mods={mods_line}",
+        "      WorkshopItems=" + ";".join(tile_workshop),
         "",
-        "   Without it the map loads with its tiles missing - walls and shop",
+        "   Without them the map loads with its tiles missing - walls and shop",
         "   fronts you can see straight through.",
-        "",] if needs_erika else []) + [
+        "",] if tile_workshop else []) + ([
+        *(f"   {ln}" for ln in RUSSIA_SHIM_NOTE),
+        "   A dedicated server needs the same layout (42/ and common/) in its",
+        "   own mods folder.",
+        "",] if needs_russia else []) + ([
+        "   This map has an airport, so the server and every player need the",
+        "   Wingsmith aircraft mods as well:",
+        "",
+        f"      Mods={mods_line}",
+        "      WorkshopItems=" + ";".join(
+            tile_workshop
+            + [w for _m, w in knoxpaths_module().AIRPORT_REQUIRED_MODS]),
+        "",] if needs_airport else []) + ([
+        "   Install the fence tileset mods listed in Mods= on the server and",
+        "   every client. Add their Workshop item IDs to WorkshopItems= if",
+        "   you install them through Steam Workshop.",
+        "",
+    ] if set(fence_mods) - set(tile_mods) else []) + [
         f"3. Copy server/{regions} into Zomboid/Server/ and rename it to",
         "   <your server name>_spawnregions.lua, matching the .ini's name.",
         "   Without it players spawn in Muldraugh, not here.",
@@ -644,7 +954,7 @@ def write_server_setup(mod_root: str, mod_id: str, name: str,
         "  Mods=, or the server was not restarted.",
         "One player falls through the world and the rest are fine: that player",
         "  has not got the mod, or has an older build of it than the server.",
-        "Walls and shop fronts you can see through: Erika's Tiles is missing.",
+        "Walls and shop fronts you can see through: a required tile pack (Erika's Tiles or Melos Tiles) is missing.",
         "Odd failures on a world that has been played: the map was added or",
         "  changed after the world was made. Start a new one.",
         "",
@@ -658,7 +968,8 @@ def write_server_setup(mod_root: str, mod_id: str, name: str,
     return regions
 
 
-def write_how_to_play(mod_root: str, name: str, cells: int, big: bool) -> None:
+def write_how_to_play(mod_root: str, name: str, cells: int, big: bool,
+                      needs_russia: bool = False) -> None:
     """A short note beside the mod: how to turn it on, and what a big map
     needs from the game."""
     lines = [
@@ -691,6 +1002,8 @@ def write_how_to_play(mod_root: str, name: str, cells: int, big: bool) -> None:
         "",
         "On a server, see SERVER SETUP.txt beside this file.",
     ]
+    if needs_russia:
+        lines += ["", *RUSSIA_SHIM_NOTE]
     if big:
         lines += [
             "",
@@ -767,10 +1080,41 @@ def free_bytes(path: str) -> int:
     return shutil.disk_usage(path).free
 
 
+def _fence_mods(project_dir: str, cells: list[str]) -> list[str]:
+    import knoxfiles
+    from knoxbuild.fences import FENCE_TILE_DEPENDENCIES
+
+    path = os.path.join(project_dir, FENCE_TILE_DEPENDENCIES)
+    dependencies = knoxfiles.read(path, "the fence tile dependencies", default={})
+    if not dependencies:
+        return []
+
+    from knoxbuild.buildtiles import tile_name
+    from tools.render_lots import read_header
+
+    pending = {mod: {tile_name(tile) for tile in tiles} for mod, tiles in dependencies.items()}
+    used = []
+    for cell in cells:
+        if not cell.endswith(".lotheader"):
+            continue
+        names, _lo, _hi = read_header(cell)
+        present = {tile_name(name) for name in names}
+        for mod in list(pending):
+            if pending[mod] & present:
+                used.append(mod)
+                del pending[mod]
+        if not pending:
+            break
+    return used
+
+
 def package(project_dir: str, name: str, mod_id: str,
             lots_dir: str | None = None, mods_dir: str | None = None,
-            description: str = "") -> tuple[str, int, list[str]]:
-    """Write the mod folder. Returns (mod_root, cell file count, extras)."""
+            description: str = "", on_progress=None) -> tuple[str, int, list[str]]:
+    """Write the mod folder. Returns (mod_root, cell file count, extras).
+
+    `on_progress(done, total)` follows the files being copied, which is
+    nearly all of the time: a city is thousands of cell files, gigabytes."""
     lots_dir = lots_dir or os.path.join(project_dir, "lots")
     mods_dir = mods_dir or default_mods_dir()
 
@@ -779,6 +1123,7 @@ def package(project_dir: str, name: str, mod_id: str,
         raise FileNotFoundError(
             f"No compiled cell data in {lots_dir}. Run WorldEd's Generate Lots "
             f"first.")
+    fence_mods = _fence_mods(project_dir, cells)
 
     mod_root = os.path.join(mods_dir, mod_id)
     map_dir = os.path.join(mod_root, "common", "media", "maps",
@@ -795,8 +1140,11 @@ def package(project_dir: str, name: str, mod_id: str,
         _clear_folder(map_dir)
     os.makedirs(map_dir, exist_ok=True)
 
-    for src in cells + extras:
+    files = cells + extras
+    for n, src in enumerate(files, 1):
         shutil.copy2(src, os.path.join(map_dir, os.path.basename(src)))
+        if on_progress and (n % 25 == 0 or n == len(files)):
+            on_progress(n, len(files))
     # The paper map in the binary form Build 42 reads; from worldmap.xml alone
     # it shows street names and nothing else (knoxbuild/worldmap_bin.py).
     n_map_features = 0
@@ -824,9 +1172,10 @@ def package(project_dir: str, name: str, mod_id: str,
     # players see it. See write_attribution for the rest.
     desc = f"{desc} Map data (c) OpenStreetMap contributors (ODbL)."
     # Optional mods this map makes use of, so players know what they add.
+    from pathlib import Path as _Path
     buildings = os.path.join(project_dir, "buildings")
     has_lifts = os.path.isdir(buildings) and any(
-        "fixtures_escalators_01_4" in open(os.path.join(buildings, f), encoding="utf-8").read()
+        "fixtures_escalators_01_4" in _Path(buildings, f).read_text(encoding="utf-8", errors="replace")
         for f in os.listdir(buildings) if f.endswith(".tbx"))
     works_with = (["Elevators (working lifts)"] if has_lifts else []) + \
         ["Spawn Selector (choose where to start)"]
@@ -834,9 +1183,12 @@ def package(project_dir: str, name: str, mod_id: str,
 
     # lots=Muldraugh, KY tells the game which vanilla lot set to inherit room
     # and tile definitions from; every community map sets it.
+    from knoxbuild import placement as _placement
+    is_standalone = _placement.standalone(project_dir)
     with open(os.path.join(map_dir, "map.info"), "w", encoding="utf-8") as f:
         f.write(f"title={name}\n")
-        f.write("lots=Muldraugh, KY\n")
+        if not is_standalone:      # a standalone map inherits nothing from Knox County
+            f.write("lots=Muldraugh, KY\n")
         f.write("fixed2x=true\n")
         f.write(f"description={desc}\n")
 
@@ -848,6 +1200,7 @@ def package(project_dir: str, name: str, mod_id: str,
     zone_counts = {}
     if not any(os.path.basename(e) == "objects.lua" for e in extras):
         zone_counts = write_objects(project_dir, map_dir)
+    spawn_picture = write_spawn_pyramid(project_dir, map_dir)
 
     # Build 42 scans version folders, and each needs its own copy of mod.info —
     # a root-only one leaves the mod invisible in the in-game Mods menu. An
@@ -856,22 +1209,39 @@ def package(project_dir: str, name: str, mod_id: str,
     # marker. Match that exactly.
     info = (f"name={name}\n"
             f"id={mod_id}\n"
-            f"description={desc}\n")
-    # A map built with Erika's Tiles cannot load without it. The compiled
-    # headers list every tile the map uses - buildings, shop signs and the
-    # street signs alike.
+            f"description={desc}\n"
+            f"poster=poster.png\n")
+    # Aircraft standing on this map's own aprons, for whoever has the
+    # Wingsmith aircraft mods. Every place those mods know is on the game's
+    # own map, so a generated airfield stood empty however many were
+    # installed (knoxbuild/aircraft.py).
+    n_stands = 0
+    uk_map = os.path.exists(os.path.join(project_dir, "regional.json"))       # KnoxMap UK
+    try:
+        from knoxbuild import aircraft as knox_aircraft
+        if not uk_map:
+            n_stands = knox_aircraft.write(project_dir, mod_root, mod_id,
+                                           _world_origin_tiles(project_dir),
+                                           os.path.basename(map_dir))
+    except Exception as exc:        # noqa: BLE001 - never lose a mod to it
+        print(f"  aircraft stands skipped: {type(exc).__name__}: {exc}")
+
+    # A map built with Erika's Tiles cannot load without it. A map with an
+    # airport (aprons, airfield areas, terminals, or hangars) requires the
+    # Wingsmith aircraft mods so planes spawn on the airfield.
     #
-    # The value is the other mod's id, exactly as its own mod.info spells it
-    # and with nothing in front of it: this said "require=\Erikas_Tiles",
-    # which matches no mod at all, so the game let the map load with the
-    # tiles missing. A missing tile draws as nothing, which is why players
-    # saw shop fronts and walls they could see straight through.
-    uses_erika = any(f.endswith(".lotheader") and b"_erika_" in open(f, "rb").read()
-                     for f in cells)
+    # The value is each required mod's id, exactly as its own mod.info spells
+    # it and with nothing in front of it.
     # The same for KnoxMap UK's own tile pack (sheets named *_uk_*, built by
     # asset_creator/Tile_creator/src/pack.py).
-    uses_uk = any(f.endswith(".lotheader") and b"_uk_0" in open(f, "rb").read()
+    uses_uk = any(f.endswith(".lotheader") and (b"_uk_0" in open(f, "rb").read()
+                                                 or b"_01_uk0" in open(f, "rb").read())     # blends_natural_01_uk01
                   for f in cells)
+    uses_uk_garden = any(f.endswith(".lotheader") and b"garden_uk_01" in open(f, "rb").read() for f in cells)
+    uses_uk_lawn = any(f.endswith(".lotheader") and b"blends_natural_01_uk04" in open(f, "rb").read() for f in cells)
+    # ...and its English trees (e_uk<species>..._1), whose seasons need KnoxMapUKTrees.lua.
+    uses_uk_trees = any(f.endswith(".lotheader") and b"e_uk" in open(f, "rb").read() for f in cells)
+    uses_uk = uses_uk or uses_uk_trees
     # Westminster's own sheets are a pack of their own, KnoxMapUK_Westminster (pack.py;
     # its sheets: listed_building_maker/recipes/westminster.order.json).
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -880,10 +1250,34 @@ def package(project_dir: str, name: str, mod_id: str,
     west = [s.encode() + b"_" for s in json.load(open(order, encoding="utf-8"))] if os.path.exists(order) else []
     uses_west = any(f.endswith(".lotheader") and any(s in open(f, "rb").read() for s in west)
                     for f in cells)
-    requires = ([knoxpaths_module().ERIKAS_TILES_MOD_ID] if uses_erika else []) + \
-               (["KnoxMapUK_Tiles"] if uses_uk else []) + (["KnoxMapUK_Westminster"] if uses_west else [])
+    # KnoxMap UK: no American aircraft mods asked of a UK map (RAF Odiham has aprons)
+    needs_airport = not uk_map and (n_stands > 0 or _has_airport(project_dir))
+    kp = knoxpaths_module()
+    from knoxbuild.catalog import uses_project_russia
+    uses_erika = uses_melos = uses_russia = False
+    for f in cells:                 # each header is read once, whatever is looked for
+        if f.endswith(".lotheader"):
+            data = _Path(f).read_bytes()
+            uses_erika = uses_erika or b"_erika_" in data
+            uses_melos = uses_melos or b"melos_tiles_" in data
+            uses_russia = uses_russia or uses_project_russia(data)
+    needs_airport = n_stands > 0 or _has_airport(project_dir)
+    requires = []
+    if uses_erika:
+        requires.append(kp.ERIKAS_TILES_MOD_ID)
+    if uses_melos:
+        requires.append(kp.MELOS_TILES_MOD_ID)
+    if uses_russia:
+        requires.append(kp.PROJECT_RUSSIA_MOD_ID)
+    if needs_airport:
+        requires.extend(req_id for req_id, _wid in kp.AIRPORT_REQUIRED_MODS)
+    requires.extend(fence_mods)
+    if uses_uk:
+        requires.append("KnoxMapUK_Tiles")
+    if uses_west:
+        requires.append("KnoxMapUK_Westminster")
     if requires:
-        info += f"require={','.join(requires)}\n"
+        info += f"require={','.join(dict.fromkeys(requires))}\n"
     os.makedirs(os.path.join(mod_root, "42"), exist_ok=True)
     for where in ("", "common", "42"):
         with open(os.path.join(mod_root, where, "mod.info"), "w",
@@ -891,16 +1285,30 @@ def package(project_dir: str, name: str, mod_id: str,
             f.write(info)
 
     write_attribution(project_dir, mod_root, name)
+    has_preview = write_preview(project_dir, mod_root)
     n_cells = sum(1 for c in cells if c.endswith(".lotheader"))
     big_map = n_cells >= BIG_MAP_CELLS
-    write_how_to_play(mod_root, name, n_cells, big_map)
+    write_how_to_play(mod_root, name, n_cells, big_map, needs_russia=uses_russia)
     regions = write_server_setup(mod_root, mod_id, name,
                                  folder_name(name, mod_id),
-                                 needs_erika=uses_erika)
+                                 needs_erika=uses_erika, standalone=is_standalone,
+                                 needs_airport=needs_airport,
+                                 needs_melos=uses_melos,
+                                 needs_russia=uses_russia,
+                                 fence_mods=tuple(fence_mods))
     n_pois = write_spawn_selector(project_dir, mod_root, mod_id, name)
     reset_loot = write_reset_loot(mod_root)
     freezers = write_freezers(mod_root)
     write_fills(mod_root)
+    if write_uk_trees(mod_root, uses_uk_trees):
+        print("  English trees: KnoxMapUKTrees.lua (their seasons)")
+    n_biomes = write_uk_biomes(project_dir, mod_root, map_dir)
+    if n_biomes:
+        print(f"  ground cover: {n_biomes} biome maps, KnoxMapUKBiomes.lua (foraging zones)")
+    if write_uk_garden(mod_root, uses_uk_garden):
+        print("  gardens: KnoxMapUKGarden.lua (the compost bins compost)")
+    if write_uk_lawn(mod_root, uses_uk_lawn):
+        print("  gardens: KnoxMapUKLawn.lua (the mown lawns grow out)")
     if write_high_seen(project_dir, mod_root):
         print(f"  tall buildings: KnoxMapHighSeen.lua (storeys past {HIGH_STOREYS} drawn from the street)")
     gun_cache = write_gun_cache(project_dir, mod_root, mod_id)
@@ -912,8 +1320,14 @@ def package(project_dir: str, name: str, mod_id: str,
     if zone_counts:
         extra_names.append(f"objects.lua ({zone_counts.get('ParkingStall', 0)} parking stalls, "
                            f"{zone_counts.get('TownZone', 0)} town zones)")
+    if n_stands:
+        extra_names.append(f"aircraft stands ({n_stands} on the aprons)")
     extra_names.append(f"Spawn Selector support ({n_pois} places)")
+    if spawn_picture:
+        extra_names.append("spawnSelectImagePyramid.zip (the map's picture for the spawn picker)")
     extra_names.append(f"SERVER SETUP.txt and server/{regions}")
+    if has_preview:
+        extra_names.append("preview.png and poster.png (the Workshop picture and the mod list's)")
     saves = worlds_already_made()
     if saves:
         extra_names.append(
@@ -932,6 +1346,14 @@ def package(project_dir: str, name: str, mod_id: str,
     if big_map:
         extra_names.append("HOW TO PLAY.txt - a map this size needs more memory "
                            "than the game gives itself; the file says how")
+    meta = (save_bytes(cells) + META_EMPTY_GRID_RESERVE
+            + (0 if is_standalone else KNOX_COUNTY_META))
+    if meta > META_BUDGET:
+        extra_names.append(
+            f"WARNING: too many rooms for the game to save - {meta / 1e6:.1f} MB of "
+            f"building state against the {SAVE_BUFFER / 1e6:.1f} MB the game writes it "
+            f"through. Every save will fail to store which buildings are explored or "
+            f"alarmed. Generate a smaller area, or at a larger scale (metres per tile).")
     return mod_root, n_cells, extra_names
 
 

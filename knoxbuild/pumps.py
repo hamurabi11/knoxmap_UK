@@ -22,6 +22,7 @@ a price sign on its pole at the forecourt's street corner.
 from __future__ import annotations
 
 import json
+import math
 import os
 
 import numpy as np
@@ -32,12 +33,30 @@ from generator import pz_colors as C
 from .bitmaps import read_rgb, same_colour
 from .structures import CELL, render_tiles_tbx
 
-# One tile each, holding 20000 units of fuel. The pump facing south stands in
-# a row that runs west to east, the one facing east in a row north to south.
+# A pump is two tiles: the half to the west (or north) first, then the pump
+# with the nozzle on it. Read back from the game's own Fossoil station
+# (Muldraugh cell 41,38): 15 at x118 and 14 at x119, on both islands, and 13/12
+# are the same pair turned for a row running north to south. Each tile holds
+# 20000 units of fuel. Placed alone, one half of the pump is what you see.
 PUMPS = {
-    "fossoil": {"x": "location_shop_fossoil_01_14", "y": "location_shop_fossoil_01_12"},
-    "gas2go": {"x": "location_shop_gas2go_01_14", "y": "location_shop_gas2go_01_12"},
+    "fossoil": {"x": ("location_shop_fossoil_01_15", "location_shop_fossoil_01_14"),
+                "y": ("location_shop_fossoil_01_13", "location_shop_fossoil_01_12")},
+    "gas2go": {"x": ("location_shop_gas2go_01_15", "location_shop_gas2go_01_14"),
+               "y": ("location_shop_gas2go_01_13", "location_shop_gas2go_01_12")},
 }
+
+
+def pump_tiles(brand: str, along_x: bool, x: int, y: int, limit) -> list[tuple]:
+    """The two tiles one pump is drawn with, as (x, y, level, layer, tile).
+
+    `limit(x, y)` says whether a tile may be drawn on. A pump whose other half
+    falls outside the forecourt is left out rather than drawn cut at its edge.
+    """
+    half, body = PUMPS[brand]["x" if along_x else "y"]
+    hx, hy = (x - 1, y) if along_x else (x, y - 1)
+    if not (limit(x, y) and limit(hx, hy)):
+        return []
+    return [(hx, hy, 0, "Furniture", half), (x, y, 0, "Furniture", body)]
 FORECOURT_DEPTH = 8         # tiles out from the shop front
 FORECOURT_MIN_DEPTH = 6
 FORECOURT_MIN_LENGTH = 9
@@ -50,8 +69,124 @@ NOT_GROUND = {C.WATER}
 
 SIDES = {"N": (0, -1), "S": (0, 1), "W": (-1, 0), "E": (1, 0)}
 
+# How a real station is laid out (the shop's side of NFPA 30A, and the
+# design guides that follow it): the dispensers stand on raised islands, not
+# loose on the tarmac, and no nearer a shop with windows than 5.5 m, so a
+# fire at a pump does not reach the glass. Cars drive round the islands in
+# lanes about 4 m wide. The shop has pavement along its front. Dimensions
+# are in metres and turned into tiles by the scale of the map.
+PUMP_SETBACK_M = 5.5
+LANE_M = 4.0
+REAR_CLEAR_M = 2.5
+# One island's worth of tiles beyond the last pump at each end.
+ISLAND_OVERHANG = 1
+# The roof over the islands, built as the game's own Fossoil station in
+# Muldraugh is (cell 41,38): the slab is two floors up (level 2), the
+# station's fabric floor tiles white round the edge and blue inside; a fascia
+# hangs on level 1 along its south and east edges; and it stands on square
+# cinderblock pillars two storeys tall, one at each end of every island, each
+# drawn as four wall pieces round one tile. Gas2Go's sheet has its own pillars
+# and fascia but no roof tile, so its slab is plain white.
+CANOPY_LEVEL = 2
+CANOPY = {
+    "fossoil": {"edge": "location_shop_fossoil_01_38", "fill": "location_shop_fossoil_01_39",
+                "pillar": ("location_shop_fossoil_01_4", "location_shop_fossoil_01_6",
+                           "location_shop_fossoil_01_5", "location_shop_fossoil_01_7"),
+                "fascia_n": "location_shop_fossoil_01_40", "fascia_w": "location_shop_fossoil_01_41",
+                "fascia_corner": "location_shop_fossoil_01_42"},
+    "gas2go": {"edge": "location_shop_fossoil_01_38", "fill": "location_shop_fossoil_01_38",
+               "pillar": ("location_shop_gas2go_01_2", "location_shop_gas2go_01_0",
+                          "location_shop_gas2go_01_1", "location_shop_gas2go_01_3"),
+               "fascia_n": "location_shop_gas2go_01_40", "fascia_w": "location_shop_gas2go_01_41",
+               "fascia_corner": "location_shop_gas2go_01_43"},
+}
+# Tiles of roof past the pillars on the far side, as on the Muldraugh station.
+CANOPY_REACH = 2
 
-CANOPY_REACH = 2            # squares the canopy runs beyond its pumps, along the row and either side
+
+def canopy_tiles(islands: list[tuple[int, int, int, int]], brand: str,
+                 inside) -> list[tuple[int, int, int, str, str]]:
+    """The roof, fascia and pillars over islands given as world-tile boxes
+    (x0, y0, x1, y1, inclusive), each one tile thick. `inside(x, y)` says
+    whether a tile may be drawn on."""
+    kit = CANOPY[brand]
+    out = []
+    roof: set[tuple[int, int]] = set()
+    boxes = []
+    for x0, y0, x1, y1 in islands:
+        along_x = x1 - x0 >= y1 - y0
+        # A pillar is the tile at its anchor walled round: north-west corner
+        # there, the west wall of the tile east of it, the north wall of the
+        # tile south of it, and the corner post diagonally beyond.
+        ends = ([(x0 - 1, y0), (x1 + 1, y0)] if along_x else [(x0, y0 - 1), (x0, y1 + 1)])
+        for px, py in ends:
+            for z in range(CANOPY_LEVEL):
+                for (dx, dy), tile in zip(((0, 0), (1, 0), (0, 1), (1, 1)), kit["pillar"]):
+                    if inside(px + dx, py + dy):
+                        out.append((px + dx, py + dy, z, "Walls", tile))
+        boxes.append((min(e[0] for e in ends), min(e[1] for e in ends),
+                      max(e[0] for e in ends) + 1, max(e[1] for e in ends) + 1, along_x))
+    # One slab over every pillar, reaching past them as the Muldraugh one
+    # does: two tiles on the side away from the islands' line ends, one on
+    # the far side, none past the first pillar's end.
+    if boxes:
+        along_x = boxes[0][4]
+        bx0, by0 = min(bb[0] for bb in boxes), min(bb[1] for bb in boxes)
+        bx1, by1 = max(bb[2] for bb in boxes), max(bb[3] for bb in boxes)
+        if along_x:
+            rx0, rx1, ry0, ry1 = bx0, bx1 + 1, by0 - CANOPY_REACH, by1 + 1
+        else:
+            rx0, rx1, ry0, ry1 = bx0 - CANOPY_REACH, bx1 + 1, by0, by1 + 1
+        roof = {(x, y) for x in range(rx0, rx1 + 1) for y in range(ry0, ry1 + 1) if inside(x, y)}
+    for x, y in roof:
+        edge = any(n not in roof for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+        out.append((x, y, CANOPY_LEVEL, "Floor", kit["edge" if edge else "fill"]))
+        south, east = (x, y + 1) not in roof, (x + 1, y) not in roof
+        if south and inside(x, y + 1):
+            out.append((x, y + 1, CANOPY_LEVEL - 1, "Walls2", kit["fascia_n"]))
+        if east and inside(x + 1, y):
+            out.append((x + 1, y, CANOPY_LEVEL - 1, "Walls2", kit["fascia_w"]))
+        if south and east and (x + 1, y + 1) not in roof and inside(x + 1, y + 1):
+            out.append((x + 1, y + 1, CANOPY_LEVEL - 1, "Walls2", kit["fascia_corner"]))
+    return out
+
+# A car in the game is two tiles across and four or five long whatever the
+# map's scale, so these are not allowed to shrink with it: at least this many
+# tiles from the shop to the first island, from island to island, and room
+# behind the last.
+MIN_SETBACK_TILES = 4
+MIN_LANE_TILES = 4
+MIN_REAR_TILES = 2
+
+
+def full_depth(metres_per_tile: float) -> int:
+    """The forecourt depth that holds two islands."""
+    mpt = max(0.25, metres_per_tile)
+    near = max(MIN_SETBACK_TILES, int(math.ceil(PUMP_SETBACK_M / mpt)))
+    lane = max(MIN_LANE_TILES, int(math.ceil(LANE_M / mpt)))
+    rear = max(MIN_REAR_TILES, int(math.ceil(REAR_CLEAR_M / mpt)))
+    return near + lane + 1 + rear
+
+
+def island_rows(depth: int, metres_per_tile: float) -> list[int]:
+    """Where the pump islands go, as tiles out from the shop front (0 is the
+    row touching the shop's pavement): one at the setback, a second a lane
+    further out when the forecourt is deep enough, none nearer than a tile or
+    two of pavement."""
+    mpt = max(0.25, metres_per_tile)
+    near = max(MIN_SETBACK_TILES, int(math.ceil(PUMP_SETBACK_M / mpt)))
+    lane = max(MIN_LANE_TILES, int(math.ceil(LANE_M / mpt)))
+    rear = max(MIN_REAR_TILES, int(math.ceil(REAR_CLEAR_M / mpt)))
+    if near + 1 + rear > depth:
+        near = max(1, depth // 2)       # a shallow forecourt: as far as it goes
+        return [near]
+    rows = [near]
+    if near + lane + 1 + rear <= depth:
+        rows.append(near + lane)
+    return rows
+
+
+UK_CANOPY_REACH = 2         # squares the UK canopy runs beyond its pumps, along the row and either side
 
 
 def _uk_fuel(out_dir: str) -> dict | None:
@@ -72,16 +207,13 @@ def _uk_canopy(tiles, fuel, rect, pumps_at, along_x, street):
     """A canopy over the pumps: its top a storey up (RoofTop), a column at each corner,
     its band on each edge (Furniture2 north and south, Furniture3 east and west: a
     corner holds two), the brand's name across the south and east bands' middles; and
-    the price sign at the forecourt's corner on the street (`rect`), facing S or E."""
+    the price sign at the forecourt's corner on the street (`rect`), facing S or E.
+    One canopy covers every island when there are two."""
     parts = fuel["parts"]
     x, y, w, h = rect
     pts = [(t[0], t[1]) for t in pumps_at]
-    if along_x:
-        xa, xb = min(p[0] for p in pts) - CANOPY_REACH, max(p[0] for p in pts) + CANOPY_REACH
-        ya, yb = pts[0][1] - CANOPY_REACH, pts[0][1] + CANOPY_REACH
-    else:
-        ya, yb = min(p[1] for p in pts) - CANOPY_REACH, max(p[1] for p in pts) + CANOPY_REACH
-        xa, xb = pts[0][0] - CANOPY_REACH, pts[0][0] + CANOPY_REACH
+    xa, xb = min(p[0] for p in pts) - UK_CANOPY_REACH, max(p[0] for p in pts) + UK_CANOPY_REACH
+    ya, yb = min(p[1] for p in pts) - UK_CANOPY_REACH, max(p[1] for p in pts) + UK_CANOPY_REACH
     xa, xb, ya, yb = max(xa, x), min(xb, x + w - 1), max(ya, y), min(yb, y + h - 1)
     if xb - xa < 2 or yb - ya < 2:
         return
@@ -131,7 +263,8 @@ def _forecourt(x0, y0, w, h, side, depth):
 def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
                 stations: list, points: list,
                 forecourts: list | None = None,
-                canopies: list | None = None) -> tuple[list, int]:
+                canopies: list | None = None,
+                metres_per_tile: float = 2.0) -> tuple[list, int]:
     """Forecourts and pumps for `stations` - (x0, y0, width, height, street
     side or None) of each station's building - and `points`, (x, y) of the
     stations mapped with no building, and `canopies`, the outlines of the
@@ -159,6 +292,7 @@ def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
     tiles: list[tuple[int, int, int, str, str]] = []
     pumps = 0
     uk = _uk_fuel(out_dir)
+    ground_free = np.ones((H, W), dtype=bool)
 
     paved = np.zeros((H, W), dtype=bool)
     for colour in ROAD | {C.PALE_CONCRETE, C.DARK_ASPHALT}:
@@ -188,7 +322,7 @@ def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
                 y, h = (y, h + 1) if dy > 0 else (y - 1, h + 1)
         return None
 
-    def lay(x, y, w, h, brand, pumps_at=None, side=None):
+    def lay(x, y, w, h, brand, pumps_at=None, side=None, canopy=True):
         nonlocal pumps
         if forecourts is not None:
             forecourts.append((x, y, w, h))
@@ -197,23 +331,64 @@ def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
             veg[y:y + h, x:x + w] = 0
         blocked[y:y + h, x:x + w] = True
         occupied[y:y + h, x:x + w] = True
-        # The pumps in a row along the shop front, halfway across the part of
-        # the forecourt nearest the shop.
         px0, py0, pw, ph = pumps_at or (x, y, w, h)
-        along_x = pw >= ph
+        islands: list[tuple[int, int, int, int]] = []
+        # Along the shop front when it is known, else along the long way.
+        along_x = side in ("N", "S") if side in SIDES else pw >= ph
         length = pw if along_x else ph
+        depth = ph if along_x else pw
         count = max(1, min(MAX_PUMPS, (length - 2) // PUMP_SPACING))
         start = (length - (count - 1) * PUMP_SPACING) // 2
-        row = []
-        for k in range(count):
-            t = start + k * PUMP_SPACING
-            px, py = (px0 + t, py0 + ph // 2) if along_x else (px0 + pw // 2, py0 + t)
-            pump = uk["parts"]["pump_x" if along_x else "pump_y"] if uk else PUMPS[brand]["x" if along_x else "y"]
-            tiles.append((px, py, 0, "Furniture", pump))
-            row.append((px, py))
-            pumps += 1
+        rows = island_rows(depth, metres_per_tile) if side in SIDES else [depth // 2]
+        uk_row = []
+
+        def at(t, d):
+            """The tile `t` along the front and `d` out from the shop's side."""
+            if along_x:
+                return (px0 + t, py0 + (d if side != "N" else ph - 1 - d))
+            return (px0 + (d if side != "W" else pw - 1 - d), py0 + t)
+
+        def tarmac_or_concrete(tx, ty, colour):
+            if 0 <= tx < W and 0 <= ty < H and ground_free[ty, tx]:
+                ground[ty, tx] = colour
+
+        # Pavement along the shop front, then each island: a strip of
+        # concrete a tile past the first and last pump, the pumps standing
+        # in it.
+        if side in SIDES:
+            for t in range(length):
+                tarmac_or_concrete(*at(t, 0), C.PALE_CONCRETE)
+        for d in rows:
+            for t in range(start - ISLAND_OVERHANG,
+                           start + (count - 1) * PUMP_SPACING + ISLAND_OVERHANG + 1):
+                if 0 <= t < length:
+                    tarmac_or_concrete(*at(t, d), C.PALE_CONCRETE)
+            for k in range(count):
+                px, py = at(start + k * PUMP_SPACING, d)
+                if uk:
+                    # The commercial kit's pump is one tile (KnoxMap UK).
+                    tiles.append((px, py, 0, "Furniture", uk["parts"]["pump_x" if along_x else "pump_y"]))
+                    uk_row.append((px, py))
+                    pumps += 1
+                    continue
+                pair = pump_tiles(brand, along_x, px, py,
+                                  lambda x, y: px0 <= x < px0 + pw and py0 <= y < py0 + ph)
+                if pair:
+                    tiles.extend(pair)
+                    pumps += 1
+            if side in SIDES:
+                t0, t1 = start - ISLAND_OVERHANG, start + (count - 1) * PUMP_SPACING + ISLAND_OVERHANG
+                (ax, ay), (bx, by) = at(max(0, t0), d), at(min(length - 1, t1), d)
+                islands.append((min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)))
         if uk:
-            _uk_canopy(tiles, uk, (x, y, w, h), row, along_x, side)
+            if uk_row and canopy:
+                _uk_canopy(tiles, uk, (x, y, w, h), uk_row, along_x, side)
+        elif islands and canopy:
+            tiles.extend(canopy_tiles(islands, brand,
+                                      lambda x, y: 0 <= x < W and 0 <= y < H))
+        # A forecourt is one station however it was mapped: a point that lands
+        # on this one later in the pass must not get a second pad of its own.
+        done_near.append((x + w / 2, y + h / 2))
 
     def brand_for(x, y):
         return "fossoil" if (x * 7 + y * 13) % 2 else "gas2go"
@@ -242,6 +417,10 @@ def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
         under &= ~blocked[y0:y1, x0:x1]
         if under.sum() < 12:
             continue
+        # The whole box the outline sits in, not only the squares wholly
+        # inside it: on a turned map the outline is a little askew, and its
+        # inside alone was a jagged patch of tarmac cut across the forecourt.
+        under = ~blocked[y0:y1, x0:x1]
         ground[y0:y1, x0:x1][under] = C.DARK_ASPHALT
         if veg is not None:
             veg[y0:y1, x0:x1][under] = 0
@@ -253,14 +432,45 @@ def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
         length = cw if along_x else ch
         count = max(1, min(MAX_PUMPS, (length - 2) // PUMP_SPACING))
         step = length / count
+        islands = []
+        uk_pts = []
         for r in rows:
+            row = []
             for k in range(count):
                 t = int(step * (k + 0.5))
                 xx, yy = (t, r) if along_x else (r, t)
                 if under[yy, xx]:
-                    tiles.append((x0 + xx, y0 + yy, 0, "Furniture",
-                                  uk["parts"]["pump_x" if along_x else "pump_y"] if uk else PUMPS[brand]["x" if along_x else "y"]))
-                    placed += 1
+                    if uk:
+                        # The commercial kit's pump is one tile (KnoxMap UK).
+                        pair = [(x0 + xx, y0 + yy, 0, "Furniture",
+                                 uk["parts"]["pump_x" if along_x else "pump_y"])]
+                        uk_pts.append((x0 + xx, y0 + yy))
+                    else:
+                        pair = pump_tiles(brand, along_x, x0 + xx, y0 + yy,
+                                          lambda x, y: 0 <= y - y0 < ch and 0 <= x - x0 < cw
+                                          and under[y - y0, x - x0])
+                    if pair:
+                        tiles.extend(pair)
+                        placed += 1
+                        row.append(t)
+            if not row:
+                continue
+            # The island's concrete under the pumps, and the canopy over it:
+            # a mapped canopy used to get pumps and no roof at all.
+            t0 = max(0, min(row) - ISLAND_OVERHANG)
+            t1 = min(length - 1, max(row) + ISLAND_OVERHANG)
+            for t in range(t0, t1 + 1):
+                xx, yy = (t, r) if along_x else (r, t)
+                if under[yy, xx]:
+                    ground[y0 + yy, x0 + xx] = C.PALE_CONCRETE
+            islands.append((x0 + t0, y0 + r, x0 + t1, y0 + r) if along_x
+                           else (x0 + r, y0 + t0, x0 + r, y0 + t1))
+        if uk:
+            if uk_pts:
+                _uk_canopy(tiles, uk, (x0, y0, cw, ch), uk_pts, along_x, None)
+        elif islands:
+            tiles.extend(canopy_tiles(islands, brand,
+                                      lambda x, y: 0 <= x < W and 0 <= y < H))
         pumps += placed
         blocked[y0:y1, x0:x1] |= under
         occupied[y0:y1, x0:x1] |= under
@@ -277,7 +487,8 @@ def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
             continue          # its pumps are under its canopy already
         order = ([side] if side in SIDES else []) + [s for s in SIDES if s != side]
         done = False
-        for depth in (FORECOURT_DEPTH, FORECOURT_MIN_DEPTH):
+        wide = full_depth(metres_per_tile) + 1
+        for depth in (wide, FORECOURT_DEPTH, FORECOURT_MIN_DEPTH):
             for s in order:
                 rect = _forecourt(x0, y0, w, h, s, depth)
                 if clear(*rect):
@@ -289,14 +500,18 @@ def place_pumps(out_dir: str, map_name: str, bdir: str, occupied: np.ndarray,
 
     for px, py in points:
         px, py = int(px), int(py)
-        if near_canopy(px, py):
+        # A station mapped as a node as well as a building would otherwise get
+        # a second little forecourt of its own beside the real one.
+        if near_canopy(px, py, reach=60):
             continue
         for fw, fh in ((12, FORECOURT_DEPTH), (FORECOURT_DEPTH, 12),
                        (FORECOURT_MIN_LENGTH, FORECOURT_MIN_DEPTH),
                        (FORECOURT_MIN_DEPTH, FORECOURT_MIN_LENGTH)):
             rect = (px - fw // 2, py - fh // 2, fw, fh)
             if clear(*rect):
-                lay(*rect, brand_for(px, py))
+                # Pumps on a pad, not a station: no canopy over a point that
+                # has no shop, so the map is not littered with little ones.
+                lay(*rect, brand_for(px, py), canopy=False)
                 break
 
     if not tiles:

@@ -2,7 +2,11 @@
 buildings (LOG 2026-10-25 #7, #8). Behind a switch - `handover.py --lanes` for a whole
 map (plan / resolve / drive_paving / passage_check here), this file's main on a square.
 
-    python lanes.py <source map dir> <area data dir> [--preset cost-front] [--out DIR]
+    python lanes.py <source map dir> <area data dir> [--preset cost-front] [--out DIR] [--stagger]
+                    [--route-cache]
+        (--stagger: also the routing with its dense 45 and 2:1 stretches drawn as grid runs
+        stepping at party walls, stagger.py, scored beside it; --route-cache: the square's
+        searches kept in <out>/route_cache.pkl, snap.ROUTE_CACHE)
 
 On a square of a map (mode_test.py's), against the preset (cost-low-occ1 with
 front-anchored squaring, `cost-front`, by default):
@@ -25,9 +29,10 @@ front-anchored squaring, `cost-front`, by default):
 3. Scored against the preset alone: building squares on the street, the overlap's classes
    (overlap_floor.classify), links lost, passages made.
 4. The slivers left (slivers): their depth into the building, and the street as drawn
-   against the real gap between buildings there; and two cheap fixes, in the harness
-   only (fixes): the pavement a tile narrower where a building stands on its outer tile,
-   and buildings pushed back up to 2 tiles - each scored.
+   against the real gap between buildings there; and blocks.py's trim and push (the
+   pavement a tile narrower where a building stands on its outer tile, buildings pushed
+   back up to 2 tiles: blocks.STREET_FIXES, in the build since LOG 2026-10-27 #R1)
+   scored with and without on the same routing.
 Writes <out>/lanes.md, lanes.json, lanes.png (the preset beside it with lanes),
 lanes_after.png and passage_<way>.png (mode_test/lanes/ by default). The square's
 driveways are taken out but the streets they met are not joined again here, as
@@ -350,83 +355,25 @@ def slivers(sq, masks, fin, paths) -> list:
     return out
 
 
-def _shifted(m: np.ndarray, dy: int, dx: int) -> np.ndarray:
-    """A mask moved dy rows and dx columns, nothing wrapping round the edges."""
-    out = np.zeros_like(m)
-    H, W = m.shape
-    out[max(0, dy):H + min(0, dy), max(0, dx):W + min(0, dx)] = m[max(0, -dy):H - max(0, dy), max(0, -dx):W - max(0, dx)]
-    return out
-
-
-def fixes(sq, masks, fin, paths) -> dict:
-    """The cheap fixes for slivers, in the harness only: push - each building on the street
-    moved back from it along its front's normal (the grid axis from its overlap to its
-    middle) by 1 or 2 tiles, where that lands on nothing else and clears more street;
-    trim - the pavement (and verge) a tile narrower where a building stands on its
-    outer tile; both - trim, then push what is left. Each scored: building squares on
-    the street, slivers, frontage at line and flush (fronts against the routed street).
-    masks: a run's (mode_test.run_preset), with its lots."""
-    from scipy import ndimage
-    from roadgraph import mode_test as T
-    street = masks["road"] | masks["pave"] | masks["verge"]
-    side = masks["pave"] | masks["verge"]
-    lines = {i: shapely.LineString(p) for i, p in paths.items() if len(p) >= 2}
-
-    def trim(st, built):
-        outer = side & ndimage.binary_dilation(~street, structure=np.ones((3, 3)))
-        return st & ~(outer & built)
-
-    def push(st, labels):
-        labels = labels.copy()
-        moved = 0
-        on_by = np.bincount(labels[st & (labels > 0)], minlength=labels.max() + 1)
-        for lab in np.argsort(-on_by):
-            if lab == 0 or on_by[lab] == 0:
-                continue
-            m = labels == lab
-            ys, xs = np.nonzero(m & st)
-            ay, ax_ = np.nonzero(m)
-            dy, dx = ay.mean() - ys.mean(), ax_.mean() - xs.mean()
-            step = (0, int(np.sign(dx))) if abs(dx) >= abs(dy) else (int(np.sign(dy)), 0)
-            if step == (0, 0):
-                continue
-            best = None
-            for k in (1, 2):
-                sh = _shifted(m, k * step[0], k * step[1])
-                if (sh & (labels > 0) & ~m).any():
-                    break                                # a neighbour in the way: no further
-                on = int((sh & st).sum())
-                if on < int((m & st).sum()) and (best is None or on < best[0]):
-                    best = (on, sh)
-            if best:
-                labels[m] = 0
-                labels[best[1]] = lab
-                moved += 1
-        return labels, moved
-
-    def score_(st, built, moved=0):
-        on = built & st & sq.box_mask
-        f = T.frontage(fin, lines, built)
-        return {"on street": int(on.sum()), "slivers": int((on & ~masks["wedge"]).sum()),
-                "at line": f["at line"], "flush": f["flush"], "buildings moved": moved}
-    labels, built = masks["lots"], masks["built"]
-    out = {"as it is": score_(street, built)}
-    st_t = trim(street, built)
-    out["trim"] = score_(st_t, built)
-    pl, n = push(street, labels)
-    out["push"] = score_(street, pl > 0, n)
-    pl2, n2 = push(st_t, labels)
-    out["both"] = score_(st_t, pl2 > 0, n2)
-    return out
-
-
 def main() -> int:
-    from roadgraph import mode_test as T, overlap_floor as F
+    from roadgraph import mode_test as T
     map_dir, area = sys.argv[1], sys.argv[2]
     preset = T._arg("--preset", "cost-front")
     out = T._arg("--out", os.path.join(HERE, "..", "..", "out", "roadgraph", "mode_test", "lanes"))
     os.makedirs(out, exist_ok=True)
     sq = T.Square(map_dir, area, T.BOX)
+    cache = os.path.join(out, "route_cache.pkl") if "--route-cache" in sys.argv else None
+    if cache:
+        print(f"route cache: {snap.load_cache(cache)} searches")
+    try:
+        return _main(sq, preset, out, map_dir, area)
+    finally:
+        if cache:
+            snap.save_cache(cache)                    # (kept for the next run, whatever this one does)
+
+
+def _main(sq, preset, out, map_dir, area) -> int:
+    from roadgraph import mode_test as T, overlap_floor as F
     # --- the preset alone ---
     s0, m0, r0 = T.run_preset(sq, preset)
     _c0, cls0 = F.classify(sq, m0["on"] & sq.box_mask, m0["owner"])
@@ -486,7 +433,23 @@ def main() -> int:
     depth_hist = np.histogram([dp for dp, _w, _g in sl], bins=[0, 1, 2, 3, 4, 6, 100])[0].tolist()
     diff = [w - g for _dp, w, g in sl if w is not None and g is not None]
     diff_hist = np.histogram(diff, bins=[-100, -2, 0, 2, 4, 6, 100])[0].tolist() if diff else []
-    fx = fixes(sq, m1, fin, p1)
+    from buildings import blocks as BK
+    BK.STREET_FIXES = False
+    try:
+        s_off, _m_off, _r = T.run_preset(fin, preset, passage_ways=pass_ways or None, r=r1)
+    finally:
+        BK.STREET_FIXES = True
+    fx = {"without trim and push": s_off, "with (blocks.py now)": s1}
+    stag = None
+    if "--stagger" in sys.argv:
+        from roadgraph import stagger as SG
+        r_st = dict(r1, paths=SG.paths(fin, r1["paths"]))
+        s_st, m_st, _r = T.run_preset(fin, preset, passage_ways=pass_ways or None, r=r_st)
+        _c_st, cls_st = F.classify(fin, m_st["on"] & sq.box_mask, m_st["owner"])
+        stag = (s_st, m_st, r_st, cls_st, dict(SG.paths.tally))
+        fx["with, staggered at party walls"] = s_st
+        T.picture(fin, m_st, r_st["paths"], f"{preset} + lanes, staggered at party walls").save(
+            os.path.join(out, "lanes_stagger.png"))
     # --- pictures ---
     pa = T.picture(sq, m0, p0, f"{preset}")
     pb = T.overlay(T.picture(fin, m1, p1, f"{preset} + lanes: drives tan, passages blue, dropped red"),
@@ -506,6 +469,11 @@ def main() -> int:
                               "wedges": s1["on street: wedges"], "classes": cls1, "links": len(fin.links),
                               "passage squares": passage_sq, "paving under buildings": paving_under},
     }
+    if stag:
+        s_st, _m_st, _r_st, cls_st, tally = stag
+        rows[f"{preset} + lanes, staggered"] = {"on street": s_st["on street"], "slivers": s_st["on street: slivers"],
+                                                "wedges": s_st["on street: wedges"], "classes": cls_st,
+                                                "links": len(fin.links), "stagger": tally}
     md = [f"Square {sq.box}, {preset} against {preset} + lanes (lanes.py).", "",
           "| | building squares on the street | slivers | wedges | OS | other | passage | links |",
           "|---|---|---|---|---|---|---|---|"]
@@ -520,21 +488,25 @@ def main() -> int:
            f"{len(lanes) - len(res['checks']) - len(gap)}, through a gap the LiDAR shows {len(gap)} {names(gap, sub.links)}, "
            f"made passages {len(passages)} {names(passages, sub.links)} ({passage_sq} squares under buildings), "
            f"dropped {len(dropped)} {names(dropped, sub.links)}; not routed in the final run {len(lost_final)}.",
-           f"Links: {len(sq.links)} -> {len(fin.links)}.", "",
+           f"Links: {len(sq.links)} -> {len(fin.links)}." +
+           (f" Staggered at party walls (stagger.py): {stag[4]}." if stag else ""), "",
            f"Passages (capped at {PASSAGE_CAP:g} tiles and the building's depth; profiles passage_<way>.png):", ""] + pmd
     md += ["", f"Slivers on {preset} + lanes: {len(sl)} patches. Depth into the building (tiles): "
            f"{dict(zip(['<1', '1-2', '2-3', '3-4', '4-6', '6+'], depth_hist))}. Street as drawn minus the real gap "
            f"between buildings (tiles, {len(diff)} measured): "
            f"{dict(zip(['< -2', '-2-0', '0-2', '2-4', '4-6', '6+'], diff_hist)) if diff else '-'}.", "",
-           "| cheap fix (harness only) | building squares on the street | slivers | at line | flush | buildings moved |",
-           "|---|---|---|---|---|---|"]
-    md += [f"| {k} | {v['on street']:,} | {v['slivers']:,} | {v['at line']:.1%} | {v['flush']:.1%} | {v['buildings moved']} |"
+           f"| {preset} + lanes, blocks.py | building squares on the street | slivers | wedges | at line | flush | "
+           "High St at line |", "|---|---|---|---|---|---|---|"]
+    md += [f"| {k} | {v['on street']:,} | {v['on street: slivers']:,} | {v['on street: wedges']:,} | "
+           f"{v['frontage']['at line']:.1%} | {v['frontage']['flush']:.1%} | {v['high street']['at line']:.1%} |"
            for k, v in fx.items()]
     open(os.path.join(out, "lanes.md"), "w", encoding="utf-8").write("\n".join(md) + "\n")
     json.dump({"rows": rows, "driveways": len(drive), "lost access": len(lost_access), "lanes": len(lanes),
                "gap": names(gap, sub.links), "passages": names(passages, sub.links),
                "dropped": names(dropped, sub.links), "checks": {str(sub.links[k].ways[:2]): v for k, v in res["checks"].items()},
-               "slivers": sl, "fixes": fx}, open(os.path.join(out, "lanes.json"), "w"), indent=1, default=str)
+               "slivers": sl, "fixes": {k: {kk: v[kk] for kk in ("on street", "on street: slivers",
+                                                                      "on street: wedges", "frontage", "high street")}
+                                        for k, v in fx.items()}}, open(os.path.join(out, "lanes.json"), "w"), indent=1, default=str)
     print("\n".join(md))
     return 0
 

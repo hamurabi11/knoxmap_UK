@@ -27,9 +27,11 @@ named for the way the slope faces, downhill).
 """
 from __future__ import annotations
 
+import csv
 import json
 import math
 import os
+import re
 import sys
 
 import numpy as np
@@ -39,6 +41,7 @@ from shapely.geometry import Polygon, shape
 from shapely.ops import transform
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# (dormer test copy: Building_types/src for our packages; knoxbuild from the copy, sitecustomize pre5)
 sys.path.insert(0, os.path.dirname(HERE))   # src: our packages
 import ukpaths  # noqa: E402
 sys.path.insert(0, ukpaths.KNOX)
@@ -77,13 +80,37 @@ HOME_M2 = 50              # gross floor per home, about (NDSS 1-bed 2-person + w
 ATTIC_MIN_ACROSS = 2 * ATTIC_EAVES + 5  # a range this wide across its ridge, so the attic
                           # is 5+ wide (vanilla: 4-5) and its inner gable has room to peak
 ATTIC_HEADROOM_M = 2.0    # and its ridge this far above its walls' storeys
+# A house with rooms in its roof (Mapping BACKLOG C2, dormers): the data says so - its
+# Energy Performance Certificates ("Roof room(s), ..." on at least ROOF_ROOM_SHARE of
+# them) or its listing ("2 storeys and attic", "1 storey and dormers") - never its
+# looks or its land use. It gets the game's attic where its top range is wide enough
+# for one (an attic 3 wide, as vanilla's), dormers on its street eave; a narrower one
+# rooflights on its slope instead.
+# (the same 11 across as a block of flats' attic: at 9 the attic was 3 wide and Build's layout found
+# no room for its stair, gave up the planned storeys and built the house a full storey taller -
+# Odiham 2148, Alton 4764 - and the room solver's fallback is that layout)
+ATTIC_HOUSE_MIN_ACROSS = ATTIC_MIN_ACROSS
+ATTIC_WHOLE = 0.9          # and cover this share of the top storeys' roof
+ATTIC_HOUSE_MIN_ALONG = 6  # and this long: a terrace house four or five wide had no room for the
+                           # attic's stair (its layout fell back to one storey, Alton 2075-2080)
+ROOF_ROOM_SHARE = 0.5
+LISTED_ATTIC = re.compile(r"\b(?:\d|one|two|three|four|five)\s+(?:main\s+)?storeys?\s+and\s+(?:an?\s+)?"
+                          r"(?:attics?|dormers?|garrets?)\b|\battic storeys?\b", re.I)
+LISTED_TEXT = ukpaths.assets("listed_building_maker", "cache", "text") or ""
+# The dormer's kind: the listing's own word, else the house's period (era, assign_types):
+# Georgian to Edwardian cottages and modern houses gabled, inter-war houses a box
+# dormer tile-hung in clay, post-war ones in concrete tiles.
+# (round 7, review 2026-11-16: a cottage's or a modern house's dormer is the small hipped
+# one of Church St by default; gabled where the listing says so)
+DORMER_BY_ERA = {"pre1900": "hipped", "1900_1929": "hipped", "1930_1949": "box",
+                 "1950_1966": "box_dark", "1967_1982": "box_dark", "1983_1995": "hipped",
+                 "1996_plus": "hipped"}
 CHURCHES = {"church", "chapel", "cathedral"}
 # OSM building tags a house may carry (front gables: front_gables)
 HOUSES = {"house", "detached", "semidetached_house", "terrace", "bungalow", "residential", "yes"}
 # A church tower's own wall (West tile of a full set, first shaped piece):
 # Odiham's is brick on a flint church; soft red brick is the nearest vanilla.
 TOWER_WALL = ["walls_exterior_house_01_004", "walls_exterior_house_05_032"]
-MAX_PARTS = 8
 SHIFT = 3                 # tiles the LiDAR may be slid to sit on the outline
 GROUND_M = 2.0            # an edge strip of the outline lower than this is not building
 GROUND_TILES = 2          # and comes off the range only this deep or deeper
@@ -399,7 +426,7 @@ def plan_building(dsm, ndsm, mask, church=False, front=None):
             strips.append([x, y + h - n, w, n]); h -= n
         return (x, y, w, h), strips
 
-    for bx, by, bw, bh, _caps in roof_rects(rest.astype(int).tolist()):
+    for bx, by, bw, bh, _caps in roof_rects(rest.astype(int).tolist(), keep_greedy=True):
         for rect0 in split(bx, by, bw, bh):
             rect, strips = trim(*rect0)
             for sx_, sy_, sw_, sh_ in strips:
@@ -598,6 +625,118 @@ def largest_rect(grid: np.ndarray) -> tuple[int, int, int, int] | None:
     return out
 
 
+def load_roof_rooms(area: str) -> dict:
+    """{uprn: (roof rooms?, thatched?)} from the latest EPC per UPRN of the area's council
+    (data/<council>/epc_domestic.csv, as assign_types.py reads it)."""
+    try:
+        with open(os.path.join(area, "area.json"), encoding="utf-8") as f:
+            council = json.load(f).get("council")
+    except OSError:
+        return {}
+    path = os.path.join(os.path.dirname(os.path.normpath(area)), str(council or ""), "epc_domestic.csv")
+    if not council or not os.path.exists(path):
+        return {}
+    latest = {}
+    with open(path, encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            u = (row.get("uprn") or "").strip().split(".")[0]
+            if u and (u not in latest or row["lodgement_date"] > latest[u][0]):
+                d = (row.get("roof_description") or "").lower()
+                latest[u] = (row["lodgement_date"], "roof room" in d, "thatch" in d)
+    return {u: v[1:] for u, v in latest.items()}
+
+
+def listing_says_attic(entry) -> tuple[bool, str | None]:
+    """(rooms in the roof?, dormer kind) from a listing's text, if the cache has it."""
+    if not entry:
+        return False, None
+    try:
+        with open(os.path.join(LISTED_TEXT, f"{str(entry).split('.')[0]}.json"), encoding="utf-8") as f:
+            text = json.load(f).get("description") or ""
+    except (OSError, ValueError):
+        return False, None
+    low = text.lower()
+    kind = ("box_lead" if re.search(r"flat[- ]roofed dormers?", low) else
+            "gabled" if re.search(r"(gabled|pedimented) dormers?", low) else
+            "hipped" if re.search(r"(hipped|tiled|casement) dormers?", low) else None)
+    return bool(LISTED_ATTIC.search(text)) or "dormer" in low, kind
+
+
+def house_roof_rooms(props: dict, roof_rooms: dict) -> tuple[bool, str | None, bool]:
+    """(rooms in the roof?, the dormer kind, thatched?) for a house from its data."""
+    certs = [roof_rooms[u] for u in str(props.get("uprns") or "").split(";") if u in roof_rooms]
+    epc = bool(certs) and sum(r for r, _t in certs) >= ROOF_ROOM_SHARE * len(certs)
+    thatched = any(t for _r, t in certs)
+    listed, kind = listing_says_attic(props.get("list_entry"))
+    if not (epc or listed):
+        return False, None, thatched
+    return True, kind or DORMER_BY_ERA.get(props.get("era") or "", "hipped"), thatched
+
+
+def _attic_rect(parts):
+    """The largest rectangle of the top storeys' roof and what it holds: (x, y, w, h,
+    form, across, ridge, top), or None."""
+    top = max(p[5] for p in parts)
+    tops = [p for p in parts if p[5] == top and p[4] in ("WE", "NS", "flat")]
+    if not tops:
+        return None
+    gx0 = min(p[0] for p in tops)
+    gy0 = min(p[1] for p in tops)
+    grid = np.zeros((max(p[1] + p[3] for p in tops) - gy0, max(p[0] + p[2] for p in tops) - gx0), bool)
+    for p in tops:
+        grid[p[1] - gy0:p[1] - gy0 + p[3], p[0] - gx0:p[0] - gx0 + p[2]] = True
+    got = largest_rect(grid)
+    if not got:
+        return None
+    x, y, w, h = int(got[0] + gx0), int(got[1] + gy0), int(got[2]), int(got[3])
+    inside = [p for p in tops if p[0] < x + w and x < p[0] + p[2] and p[1] < y + h and y < p[1] + p[3]]
+    ns = sum(p[2] * p[3] for p in inside if p[4] == "NS")
+    we = sum(p[2] * p[3] for p in inside if p[4] == "WE")
+    if not ns and not we:
+        return None                 # a flat roof holds no rooms in it
+    form = "NS" if ns > we else "WE" if we > ns else ("WE" if w >= h else "NS")
+    return x, y, w, h, form, (h if form == "WE" else w), max(p[6] for p in inside), top
+
+
+def add_house_attic(parts, eaves_m: float | None, kind: str, thatched: bool,
+                    front: str | None = None) -> tuple[list, bool]:
+    """A house with rooms in its roof (house_roof_rooms): (its attic as add_attics
+    returns one - [x, y, w, h, side, kind] - or [], rooflights wanted?).
+    Where the ridge already gave the roof room a storey of its own (the walls' eaves,
+    LiDAR, a storey lower than the ridge's storeys), that storey becomes the attic;
+    else, with headroom under the ridge, one is added. A range narrower than
+    ATTIC_HOUSE_MIN_ACROSS gets rooflights. Dormers on the street eave, else the
+    camera's (S / E); none on thatch (its eyebrows are not drawn yet)."""
+    if not parts:
+        return [], False
+    got = _attic_rect(parts)
+    if not got:
+        return [], False
+    x, y, w, h, form, across, ridge, top = got
+    if across < ATTIC_HOUSE_MIN_ACROSS or (w if form == "WE" else h) < ATTIC_HOUSE_MIN_ALONG:
+        return [], True
+    # The attic is the whole top range or nothing: the largest rectangle of an L-shaped or
+    # stepped top left its other squares a storey lower, roofed on their own with a step in
+    # the gable (Alton 3919, 4764).
+    tops = sum(p[2] * p[3] for p in parts if p[5] == top and p[4] in ("WE", "NS", "flat"))
+    if w * h < ATTIC_WHOLE * tops:
+        return [], True
+    walls = max(1, int(round(eaves_m / PLAIN_STOREY_M))) if eaves_m else top
+    # Only where the ridge's storeys already hold the roof room (the eaves a storey lower): the
+    # house keeps its height, the top storey becomes the attic. A storey added under the ridge
+    # re-roofed the house taller and steeper (review 2026-11-16: Alton 3201, 3435, 3881, 5236,
+    # Odiham 985, a bungalow made a house with its stacks buried): those keep their roof and
+    # take rooflights.
+    if top > walls:
+        st = top
+    else:
+        return [], True
+    parts.append([x, y, w, h, form, st, ridge])
+    eaves = ("E", "W") if form == "NS" else ("N", "S")
+    side = front if front in eaves else ("E" if form == "NS" else "S")
+    return [[x, y, w, h, "" if thatched else side, kind]], False
+
+
 def add_attics(parts, homes: int, dwelling: str | None, m2_per_tile: float,
                front: str | None = None) -> list:
     """An attic storey where a building's homes do not fit the storeys its
@@ -701,7 +840,7 @@ def main() -> int:
         info = json.load(f)
     b = info["bbox"]
     proj = Projector.build(b["south"], b["west"], b["north"], b["east"],
-                           info["meters_per_tile"], info.get("rotation") or 0.0)
+                           info["meters_per_tile"], info.get("rotation") or 0.0, warp=info.get("warp"))
     with open(os.path.join(map_dir, f"{name}_buildings.geojson"), encoding="utf-8") as f:
         built = {str(ft["properties"].get("osm_id")): ft for ft in json.load(f)["features"]}
     with open(os.path.join(area, "buildings.geojson"), encoding="utf-8") as f:
@@ -711,13 +850,23 @@ def main() -> int:
         regional = json.load(f)
 
     # LiDAR for the whole map, once.
-    corners = [proj.to_latlon(x, y) for x, y in ((0, 0), (proj.width, 0), (0, proj.height),
-                                                (proj.width, proj.height))]
+    corners = [proj.to_latlon(x, y) for x, y in proj.border_px()]   # a warped map's edges bend
     es, ns = zip(*[TO_BNG.transform(lon, lat) for lat, lon in corners])
     lidar = Lidar(area, (int(min(es)) - 5, int(min(ns)) - 5, int(max(es)) + 5, int(max(ns)) + 5))
 
     planned = skipped = halls = 0
     forms = {}
+    # Rooms in the roof from the data (house_roof_rooms): the council's EPCs, the eaves'
+    # LiDAR height (area/roofs.csv), the listings.
+    roof_rooms = load_roof_rooms(area)
+    eaves_of = {}
+    if os.path.exists(os.path.join(area, "roofs.csv")):
+        with open(os.path.join(area, "roofs.csv"), encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                try:
+                    eaves_of[str(r["osm_id"])] = float(r["eaves_m"])
+                except (KeyError, ValueError):
+                    pass
     shifts = {}
     for osm_id, ft in built.items():
         rid = str(ft["properties"].get("parent_osm_id") or osm_id)   # a unit's own building
@@ -771,6 +920,20 @@ def main() -> int:
                                     else q[4]] + list(q[5:]) for q in parts]
         attics = add_attics(parts, int(tags.get("knox_homes") or 0), tags.get("knox_dwelling"),
                             info["meters_per_tile"] ** 2, tags.get("knox_front"))
+        attics = [a + ["box"] for a in attics]        # flats over shops: box dormers, as before
+        entry.pop("rooflights", None)
+        if not attics and house and not entry.get("flat_roof") and not church:
+            rooms_in_roof, kind, thatched = house_roof_rooms(real[rid]["properties"] if rid in real else tags,
+                                                             roof_rooms)
+            if rooms_in_roof:
+                attics, lights = add_house_attic(parts, eaves_of.get(rid), kind, thatched, tags.get("knox_front"))
+                # Rooflights are a modern loft conversion's (an EPC's roof rooms): not on a listed
+                # building, whose rooms in the roof are lit by dormers or gable windows, nor on thatch.
+                listed = bool((real[rid]["properties"] if rid in real else tags).get("list_entry"))
+                if lights and not listed and not thatched:
+                    entry["rooflights"] = True
+                    forms["rooflights"] = forms.get("rooflights", 0) + 1
+                forms["house_attic"] = forms.get("house_attic", 0) + len(attics)
         entry["attic"] = [[x0 + a[0], y0 + a[1]] + a[2:] for a in attics]
         forms["attic"] = forms.get("attic", 0) + len(attics)
         entry["roof"] = [[x0 + p[0], y0 + p[1]] + p[2:6] for p in parts]

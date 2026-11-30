@@ -33,7 +33,7 @@ def main() -> int:
     name = os.path.basename(os.path.normpath(map_dir))
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json")))
     b = info["bbox"]
-    proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], 1.0, info["rotation"])
+    proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], 1.0, info["rotation"], warp=info.get("warp"))
     W, H = proj.width, proj.height
     bx = [int(v) for v in sys.argv[sys.argv.index("--box") + 1].split(",")] if "--box" in sys.argv \
         else [0, 0, W, H]

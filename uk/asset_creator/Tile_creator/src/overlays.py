@@ -1,7 +1,8 @@
 """Edge overlays in our surfaces: the 88 shapes vanilla's kerbs are laid with.
 
-    python overlays.py   -> build/sheets/<group>/street_curbs_uk_01_blend_pavement.png
-                            build/sheets/<group>/street_curbs_uk_01_blend_street.png
+    python overlays.py [--only sheet,...]
+        -> build/sheets/<group>/street_curbs_uk_01_blend_pavement.png
+           build/sheets/<group>/street_curbs_uk_01_blend_street.png ... (OVERLAYS)
 
 Where a kerb crosses a square at an angle, the square is one floor and the
 part beyond the kerb is painted over by an overlay of the ground there
@@ -36,6 +37,13 @@ OVERLAYS = {
     "street_curbs_uk_01_blend_dark_grass": ("street_curbs_01_blend_dark_grass", ("blends_natural_uk_01", 0)),
     "street_curbs_uk_01_blend_medium_grass": ("street_curbs_01_blend_medium_grass", ("blends_natural_uk_01", 16)),
     "street_curbs_uk_01_blend_light_grass": ("street_curbs_01_blend_light_grass", ("blends_natural_uk_01", 32)),
+    # The other UK pavements (pavements.py, 2026-10-29), in the pavement's shapes: beside an
+    # angled kerb kerbs.py lays the overlay of the pavement's own surface (roadside.SURFACES).
+    "street_curbs_uk_01_blend_footway": ("street_curbs_01_blend_gravel", "blends_street_uk_04"),
+    "street_curbs_uk_01_blend_block_red": ("street_curbs_01_blend_gravel", "blends_street_uk_05"),
+    "street_curbs_uk_01_blend_block_buff": ("street_curbs_01_blend_gravel", "blends_street_uk_06"),
+    "street_curbs_uk_01_blend_setts": ("street_curbs_01_blend_gravel", "blends_street_uk_07"),
+    "street_curbs_uk_01_blend_york": ("street_curbs_01_blend_gravel", "blends_street_uk_08"),
 }
 N = 88
 
@@ -51,7 +59,11 @@ def shapes(vanilla_sheet: str) -> list[np.ndarray]:
 
 
 def main() -> None:
+    import sys
+    only = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv else list(OVERLAYS)
     for ours, (vanilla, floor) in OVERLAYS.items():
+        if ours not in only:
+            continue
         floor, slot = floor if isinstance(floor, tuple) else (floor, 0)
         full = F.sheet_tile(sheet_file(floor + ".png"), slot)
         tiles = []

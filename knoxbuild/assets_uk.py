@@ -24,10 +24,15 @@ import os
 import re
 
 OFF_FILE = "uk_assets.off"
-UK = re.compile(r"[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_uk_\d\d[A-Za-z0-9_]*")
+UK = re.compile(r"[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_uk_?\d\d[A-Za-z0-9_]*")      # (blends_natural_01_uk01_5 too)
 # Kits named by key rather than by sheet (regional_uk, housing_kit, listed_building_maker).
-UK_KEYS = ("bay", "door", "door_surround", "drains", "garage", "wall_trim", "upper_wall", "upper_sides",
-           "fascia", "uk_front", "loading", "landmark", "listed")
+UK_KEYS = ("bay", "door", "door_surround", "drains", "gutter", "garage", "wall_trim", "upper_wall", "upper_sides",
+           "fascia", "uk_front", "loading", "landmark", "listed",
+           "bargeboards", "pent", "conservatory",      # (detail batch B)
+           "soil_stack",
+           "lockup",                                   # lock-up bays and doors
+           "flats",                                    # balconies, doors, decks: kinds named by word
+           "eaves_overhang")                           # the overhang's covering, a word
 # A UK style -> the palette's vanilla look-alike, when the palette has no `uk_stand_ins`.
 STAND_INS = {"uk_victorian_terrace": "victorian", "uk_interwar_30s": "cream", "uk_vernacular_timber": "cream"}
 DEFAULT_STAND_IN = "brick"

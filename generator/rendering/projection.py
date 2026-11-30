@@ -8,6 +8,7 @@ import pyproj
 
 from .. import pz_colors as C
 from ..osm import OSMFeature
+from .warp import Warp
 
 
 # --- projection ------------------------------------------------------------
@@ -33,10 +34,13 @@ class Projector:
     # Degrees the map is turned, counter-clockwise, so its main street grid
     # runs along the tile grid. See dominant_road_angle.
     rotation: float = 0.0
+    # KnoxMap UK: the land warped instead (generator/rendering/warp.py; info.json's "warp"):
+    # UTM goes through it before min_x_m / min_y_m, which are then in the warped frame.
+    warp: Warp | None = None
 
     @classmethod
     def build(cls, south: float, west: float, north: float, east: float,
-              meters_per_tile: float, rotation: float = 0.0) -> "Projector":
+              meters_per_tile: float, rotation: float = 0.0, warp: dict | None = None) -> "Projector":
         lon_c = (west + east) / 2
         lat_c = (south + north) / 2
         utm_zone = int((lon_c + 180) / 6) + 1
@@ -46,10 +50,47 @@ class Projector:
         # Project the four corners so we pick up any distortion at the edges.
         corners = [(west, south), (east, south), (east, north), (west, north)]
         xs, ys = zip(*(t.transform(lo, la) for lo, la in corners))
+        if warp:
+            # the map holds the box as warped: its edges, every 10 m, through the warp
+            w = Warp(warp)
+            if w.epsg != epsg or rotation:
+                raise ValueError("a warp is made in the map's own UTM zone, and replaces its turn")
+            if warp.get("cells"):
+                # a map cut from a region's warp (area/cut_maps.py): its rectangle is a block of the
+                # region's cells, [c0, r0, c1, r1] counted from the grid's top-left (rows down), so
+                # maps cut from one warp share their edges exactly
+                ox, oy = warp["grid_origin"]
+                c0, r0, c1, r1 = warp["cells"]
+                cell_m = C.CELL_SIZE * meters_per_tile
+                return cls(south, west, north, east, meters_per_tile,
+                           (c1 - c0) * C.CELL_SIZE, (r1 - r0) * C.CELL_SIZE,
+                           ox + c0 * cell_m, oy - r1 * cell_m, t, 0.0, w)
+            n = max(2, int(max(max(xs) - min(xs), max(ys) - min(ys)) / 10))
+            f = [k / n for k in range(n)]
+            edge = ([(min(xs) + (max(xs) - min(xs)) * k, min(ys)) for k in f] +
+                    [(max(xs), min(ys) + (max(ys) - min(ys)) * k) for k in f] +
+                    [(max(xs) - (max(xs) - min(xs)) * k, max(ys)) for k in f] +
+                    [(min(xs), max(ys) - (max(ys) - min(ys)) * k) for k in f])
+            xs, ys = w.forward([e[0] for e in edge], [e[1] for e in edge])
+            xs, ys = xs.tolist(), ys.tolist()
         raw_w = max(xs) - min(xs)
         raw_h = max(ys) - min(ys)
-        tiles_w = max(C.CELL_SIZE, _ceil_to(raw_w / meters_per_tile, C.CELL_SIZE))
-        tiles_h = max(C.CELL_SIZE, _ceil_to(raw_h / meters_per_tile, C.CELL_SIZE))
+        # A turned map is that rectangle rotated about its centre, so it needs
+        # the room the turned rectangle takes rather than the room it took
+        # upright: a square turned 45 degrees is half again as wide. Sizing the
+        # bitmap from the upright box instead pushed the selection's own corners
+        # past the edge of the bitmap, and silently - a feature drawn outside the
+        # bitmap is simply not drawn - so a town turned onto its street grid lost
+        # its four corners: a little at three degrees, a great deal at forty-five.
+        if rotation:
+            angle = math.radians(rotation)
+            cos_a, sin_a = abs(math.cos(angle)), abs(math.sin(angle))
+            span_w = raw_w * cos_a + raw_h * sin_a
+            span_h = raw_w * sin_a + raw_h * cos_a
+        else:
+            span_w, span_h = raw_w, raw_h
+        tiles_w = max(C.CELL_SIZE, _ceil_to(span_w / meters_per_tile, C.CELL_SIZE))
+        tiles_h = max(C.CELL_SIZE, _ceil_to(span_h / meters_per_tile, C.CELL_SIZE))
         # Re-center: expand bbox in meters to match the rounded-up tile count.
         cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
         half_w_m = (tiles_w * meters_per_tile) / 2
@@ -57,10 +98,12 @@ class Projector:
         return cls(south, west, north, east, meters_per_tile,
                    tiles_w, tiles_h,
                    cx - half_w_m, cy - half_h_m,
-                   t, rotation)
+                   t, rotation, Warp(warp) if warp else None)
 
     def to_px(self, lat: float, lon: float) -> tuple[float, float]:
         x_m, y_m = self._transformer.transform(lon, lat)
+        if self.warp is not None:
+            x_m, y_m = self.warp.forward(x_m, y_m)
         if self.rotation:
             cx = self.min_x_m + self.width * self.meters_per_tile / 2
             cy = self.min_y_m + self.height * self.meters_per_tile / 2
@@ -89,11 +132,47 @@ class Projector:
             dx, dy = x_m - cx, y_m - cy
             x_m = cx + dx * math.cos(a) - dy * math.sin(a)
             y_m = cy + dx * math.sin(a) + dy * math.cos(a)
+        if self.warp is not None:
+            x_m, y_m = self.warp.inverse(x_m, y_m)
         lon, lat = back.transform(x_m, y_m)
         return lat, lon
 
+    def border_px(self) -> list[tuple[float, float]]:
+        """Points round the map's edge whose real places bound the ground it covers: its
+        corners, or with a warp (whose edges bend) the edge every 50 tiles."""
+        W, H = self.width, self.height
+        if self.warp is None:
+            return [(0, 0), (W, 0), (0, H), (W, H)]
+        xs = [W * k / max(1, W // 50) for k in range(W // 50 + 1)]
+        ys = [H * k / max(1, H // 50) for k in range(H // 50 + 1)]
+        return [(x, 0) for x in xs] + [(x, H) for x in xs] + [(0, y) for y in ys] + [(W, y) for y in ys]
+
+    def to_latlon_many(self, px, py):
+        """to_latlon for numpy arrays of pixel coordinates: (lat, lon) arrays."""
+        import numpy as np
+
+        back = getattr(self, "_back", None)
+        if back is None:
+            back = pyproj.Transformer.from_crs(self._transformer.target_crs,
+                                               "EPSG:4326", always_xy=True)
+            object.__setattr__(self, "_back", back)
+        x_m = self.min_x_m + np.asarray(px, dtype=np.float64) * self.meters_per_tile
+        y_m = self.min_y_m + (self.height - np.asarray(py, dtype=np.float64)) * self.meters_per_tile
+        if self.rotation:
+            cx = self.min_x_m + self.width * self.meters_per_tile / 2
+            cy = self.min_y_m + self.height * self.meters_per_tile / 2
+            a = math.radians(-self.rotation)
+            dx, dy = x_m - cx, y_m - cy
+            x_m = cx + dx * math.cos(a) - dy * math.sin(a)
+            y_m = cy + dx * math.sin(a) + dy * math.cos(a)
+        lon, lat = back.transform(x_m, y_m)
+        return np.asarray(lat), np.asarray(lon)
+
     def latlon_bbox(self) -> tuple[float, float, float, float]:
         """(south, west, north, east) covering the whole map, turned or not."""
+        if self.warp is not None:
+            lats, lons = zip(*(self.to_latlon(x, y) for x, y in self.border_px()))
+            return min(lats), min(lons), max(lats), max(lons)
         back = pyproj.Transformer.from_crs(self._transformer.target_crs,
                                            "EPSG:4326", always_xy=True)
         w_m = self.width * self.meters_per_tile

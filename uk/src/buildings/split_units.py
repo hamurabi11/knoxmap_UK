@@ -63,6 +63,7 @@ END_ZONE = 4           # no cut this close to either end
 HOME_GAP = 3           # tiles between property points for separate homes
 SNAP = 2               # tiles an address cut may move to meet a LiDAR roof step
 MIN_HOME = 4           # tiles of frontage a property cut by its addresses needs (rooms and a stair)
+MIN_HOME_M2 = 24       # ...and of floor, in a row found in the LiDAR (smaller holds no stair and kitchen)
 ADDRESS_REACH = 1.0    # tiles outside an outline an address point may still be its
 FRONT_LOOK = 8         # tiles beyond a long side looked at for the street
 OWN_LOOK = 3           # tiles beyond a back part's free sides looked at for a way of its own
@@ -72,6 +73,7 @@ FRONT_MIN = 6          # ...leaving the front at least this deep
 HALL_MAX_M = 5.0       # a slice no higher than this (LiDAR, above ground)...
 HALL_FLAT = 0.7        # ...and mostly flat is hall: it goes to the nearest business
 POI_KEYS = ("shop", "amenity", "office", "craft", "tourism")
+LINE_REACH = 6.0       # tiles beside a LiDAR-found row an address in line with it, in no other building, is still its
 SKIP = {"church", "chapel", "cathedral", "school", "hall", "barn", "garage", "garages"}
 
 
@@ -168,7 +170,7 @@ def address_runs(points: list[tuple[float, bool, bool]], gap: float) -> list[dic
              "big": any(g for _p, _b, g in r)} for r in runs]
 
 
-def assign_slices(runs: list[dict], hall: list[bool], n: int, lidar: list[int]) -> list[tuple[int, int, int]]:
+def assign_slices(runs: list[dict], hall: list[bool], n: int, lidar: list[int], narrowest: int = MIN_HOME) -> list[tuple[int, int, int]]:
     """Each slice along a building to the property it belongs to: the nearest
     one; a slice of hall (a low flat single storey, where nobody lives) to the
     nearest business, one needing a large floor first. Returns segments
@@ -191,13 +193,13 @@ def assign_slices(runs: list[dict], hall: list[bool], n: int, lidar: list[int]) 
             segs.append([i, i + 1, o])
     # Cuts to a roof step nearby, then no property too narrow.
     for a, b in zip(segs, segs[1:]):
-        near = [l for l in lidar if abs(l - b[0]) <= SNAP and a[0] + MIN_HOME <= l <= b[1] - MIN_HOME]
+        near = [l for l in lidar if abs(l - b[0]) <= SNAP and a[0] + narrowest <= l <= b[1] - narrowest]
         if near:
             c = min(near, key=lambda l: abs(l - b[0]))
             a[1] = b[0] = c
     merged = []
     for sg in segs:
-        if merged and (sg[1] - sg[0] < MIN_HOME or merged[-1][1] - merged[-1][0] < MIN_HOME):
+        if merged and (sg[1] - sg[0] < narrowest or merged[-1][1] - merged[-1][0] < narrowest):
             keep = merged[-1] if merged[-1][1] - merged[-1][0] >= sg[1] - sg[0] else sg
             merged[-1] = [merged[-1][0], sg[1], keep[2]]
         else:
@@ -247,6 +249,20 @@ def rejoin_units(features: list[dict], proj) -> list[dict]:
         out.append({"type": "Feature", "properties": props,
                     "geometry": mapping(Polygon([(lon, lat) for lat, lon in ring]))})
     return out
+
+
+def from_game(x, y, fr):
+    """A point in the game's tiles back into the real map's: trees.to_game undone."""
+    t, dx, dy, gx, gy = fr
+    a = -math.radians(t)
+    ux, uy = x - gx, y - gy
+    return gx + ux * math.cos(a) - uy * math.sin(a) - dx, gy + ux * math.sin(a) + uy * math.cos(a) - dy
+
+
+def lidar_found(props: dict) -> bool:
+    """A building blocks.py found in the LiDAR, on no map (it has no outline in the area's file:
+    its real place is its own frame, undone)."""
+    return props.get("source") == "lidar" and not props.get("parent_osm_id") and bool(props.get("lidar_frame"))
 
 
 def street_mask(map_dir: str, name: str):
@@ -352,7 +368,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json")))
     b = info["bbox"]
     proj = RP.Projector.build(b["south"], b["west"], b["north"], b["east"],
-                              info["meters_per_tile"], info.get("rotation") or 0.0)
+                              info["meters_per_tile"], info.get("rotation") or 0.0, warp=info.get("warp"))
     gj_path = os.path.join(map_dir, f"{name}_buildings.geojson")
     gj = json.load(open(gj_path, encoding="utf-8"))
     gj["features"] = rejoin_units(gj["features"], proj)
@@ -370,8 +386,7 @@ def main() -> int:
     shop_pts = [(a.x, a.y) for a in addrs if a.source == "osm"]
     street = street_mask(map_dir, name)
     ways = ways_mask(map_dir, info, proj, street)
-    corners = [proj.to_latlon(x, y) for x, y in ((0, 0), (proj.width, 0), (0, proj.height),
-                                                (proj.width, proj.height))]
+    corners = [proj.to_latlon(x, y) for x, y in proj.border_px()]   # a warped map's edges bend
     es, ns = zip(*[RP.TO_BNG.transform(lon, lat) for lat, lon in corners])
     lidar = RP.Lidar(area, (int(min(es)) - 5, int(min(ns)) - 5, int(max(es)) + 5, int(max(ns)) + 5))
     from scipy.spatial import cKDTree
@@ -380,12 +395,19 @@ def main() -> int:
     # but np.array([]) on an empty list is 1-D and cKDTree rejects it outright.
     addr_tree = cKDTree(np.array([(a.x, a.y) for a in addrs], dtype=float).reshape(-1, 2))
 
+    placed, placed_id = [], []
+    for ft in gj["features"]:
+        if ft["geometry"]["type"] == "Polygon":
+            placed.append(Polygon([proj.to_px(lat, lon) for lon, lat in ft["geometry"]["coordinates"][0]]))
+            placed_id.append(str(ft["properties"].get("osm_id")))
+    placed_tree = shapely.STRtree(placed)
     rows, new_features = [], []
     split_n = looked = 0
     for ft in gj["features"]:
         props = ft["properties"]
         osm_id = str(props.get("osm_id"))
-        if ft["geometry"]["type"] != "Polygon" or osm_id not in real or props.get("parent_osm_id") \
+        by_lidar = lidar_found(props)
+        if ft["geometry"]["type"] != "Polygon" or not (osm_id in real or by_lidar) or props.get("parent_osm_id") \
                 or props.get("building") in SKIP or props.get("amenity") == "place_of_worship":
             new_features.append(ft)
             continue
@@ -397,7 +419,8 @@ def main() -> int:
             new_features.append(ft)
             continue
         looked += 1
-        real_poly = Polygon([proj.to_px(lat, lon) for lon, lat in real[osm_id]["geometry"]["coordinates"][0]])
+        real_poly = (Polygon([from_game(x, y, props["lidar_frame"]) for x, y in poly.exterior.coords]) if by_lidar else
+                     Polygon([proj.to_px(lat, lon) for lon, lat in real[osm_id]["geometry"]["coordinates"][0]]))
         if not poly.is_valid or not real_poly.is_valid:
             new_features.append(ft)
             continue
@@ -442,7 +465,14 @@ def main() -> int:
         for j in near:
             gxp, gyp = to_game(addrs[j].x, addrs[j].y, fr)
             if not reach.contains(Point(gxp, gyp)):
-                continue
+                # a row found in the LiDAR lies a little off its addresses: one in line with it, in
+                # no other building, is its
+                d_ = poly.distance(Point(gxp, gyp))
+                in_line = (x0 <= gxp <= x0 + w) if along_x else (y0 <= gyp <= y0 + h)
+                if not (by_lidar and in_line and d_ <= LINE_REACH and addrs[j].home_type == "House") or any(
+                        placed[q].distance(Point(gxp, gyp)) < d_ for q in placed_tree.query(Point(gxp, gyp).buffer(d_))
+                        if placed[q] is not None and placed_id[q] != osm_id):
+                    continue
             pos = (gxp - x0) if along_x else (gyp - y0)
             d = (gyp - y0) if along_x else (gxp - x0)
             depth = d if side == "lo" else depth_n - d
@@ -481,7 +511,8 @@ def main() -> int:
             new_features.append(ft)
             continue
         if len(props_runs) >= 2:
-            segments = assign_slices(props_runs, hall, n, lidar_at)
+            small = math.ceil(MIN_HOME_M2 / max(1, depth_n)) if by_lidar else 0
+            segments = assign_slices(props_runs, hall, n, lidar_at, max(MIN_HOME, small))
             cuts = [sg[0] for sg in segments[1:]]
             reason = "addresses" if cuts else ""
         elif len(props_runs) == 1 and not props_runs[0]["business"] and not list_pos and not shop_pos:
@@ -502,6 +533,9 @@ def main() -> int:
                 if len(more) > len(cuts):
                     reason = (reason + "+" if reason else "") + ("listings" if len(list_pos) >= len(shop_pos) else "shops")
                     cuts = more
+        if by_lidar and len(props_runs) < 2:
+            new_features.append(ft)            # found in the LiDAR alone: only its addresses say it is a row
+            continue
         # A deep block with properties at the back as well as on the street:
         # the back cut off at a line between them, and split by its own.
         depth_cut = None

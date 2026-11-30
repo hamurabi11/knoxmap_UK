@@ -88,15 +88,16 @@ def passages(map_dir: str, info: dict, proj) -> dict:
             ids[f.osm_id] = VEHICLE if f.tags.get("highway") not in ON_FOOT else FOOT
             if f.osm_id in made and not is_passage(f.tags):
                 only[f.osm_id] = {built[k][2] for k in hits}
+    name = os.path.basename(os.path.normpath(map_dir))
+    arch = lane_archways(map_dir, name, proj)
     if not ids:
-        return {}
+        return arch
     game = osm.load_cache(cache, tuple(info["osm_bbox"])) or []
     if info.get("straight_roads"):
         straighten_roads(game, proj, classify, _is_polygon, map_dir=map_dir)
     bands = [(f.osm_id, shapely.LineString([proj.to_px(la, lo) for la, lo in f.geometry]).buffer(ids[f.osm_id] / 2,
                                                                                                  cap_style=2))
              for f in game if f.kind == "way" and f.osm_id in ids and len(f.geometry) >= 2]
-    name = os.path.basename(os.path.normpath(map_dir))
     with open(os.path.join(map_dir, f"{name}_buildings.geojson"), encoding="utf-8") as fh:
         feats = json.load(fh)["features"]
     out = {}
@@ -117,4 +118,29 @@ def passages(map_dir: str, info: dict, proj) -> dict:
             cells = [[int(x), int(y)] for x, y in zip(xs[inside] - 0.5, ys[inside] - 0.5)]
             if cells:
                 out.setdefault(str(ft["properties"]["osm_id"]), []).extend(cells)
+    for k, cells in arch.items():
+        out.setdefault(k, []).extend(cells)
+    return out
+
+
+def lane_archways(map_dir: str, name: str, proj) -> dict:
+    """blocks.py's archways over service lanes (<map>_lane_passages.json, lane_pass), each
+    building's cells given to the placed piece of it that holds them: {osm_id: cells}."""
+    path = os.path.join(map_dir, f"{name}_lane_passages.json")
+    if not os.path.exists(path):
+        return {}
+    arch = json.load(open(path, encoding="utf-8"))
+    if not arch:
+        return {}
+    with open(os.path.join(map_dir, f"{name}_buildings.geojson"), encoding="utf-8") as fh:
+        feats = json.load(fh)["features"]
+    out: dict = {}
+    for ft in feats:
+        bid = base_id(ft["properties"].get("parent_osm_id") or ft["properties"].get("osm_id"))
+        if bid not in arch or ft["geometry"]["type"] != "Polygon":
+            continue
+        poly = shapely.Polygon([proj.to_px(la, lo) for lo, la in ft["geometry"]["coordinates"][0]])
+        mine = [c for c in arch[bid] if poly.contains(shapely.Point(c[0] + 0.5, c[1] + 0.5))]
+        if mine:
+            out.setdefault(str(ft["properties"]["osm_id"]), []).extend(mine)
     return out

@@ -24,7 +24,8 @@ field_a = 8           # optional; two header values that have always been 8
 field_b = 8
 ```
 
-`origin_x` and `origin_y` must be multiples of 8. The spawn map is an uncompressed 8- or
+`origin_x` and `origin_y` are any whole number of tiles (a world origin of 300-tile cells
+is 4 tiles off the 8-tile chunk grid at an odd cell). The spawn map is an uncompressed 8- or
 24-bit BMP, one pixel to 10 x 10 tiles, from the world's north-west corner.
 
 ## `cell_<x>_<y>.kcell`
@@ -34,6 +35,11 @@ In short: the cell's position and levels, a table of tile names (any order), the
 and building tables, optionally the 1024 zombie bytes, then every square of every level
 (level by level, row by row, x within a row) as run-length records: a run of empty
 squares, or a square with its room value and a list of tile names, bottom first.
+
+Levels run from `min_z` (signed) up, and must stay inside Build 42's -32..31. A cell
+with any level below ground (a basement) is version 2, so a compiler from before
+basements refuses it rather than writing a level the game cannot read; every other cell
+is version 1, byte for byte as before. Room `z` is signed too.
 
 A cell with no zombie bytes gets them from the spawn map (floor of the mean over each
 8 x 8 chunk); with neither, zero.

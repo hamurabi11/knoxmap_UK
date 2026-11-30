@@ -180,6 +180,42 @@ WORK_MAN_MADE = {"storage_tank", "silo", "works", "water_tower", "wastewater_pla
 LIDAR_WORKS_M2 = 60                   # Build makes an annex this small a shed (ANNEX_SHED_M2)
 
 
+OUTLINE_TAGS = USE_KEYS + ("name", "cuisine", "brand", "operator", "food")   # what an outline's use carries
+
+
+def _outline_uses(blds: list, uses: dict, osm_names: set) -> int:
+    """A business OSM tags on its building's outline (The Wheatsheaf, Alton:
+    amenity=pub on the way, no point in it), as a use of that building, as a point
+    would be (knox_source "osm"), and its name among the ones OSM has placed - so
+    its food hygiene record does not land on the building next door (Cassidy's
+    Bar's did, LOG 2026-10-29). An outline cut into units gives it once, to its
+    biggest unit, and not at all where a unit already has a use of its kind from
+    a point. Supermarkets and the other big formats are the next step's (moved
+    into their hall). Returns the uses given."""
+    from buildings import addresses as A
+    groups = {}
+    for j, bd in enumerate(blds):
+        p = bd["ft"]["properties"]
+        if p.get("piece") or "p" in str(p.get("osm_id")):
+            continue
+        tags = {k: p[k] for k in OUTLINE_TAGS if p.get(k)}
+        use = use_of(tags) if any(k in tags for k in USE_KEYS) else None
+        if not use or tags.get("shop") == "supermarket" or tags.get("shop") in A.BIG_FORMAT:
+            continue
+        groups.setdefault(str(p.get("parent_osm_id") or p["osm_id"]), []).append((j, tags, use))
+    n = 0
+    for units in groups.values():
+        kinds = {use_of(t)[0] for j, _, _ in units for t in uses.get(j, []) if use_of(t)}
+        j, tags, use = max(units, key=lambda u: blds[u[0]]["poly"].area)
+        if use[0] in kinds or (tags.get("name") and same_name(tags["name"]) in osm_names):
+            continue                # its point landed in it, or next door: the same business
+        uses.setdefault(j, []).append(dict(tags, knox_source="osm"))
+        if tags.get("name"):
+            osm_names.add(same_name(tags["name"]))
+        n += 1
+    return n
+
+
 def main() -> int:
     map_dir, area = sys.argv[1], sys.argv[2]
     from area import area_conf
@@ -189,7 +225,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     b = info["bbox"]
     proj = B.Projector.build(b["south"], b["west"], b["north"], b["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
     W, H = proj.width, proj.height
 
     # --- the buildings, in the game and where they really are ---------------------------
@@ -244,6 +280,7 @@ def main() -> int:
                 give(j, t, "osm")
                 if j is not None and t.get("name"):
                     osm_names.add(same_name(t["name"]))
+    count["osm outlines"] = _outline_uses(blds, uses, osm_names)
 
     uprn_at = {}
     uprn_path = area_conf.extra(area, "uprn.csv")     # none: uses from OSM (and FSA) alone

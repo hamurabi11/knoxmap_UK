@@ -15,7 +15,12 @@ vehicle bay (CLEAR), which stand on clear spans.
 
 Not on a shop's sales floor either (SALES, user 2026-10-27): a pillar is a one-square
 room, and B42's wall cutaway keeps cutting its four walls in and out as the player
-walks the open floor round it (they flickered in the Alton superstores).
+walks the open floor round it (they flickered in the Alton superstores). A superstore's
+sales floor gets its pillars from superstore_uk._sales_pillars instead (user, 2026-10-29:
+"big supermarkets aren't showing the pillars"): one grid over the whole floor, in its runs'
+lines. The game's own Gigamart pillars are drawn the same way, one-square `empty` rooms
+(cell 25,20: rooms 52-58 round its gigamart, bakery and stock room), so the flicker is the
+game's own cutaway.
 """
 from __future__ import annotations
 
@@ -36,6 +41,15 @@ def register() -> None:
     from . import layout as L
     L.ROOM_STYLE.setdefault(KIND, (C.FLOOR_LINO, "Empty", []))
     C.ROOM_COLORS.setdefault(KIND, "200 200 200")
+
+
+def lay(plan, x, y) -> None:
+    """One pillar on (x, y): a room of one square (the game's own way: its Gigamart pillars,
+    cell 25,20, are one-square `empty` rooms)."""
+    from . import layout as L
+    register()
+    plan.rooms.append(L.Room(x, y, x, y, kind=KIND, fixed=True))
+    plan.grid[y][x] = len(plan.rooms)
 
 
 def add(plan) -> int:
@@ -71,8 +85,7 @@ def add(plan) -> int:
                 ring = [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
                 if not all(c in cells for c in ring) or any(c in taken for c in ring):
                     continue
-                plan.rooms.append(L.Room(x, y, x, y, kind=KIND, fixed=True))
-                g[y][x] = len(plan.rooms)
+                lay(plan, x, y)
                 taken.update(ring)
                 laid += 1
     return laid

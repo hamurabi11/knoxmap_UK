@@ -198,7 +198,7 @@ def projector(map_dir):
     name = os.path.basename(os.path.normpath(map_dir))
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     b = info["bbox"]
-    return name, Projector.build(b["south"], b["west"], b["north"], b["east"], 1.0, info["rotation"])
+    return name, Projector.build(b["south"], b["west"], b["north"], b["east"], 1.0, info["rotation"], warp=info.get("warp"))
 
 
 def members(map_dir, s):

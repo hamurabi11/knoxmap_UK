@@ -44,7 +44,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
     bb = info["bbox"]
     proj = B.Projector.build(bb["south"], bb["west"], bb["north"], bb["east"], info["meters_per_tile"],
-                             info.get("rotation") or 0.0)
+                             info.get("rotation") or 0.0, warp=info.get("warp"))
     judged = varied = 0
     worst = []
     by_kind = {"along x": [0, 0], "along y": [0, 0], "diagonal": [0, 0]}

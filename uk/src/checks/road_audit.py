@@ -38,7 +38,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json")))
     b = info["bbox"]
     proj = Projector.build(b["south"], b["west"], b["north"], b["east"], info["meters_per_tile"],
-                           info.get("rotation") or 0.0)
+                           info.get("rotation") or 0.0, warp=info.get("warp"))
     W, H = proj.width, proj.height
     built = np.zeros((H, W), np.int32)
     for k, (x0, y0, m, _lv, _kd) in enumerate(load_footprints(os.path.join(map_dir, f"{name}_footprints.npz")), 1):

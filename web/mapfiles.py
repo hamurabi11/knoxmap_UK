@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import knoxfiles
@@ -30,13 +29,8 @@ def _load_settings(map_dir: Path) -> Settings:
 
 
 def _save_settings(map_dir: Path, settings: Settings) -> None:
-    try:
-        # Written beside itself and moved into place: half a settings.json is
-        # read as no settings at all, so the next build of that map quietly
-        # used the defaults instead of what the mapper had set.
-        knoxfiles.write(str(_settings_path(map_dir)), settings.to_dict(), indent=2)
-    except OSError:
-        pass          # a map whose settings cannot be saved still builds
+    # Do not start a build with settings that cannot be saved for its next step.
+    knoxfiles.write(str(_settings_path(map_dir)), settings.to_dict(), indent=2)
 
 
 # ---- editing what a map was built from ------------------------------------------
@@ -74,15 +68,8 @@ def _load_edits(map_dir: Path) -> dict:
 
 
 def _save_edits(map_dir: Path, changes: dict) -> None:
-    path = _edits_path(map_dir)
-    try:
-        map_dir.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.part")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(mapedits.clean(changes), f)
-        os.replace(tmp, path)
-    except OSError:
-        pass          # a map whose edits cannot be saved still renders
+    map_dir.mkdir(parents=True, exist_ok=True)
+    knoxfiles.write(str(_edits_path(map_dir)), mapedits.clean(changes))
 
 
 # ---- the drawn map --------------------------------------------------------------
@@ -110,15 +97,8 @@ def _save_sketch(map_dir: Path, drawn: dict | None) -> None:
     leave a half-written drawing where the drawing was."""
     if not isinstance(drawn, dict):
         return
-    path = _sketch_path(map_dir)
-    try:
-        map_dir.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".geojson.part")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(drawn, f)
-        os.replace(tmp, path)
-    except OSError:
-        pass          # a map whose drawing cannot be saved still renders
+    map_dir.mkdir(parents=True, exist_ok=True)
+    knoxfiles.write(str(_sketch_path(map_dir)), drawn)
 
 
 def _design_path(map_dir: Path) -> Path:
@@ -135,15 +115,8 @@ def _load_design(map_dir: Path) -> dict | None:
 
 
 def _save_design(map_dir: Path, design: dict) -> None:
-    path = _design_path(map_dir)
-    try:
-        map_dir.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.part")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(design, f)
-        os.replace(tmp, path)
-    except OSError:
-        pass          # a map whose sheet cannot be saved still renders
+    map_dir.mkdir(parents=True, exist_ok=True)
+    knoxfiles.write(str(_design_path(map_dir)), design)
 
 
 def _map_summary(map_dir: Path) -> dict:
@@ -158,6 +131,8 @@ def _map_summary(map_dir: Path) -> dict:
     stages = mapstate.done(str(map_dir))
     inst = mapstate.installed(str(map_dir))
     compiled_at = (stages.get("compile") or {}).get("at")
+    # The build as stamped, not guessed from a .pzw: a new Generate forgets it.
+    built = (mapstate.read(str(map_dir)).get("stages") or {}).get("build")
     return {
         "mapName": map_dir.name,
         "width": info.get("width_tiles", 0),
@@ -165,6 +140,8 @@ def _map_summary(map_dir: Path) -> dict:
         "cellsX": info.get("cells_x", 0),
         "cellsY": info.get("cells_y", 0),
         "featureCount": info.get("feature_count") or info.get("building_count", 0),
+        "fromStreetInfill": int(info.get("houses_infilled", 0)),
+        "streetInfillReport": dict(info.get("street_infill_report") or {}),
         "rotation": round(info.get("rotation", 0.0), 1),
         "updated": int(map_dir.stat().st_mtime),
         # What it was made from, so the window can run the steps again
@@ -179,6 +156,12 @@ def _map_summary(map_dir: Path) -> dict:
         "madeWith": mapstate.made_with(str(map_dir)),
         "current": knoxlog.version(),
         "stages": {k: v.get("version") for k, v in stages.items()},
+        # Its buildings were built and not drawn over since (a new Generate
+        # forgets the build stamp), so it can be compiled as it stands. The
+        # window only offered Compile straight after a build, so after a
+        # restart a built city had to be built again - hours - to compile it.
+        "buildingsReady": bool(built) and (map_dir / f"{map_dir.name}.pzw").exists(),
+        "builtAt": (built or {}).get("at"),
         "needs": needs,
         "needsLabels": [mapstate.LABELS[s] for s in needs],
         # Where it is installed, and whether that copy came after the last
@@ -207,3 +190,35 @@ def _population(map_dir: Path) -> dict | None:
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def _layout_audit(map_dir: Path) -> dict | None:
+    """What knoxbuild/audit.py found when this map was last built.
+
+    Build writes it beside the map ({name}_layout.json): how many buildings it
+    checked, how many of them need a look, and the total of each thing wrong -
+    a room with no way in, a door onto the stairs, a flat with no front door.
+    None for a map built before the audit existed, or by a build where the
+    checks could not run.
+    """
+    try:
+        with open(map_dir / f"{map_dir.name}_layout.json", encoding="utf-8") as f:
+            found = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _audited(map_dir: Path, population: dict | None) -> dict | None:
+    """The population, with the layout audit beside it.
+
+    Two files rather than one: a recount redraws the zombies without laying a
+    building out again, and would write the audit away with the population if
+    they shared a file. Joined here so no caller has to know that.
+    """
+    if population is None:
+        return None
+    audit = _layout_audit(map_dir)
+    if audit is not None:
+        population["audit"] = audit
+    return population

@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -103,6 +104,20 @@ class RoadHierarchyTests(unittest.TestCase):
         self.assertEqual(renderer._verge_width_m(residential, "road_minor"), 1.5)
         self.assertEqual(renderer._verge_width_m(service, "road_service"), 0.0)
 
+    def test_explicitly_mapped_or_absent_sidewalks_are_not_generated(self):
+        for tags in ({"sidewalk:both": "separate"},
+                     {"sidewalk:left": "no", "sidewalk:right": "separate"},
+                     {"sidewalk": "no"}):
+            feat = SimpleNamespace(tags={"highway": "residential", **tags})
+            self.assertEqual(renderer._sidewalk_width_m(feat, "road_minor"), 0)
+        feat = SimpleNamespace(tags={"highway": "residential", "sidewalk:left": "separate"})
+        self.assertGreater(renderer._sidewalk_width_m(feat, "road_minor"), 0)
+
+    def test_map_distinguishes_paved_sidewalks_from_dirt_trails(self):
+        from knoxbuild.worldmap import HIGHWAY_VALUE
+        self.assertEqual(HIGHWAY_VALUE["dirt_path"], "trail")
+        self.assertNotEqual(HIGHWAY_VALUE["paved_path"], "trail")
+
     def test_road_hierarchy_raster_covers_the_right_of_way(self):
         feat = osm.OSMFeature(1, "way", {"highway": "residential"},
                               [(20, 8), (20, 56)])
@@ -183,6 +198,31 @@ class RoadHierarchyTests(unittest.TestCase):
         motorway_stalls = sum(zone.kind == "ParkingStall" for zone in motorway_zones)
         self.assertGreater(local_stalls, motorway_stalls)
 
+    def test_kerbside_bays_do_not_place_wheel_stops_on_roads(self):
+        """Kerbside parking zones stay invisible; no concrete wheel-stop curbs
+        are painted onto roads or paths."""
+        with TemporaryDirectory() as directory:
+            ground_path = f"{directory}/map.bmp"
+            veg_path = f"{directory}/map_veg.bmp"
+            pixels = Image.new("RGB", (80, 60), renderer.C.DARK_GRASS)
+            for y in range(16, 31):
+                for x in range(80):
+                    pixels.putpixel((x, y), renderer.C.MEDIUM_ASPHALT)
+            pixels.save(ground_path)
+            Image.new("RGB", (80, 60), renderer.C.VEG_NOTHING).save(veg_path)
+            classes = np.zeros((60, 80), dtype=np.uint8)
+            classes[16:31, :] = osm.ROAD_HIERARCHY_CODES["residential"]
+            with mock.patch("knoxbuild.yards._rule_ready", return_value=True):
+                zones = building._detect_zones(
+                    ground_path, [], settings=SimpleNamespace(parking_density=1.0),
+                    road_hierarchy=classes, veg_path=veg_path)
+            veg = np.asarray(Image.open(veg_path).convert("RGB"))
+            painted = {tuple(colour) for colour in veg.reshape(-1, 3)}
+
+        self.assertTrue(any(zone.kind == "ParkingStall" for zone in zones), "no bays")
+        stops = painted & (set(renderer.C.PARKING_BLOCK_X) | set(renderer.C.PARKING_BLOCK_Y))
+        self.assertFalse(stops, "wheel stops should not be laid on roads or paths")
+
     def test_commercial_frontage_prefers_higher_order_road_at_equal_distance(self):
         with TemporaryDirectory() as directory:
             ground = Image.new("RGB", (40, 40), renderer.C.DARK_GRASS)
@@ -213,6 +253,23 @@ class RoadHierarchyTests(unittest.TestCase):
             return counts.get("lamp", 0)
 
         self.assertGreater(lamp_count("residential"), lamp_count("motorway"))
+
+    def test_highway_traffic_jam_clusters_spawn_on_major_roads_outside_town(self):
+        with TemporaryDirectory() as directory:
+            path = f"{directory}/ground.bmp"
+            pixels = Image.new("RGB", (400, 80), renderer.C.DARK_GRASS)
+            for y in range(20, 32):
+                for x in range(400):
+                    pixels.putpixel((x, y), renderer.C.MEDIUM_ASPHALT)
+            pixels.save(path)
+            primary = np.zeros((80, 400), dtype=np.uint8)
+            primary[20:32, :] = osm.ROAD_HIERARCHY_CODES["primary"]
+            zones = building._detect_zones(
+                path, [], settings=SimpleNamespace(parking_density=1.0),
+                road_hierarchy=primary)
+        stalls = [z for z in zones if z.kind == "ParkingStall"]
+        interior = [z for z in stalls if 22 <= z.tile_y <= 28]
+        self.assertGreaterEqual(len(interior), 2)
 
 
 if __name__ == "__main__":

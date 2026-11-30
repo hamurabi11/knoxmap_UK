@@ -12,7 +12,8 @@ half facing the camera, plus caps at the gable ends.
       gap tile. A cap shares its square with the slope tile, under it.
   Peak30WE / Peak30NS (30 degrees): slopes on both sides of a middle row (column) of peak
       tiles; caps the same way.
-  Peak30Quad: rings of slope and corner tiles round a centre tile (a rectangle is cut from the square of its longer side).
+  Peak30Quad: rings of slope and corner tiles round a centre tile, or round a ridge along
+      the longer side of a rectangle (not WorldEd's cut from the square of that side).
   SlopeS / SlopeE (lean-to, falling south / east; KnoxMap UK): `k` rows (columns) from the
       high north (west) edge: SlopeSk..S1 (Ek..E1) on the roof's own level, nothing past
       them. SlopeN / SlopeW, falling away from the camera, draw nothing (as the far half of
@@ -87,15 +88,37 @@ def roof_squares(entry, attrs: dict, o: dict) -> dict[tuple[int, int], list[str]
                 if depth == "Three":
                     for x in range(x0 + k, x0 + w - k):
                         cap(x, y, "CapGapS3")
-    elif kind in ("SlopeS", "SlopeE") and depth in ("One", "Two", "Three"):
+    elif kind in ("SlopeS", "SlopeE", "SlopeN", "SlopeW") and depth in ("One", "Two", "Three"):
         k = _DEPTHS[depth][0]
         for i in range(k):
             if kind == "SlopeS":
                 for x in range(x0, x0 + w):
                     slope(x, y0 + i, f"SlopeS{k - i}")
-            else:
+            elif kind == "SlopeE":
                 for y in range(y0, y0 + h):
                     slope(x0 + i, y, f"SlopeE{k - i}")
+        # A lean-to's ends (KnoxMap UK 2026-11-16): the triangle of wall under its
+        # slope, as a peaked roof's cap on that side of its ridge - Rise tiles under
+        # a slope falling south, Fall tiles under one falling east, and the other
+        # way round for SlopeN / SlopeW, whose slope draws nothing but whose ends
+        # show. Left open, a lean-to wing showed its attic floor's planks through
+        # the end (Alton 4075: a front wing against the house's main block).
+        # SlopeN / SlopeW only at the end facing the camera: with no slope drawn
+        # over it, their far end's triangle stood up behind the near one.
+        ends = {"SlopeS": "WE", "SlopeN": "E", "SlopeE": "NS", "SlopeW": "S"}[kind]
+        for i in range(k):
+            if kind in ("SlopeS", "SlopeN"):
+                y = y0 + i if kind == "SlopeS" else y0 + h - 1 - i
+                enum = f"CapRiseE{k - i}" if kind == "SlopeS" else f"CapFallE{k - i}"
+                for side, x in (("W", x0), ("E", x0 + w)):
+                    if capped[side] and side in ends:
+                        cap(x, y, enum)
+            else:
+                x = x0 + i if kind == "SlopeE" else x0 + w - 1 - i
+                enum = f"CapFallS{k - i}" if kind == "SlopeE" else f"CapRiseS{k - i}"
+                for side, y in (("N", y0), ("S", y0 + h)):
+                    if capped[side] and side in ends:
+                        cap(x, y, enum)
     elif kind == "Peak30WE":
         # WorldEd limits the cross-section to eleven squares, anchored at the north edge.
         h = min(h, 11)
@@ -126,17 +149,24 @@ def roof_squares(entry, attrs: dict, o: dict) -> dict[tuple[int, int], list[str]
                     cap(x0 + i - 1, y, f"CapSlope30RiseS{i}")
                     cap(x0 + w - i, y, f"CapSlope30FallS{i}")
                 cap(x0 + k, y, f"CapPeak30S{k + 1}")
-    elif kind == "Peak30Quad" and max(w, h) % 2 == 1:
-        # A rectangle is cut from the square of its longer side, anchored at the north-west.
-        side = max(w, h)
-        k = (side - 1) // 2
+    elif kind == "Peak30Quad" and min(w, h) % 2 == 1:
+        # A hip over the whole rectangle (KnoxMap UK 2026-11-16): rings of slope round a
+        # ridge along its longer side, the apex tile at each end of the ridge and the
+        # ridge tile between. WorldEd cuts a rectangle from the square of its longer
+        # side, anchored at the north-west, which keeps only the north or west part of
+        # that square's pyramid: a 7 x 21 thatched hip (Odiham 1248) or a 5 x 13 tile
+        # one (Alton 2085-2088) lost its whole camera-side slope and showed its attic.
+        k = (min(w, h) - 1) // 2
         for dy in range(h):
             for dx in range(w):
-                r = min(dx, dy, side - 1 - dx, side - 1 - dy) + 1
+                r = min(dx, dy, w - 1 - dx, h - 1 - dy) + 1
                 if r == k + 1:
-                    enum = f"Peak30Quad{k + 1}"
+                    if w == h or (w < h and dy in (k, h - 1 - k)) or (w > h and dx in (k, w - 1 - k)):
+                        enum = f"Peak30Quad{k + 1}"
+                    else:
+                        enum = f"Peak30WE{k + 1}" if w < h else f"Peak30NS{k + 1}"
                 else:
-                    top, bottom, left, right = dy == r - 1, dy == side - r, dx == r - 1, dx == side - r
+                    top, bottom, left, right = dy == r - 1, dy == h - r, dx == r - 1, dx == w - r
                     if top and left:
                         enum = f"OuterSlope30NW{r}"
                     elif top and right:
@@ -184,6 +214,45 @@ def band_squares(entry, attrs: dict, o: dict) -> dict[tuple[int, int], list[str]
     return {(x, y): [tile] for y in range(y0, y0 + h) for x in range(x0 + 3, x0 + w - 3)}
 
 
+def _apply_inner_valleys(entry, attrs: dict, pitched_objs: list[dict],
+                         pitched: dict[tuple[int, int], list[str]]) -> None:
+    """Where perpendicular Peak30WE and Peak30NS wings meet at an inside corner,
+    replace the outer seam slope tile with an InnerSlope30 valley tile when the
+    tileset provides one."""
+    wes = [o for o in pitched_objs if o.get("RoofType") == "Peak30WE"]
+    nss = [o for o in pitched_objs if o.get("RoofType") == "Peak30NS"]
+    if not wes or not nss:
+        return
+    for we in wes:
+        wx0, wy0 = int(we["x"]), int(we["y"])
+        ww, wh = int(we["width"]), min(int(we["height"]), 11)
+        slopes = entry(we.get("SlopeTiles", attrs.get("RoofSlope", 0)))
+        if not slopes:
+            continue
+        for ns in nss:
+            nx0, ny0 = int(ns["x"]), int(ns["y"])
+            nw, nh = min(int(ns["width"]), 11), int(ns["height"])
+            # Check if the NS wing abuts the South or North edge of the WE wing.
+            if ny0 == wy0 + wh and nx0 < wx0 + ww and nx0 + nw > wx0:
+                if nx0 > wx0:
+                    t = slopes.get("InnerSlope30SE1", "")
+                    if t:
+                        pitched[(nx0 - 1, wy0 + wh - 1)] = [t]
+                if nx0 + nw < wx0 + ww:
+                    t = slopes.get("InnerSlope30SW1", "")
+                    if t:
+                        pitched[(nx0 + nw, wy0 + wh - 1)] = [t]
+            elif ny0 + nh == wy0 and nx0 < wx0 + ww and nx0 + nw > wx0:
+                if nx0 > wx0:
+                    t = slopes.get("InnerSlope30NE1", "")
+                    if t:
+                        pitched[(nx0 - 1, wy0)] = [t]
+                if nx0 + nw < wx0 + ww:
+                    t = slopes.get("InnerSlope30NW1", "")
+                    if t:
+                        pitched[(nx0 + nw, wy0)] = [t]
+
+
 def upper_layers(entry, attrs: dict, width: int, height: int, room_defs: list[dict],
                  floors: list, z: int) -> tuple[dict, dict]:
     """What goes on level z because of the storey below it and the roofs: ceilings over the
@@ -191,6 +260,7 @@ def upper_layers(entry, attrs: dict, width: int, height: int, room_defs: list[di
     replace the ceiling), and the pitched roofs listed on level z. `floors` have .rooms and
     .objects."""
     out: dict[tuple[int, int], list[str]] = {}
+    ceilings: set = set()
     if z >= 1:
         below = floors[z - 1]
         here = floors[z].rooms if z < len(floors) else None
@@ -201,6 +271,7 @@ def upper_layers(entry, attrs: dict, width: int, height: int, room_defs: list[di
                     ceiling = entry(room_defs[r - 1].get("Ceiling", 0)).get("Ceiling", "")
                     if ceiling:
                         out[(x, y)] = [ceiling]
+                        ceilings.add((x, y))
         for o in below.objects:
             if o.get("type") == "roof" and o.get("RoofType") == "FlatTop":
                 out.update(flat_squares(entry, attrs, o))
@@ -212,11 +283,46 @@ def upper_layers(entry, attrs: dict, width: int, height: int, room_defs: list[di
                 out.pop((int(o["x"]), int(o["y"])), None)
     pitched: dict[tuple[int, int], list[str]] = {}
     if z < len(floors):
+        # Under a pitched roof the ceiling below is laid in the roof's own tile
+        # (KnoxMap UK 2026-11-16): where nothing in front hides it - the far half of
+        # a range beside a taller one, past a lower roof's ridge - it shows as roof,
+        # not as the attic floor's planks. (The kits' low slopes facing away,
+        # ShallowSlopeN1 / W1, were tried: row by row they drew a saw edge.)
         for o in floors[z].objects:
-            if o.get("type") == "roof" and o.get("RoofType") != "FlatTop":
-                for pos, tiles in roof_squares(entry, attrs, o).items():
-                    pitched[pos] = pitched.get(pos, []) + tiles
+            kind = str(o.get("RoofType"))
+            if o.get("type") == "roof" and kind not in ("FlatTop", "None") and not kind.startswith("Dormer"):
+                tops = entry(o.get("TopTiles", attrs.get("RoofTop", 0)))
+                tile = tops.get("West1") or next(iter(tops.values()), "")
+                if not tile:
+                    continue
+                x0, y0, w, h = int(o["x"]), int(o["y"]), int(o["width"]), int(o["height"])
+                for y in range(y0, y0 + h):
+                    for x in range(x0, x0 + w):
+                        if (x, y) in ceilings:
+                            out[(x, y)] = [tile]
+        pitched_objs = [o for o in floors[z].objects
+                        if o.get("type") == "roof" and o.get("RoofType") != "FlatTop"]
+        for o in pitched_objs:
+            for pos, tiles in roof_squares(entry, attrs, o).items():
+                pitched[pos] = pitched.get(pos, []) + tiles
+        if len(pitched_objs) >= 2:
+            _apply_inner_valleys(entry, attrs, pitched_objs, pitched)
+        # Every cap under every slope on its square, as BuildingEd lays them (its roof cap
+        # sections come before its roof sections), not roof by roof: where two roofs
+        # overlap, the second one's cap was drawn over the first one's slope.
+        caps = cap_names(entry, attrs, floors[z].objects)
+        for pos, tiles in pitched.items():
+            pitched[pos] = [t for t in tiles if t in caps] + [t for t in tiles if t not in caps]
     return out, pitched
+
+
+def cap_names(entry, attrs: dict, objects) -> set[str]:
+    """The gable cap tiles the pitched roofs among `objects` can lay."""
+    names: set[str] = set()
+    for o in objects:
+        if o.get("type") == "roof" and o.get("RoofType") != "FlatTop":
+            names.update(t for t in entry(o.get("CapTiles", attrs.get("RoofCap", 0))).values() if t)
+    return names
 
 
 def upper_level(entry, attrs: dict, width: int, height: int, room_defs: list[dict],

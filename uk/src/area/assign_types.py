@@ -249,6 +249,29 @@ def listings_read(blds) -> dict:
     return out
 
 
+def nhle_near(area: str, blds, radius_m: float) -> None:
+    """b["nhle_150m"]: the NHLE list entries (<area>/nhle_points.geojson, British
+    National Grid Easting / Northing) within radius_m of each building's centre -
+    the old core by data, not by landuse (subtypes: town_cottage)."""
+    path = os.path.join(area, "nhle_points.geojson")
+    pts = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for ft in json.load(f)["features"]:
+                p = ft["properties"]
+                if p.get("Easting") is not None and p.get("Northing") is not None:
+                    pts.append((float(p["Easting"]), float(p["Northing"])))
+    cells = defaultdict(list)
+    for e, n in pts:
+        cells[(int(e // radius_m), int(n // radius_m))].append((e, n))
+    for b in blds:
+        x, y = b["xy"]
+        cx, cy = int(x // radius_m), int(y // radius_m)
+        b["nhle_150m"] = sum(1 for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                             for e, n in cells.get((cx + dx, cy + dy), ())
+                             if math.hypot(e - x, n - y) <= radius_m)
+
+
 def main() -> int:
     import area_conf
     area = sys.argv[1]
@@ -319,6 +342,15 @@ def main() -> int:
         with open(rp, encoding="utf-8") as f:
             roofs = {r["osm_id"]: r for r in csv.DictReader(f)}
     readings = listings_read(blds)
+    nhle_near(area, blds, ST.COTTAGE_NHLE_M)
+    list_max = Counter()     # a listing's biggest outline (subtypes.listed_subtype: town_cottage)
+    for b in blds:
+        e = str(b.get("list_entry") or "").split(".")[0]
+        if e:
+            list_max[e] = max(list_max[e], b["area_m2"])
+    for b in blds:
+        e = str(b.get("list_entry") or "").split(".")[0]
+        b["list_max_m2"] = list_max[e] if e else None
     for b in blds:
         ys = sorted(dev_years[b["dev"]])
         b["subtype"], b["subtype_why"] = ST.subtype_of(
@@ -330,7 +362,8 @@ def main() -> int:
     cols = ["osm_id", "form", "type", "subtype", "subtype_why", "look", "era", "era_source", "epc_count", "epc_era",
             "epc_form", "epc_type", "epc_walls", "epc_roof", "epc_floor_m2", "epc_rooms", "plot_m2",
             "listed_grade", "list_name", "street", "dev", "dev_size", "area_m2",
-            "uprn_count"]
+            "uprn_count",
+            "epc_year", "epc_social"]   # (flatstyles package) export_regional.flats_period_style's year and landlord
     with open(os.path.join(area, "types.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()

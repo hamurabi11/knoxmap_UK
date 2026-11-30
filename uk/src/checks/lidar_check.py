@@ -33,7 +33,7 @@ def main() -> int:
     info = json.load(open(os.path.join(map_dir, f"{name}_info.json")))
     b = info["bbox"]
     proj = RP.Projector.build(b["south"], b["west"], b["north"], b["east"],
-                              info["meters_per_tile"], info.get("rotation") or 0.0)
+                              info["meters_per_tile"], info.get("rotation") or 0.0, warp=info.get("warp"))
     built = {str(f["properties"].get("osm_id")): f for f in
              json.load(open(os.path.join(map_dir, f"{name}_buildings.geojson"), encoding="utf-8"))["features"]}
     real = {str(f["properties"]["osm_id"]): f for f in

@@ -278,7 +278,7 @@ def cmd_check(a) -> int:
     return 1 if errors else 0
 
 
-def place_structure(d, map_dir, key) -> int:
+def place_structure(d, map_dir, key, fences: bool = True) -> int:
     """A structure (a ruin: no rooms, no roof) into <map>_structures.json: each
     piece's tiles at its map squares and storeys.
 
@@ -288,7 +288,7 @@ def place_structure(d, map_dir, key) -> int:
     other landmark's. Fence lines inside `clear_fences` [x0, y0, x1, y1] are taken
     out of <map>_fences.geojson: from the file as Generate wrote it (kept as
     .orig.geojson; a fresh Generate, which has no `cleared` record, refreshes it),
-    every landmark's clearing applied together."""
+    every landmark's clearing applied together. `fences` False: the fences left to the caller."""
     import shutil
     from collections import Counter
     name = os.path.basename(os.path.normpath(map_dir))
@@ -321,13 +321,13 @@ def place_structure(d, map_dir, key) -> int:
     data.pop("landmark_added", None)
     json.dump(data, open(path, "w", encoding="utf-8"))
     fpath = os.path.join(map_dir, f"{name}_fences.geojson")
-    if (d.get("clear_fences") or os.path.exists(fpath.replace(".geojson", ".orig.geojson"))) and os.path.exists(fpath):
+    if fences and (d.get("clear_fences") or os.path.exists(fpath.replace(".geojson", ".orig.geojson"))) and os.path.exists(fpath):
         sys.path.insert(0, KNOXMAP)
         from knoxbuild.build import Projector
         info = json.load(open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8"))
         b = info["bbox"]
         proj = Projector.build(b["south"], b["west"], b["north"], b["east"], info.get("meters_per_tile", 1.0),
-                               info.get("rotation", 0.0))
+                               info.get("rotation", 0.0), warp=info.get("warp"))
         orig = fpath.replace(".geojson", ".orig.geojson")
         current = json.load(open(fpath, encoding="utf-8"))
         cleared = dict(current.get("cleared") or {})

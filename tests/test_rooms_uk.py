@@ -173,6 +173,21 @@ class IntoBuild(unittest.TestCase):
         self.assertTrue(all(s.furniture for s in b.storeys))
         self.assertIn("<room", render_tbx(b, "test", None))
 
+    def test_a_home_is_one_wood(self):
+        from knoxbuild import interiors as I
+        woods = {}
+        for wood, pieces in I.TONES.items():
+            for role in pieces.values():
+                woods.setdefault(role, set()).add(wood)
+        # the pieces one_wood may swap (an oak dining table is not one: upstream's TONE_KIND)
+        only = {r: next(iter(w)) for r, w in woods.items() if len(w) == 1 and r in I.TONE_KIND}
+        house, prog = HOUSES["iw_semi"]
+        lay = R.solve(house, prog)
+        homes = [{only[f[0]] for s in R.to_building(lay, seed=seed).storeys for f in s.furniture if f[0] in only}
+                 for seed in range(20)]
+        self.assertTrue(all(len(h) <= 1 for h in homes), homes)
+        self.assertGreater(len(set().union(*homes)), 1)     # not the same wood in every home
+
     def test_on_by_default_and_a_map_may_switch_it_off(self):
         import os
         import tempfile
@@ -283,6 +298,23 @@ class Businesses(unittest.TestCase):
         counter = [(x, y) for role, x, y, o in plan.furniture if role == "counter_4"]
         self.assertTrue(all(y == 4 for _, y in counter))        # one aisle in from the cellar wall
         self.assertTrue(all((x, y) not in {(3, 8), (3, 7)} for _, x, y, _ in plan.furniture))   # the doorway
+        self.assertGreaterEqual(got["chair"], 5)                # stools at the counter and the tables
+
+    def test_a_shallow_bar_still_gets_a_counter_and_stools(self):
+        # a 3 x 3 snug, the cellar behind it to the north: too shallow for a back bar
+        import collections
+        from knoxbuild import layout as L, pub_uk
+        w, h = 3, 5
+        grid = [[2] * w for _ in range(2)] + [[1] * w for _ in range(3)]
+        plan = L.Plan(width=w, height=h, rooms=[L.Room(0, 2, 2, 4, kind="bar"), L.Room(0, 0, 2, 1, kind="barstorage")],
+                      grid=grid, drawn=True)
+        self.assertEqual(pub_uk.fit_bars(plan, "S"), 1)
+        got = collections.Counter(role for role, x, y, o in plan.furniture)
+        self.assertEqual(got["counter_4"], 2)
+        self.assertEqual(got["shop_fridge"] + got["shelf"], 0)  # no room for a back bar
+        counter = [(x, y) for role, x, y, o in plan.furniture if role == "counter_4"]
+        self.assertTrue(all(y == 3 for _, y in counter))        # the staff's aisle on the cellar wall
+        self.assertEqual(got["chair"], 1)                       # a stool at it
 
     def test_no_homes_store_rooms_upstairs_and_one_street_door(self):
         lay = self.lays["shop_stores_over"]
@@ -305,6 +337,9 @@ class Businesses(unittest.TestCase):
         self.assertEqual(R.shop_programme(2, 1, "food"), "shop_house@food")
         self.assertEqual(R.shop_programme(3, 3, "pub"), "shop_flats2@pub")
         self.assertIsNone(R.shop_programme(6, 0, "retail"))
+        self.assertEqual(R.shop_programme(1, 2, "pub"), "shop_only@pub")     # one storey: no room for its homes
+        self.assertEqual(R.dwelling_of({"dwelling": "flats"}, [("bar", "barstorage")]), "shop_flats")
+        self.assertEqual(R.dwelling_of({"dwelling": "flats"}, []), "flats")
         self.assertEqual(R.use_class(("bar", "barstorage")), "pub")
         self.assertEqual(R.use_class(("butcher", "storage")), "retail")
         self.assertEqual(R.shop_use_of([("restaurantdining", "restaurantkitchen"), ("bar", "barstorage")]),
@@ -313,6 +348,19 @@ class Businesses(unittest.TestCase):
         self.assertTrue(R.is_programme("shop_only@bank") and R.is_programme("shop_flats@food"))
         self.assertFalse(R.is_programme("shop_only@nothing"))
         self.assertNotEqual(R.programme_hash("shop_only@bank"), R.programme_hash("shop_only@retail"))
+
+
+class Islands(unittest.TestCase):
+    def test_a_square_on_its_own_is_left_out(self):
+        # the Red Lion, Odiham: a corner square the squaring left cut off
+        mask = [[True] * 6 for _ in range(3)] + [[False, False, True, True, True, True],
+                                                 [True, False, True, True, True, True]]
+        got = R._without_islands(mask)
+        self.assertFalse(got[4][0])
+        self.assertEqual(sum(map(sum, got)), sum(map(sum, mask)) - 1)
+        self.assertTrue(R._one_piece(got))
+        two = [[True, True, False, True, True, True]] * 3         # two real pieces stay
+        self.assertEqual(R._without_islands(two), two)
 
 
 @unittest.skipUnless(HAVE_ORTOOLS, "OR-Tools not installed")

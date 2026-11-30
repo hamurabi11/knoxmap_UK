@@ -36,7 +36,7 @@ sys.path.insert(0, ukpaths.KNOX)
 from generator import pz_colors as C  # noqa: E402
 
 CELL = 300
-DIAG = "boundaries_diag_uk_01_"
+DIAG = ("boundaries_diag_uk_01_", "countryside_hedges_uk_02_", "countryside_fences_uk_02_")   # garden walls', field hedges' angled sheets (24 slots a block)
 SLOTS, INVISIBLE = 24, 16
 
 
@@ -64,7 +64,7 @@ def pieces(map_dir: str, name: str) -> dict:
 def sides_of(tile: str) -> set:
     """Which edges a boundary tile blocks: W, N or both (posts and pictures: none)."""
     if tile.startswith(DIAG):
-        slot = int(tile[len(DIAG):]) % SLOTS
+        slot = int(tile.rsplit("_", 1)[1]) % SLOTS
         return {INVISIBLE: {"W"}, INVISIBLE + 1: {"N"}, INVISIBLE + 2: {"W", "N"}}.get(slot, set())
     # Straight pieces: the style tables' order (west, north, corner) is not
     # in the name; read it from the fence styles.
@@ -74,12 +74,14 @@ def sides_of(tile: str) -> set:
 def main() -> int:
     map_dir = sys.argv[1]
     name = os.path.basename(os.path.normpath(map_dir))
-    from knoxbuild.fences import STYLES, _tile
+    from knoxbuild.fences_uk import STYLES, _tile
     global STRAIGHT
     STRAIGHT = {}
     for st in STYLES.values():
-        for key, sides in (("west1", {"W"}), ("west2", {"W"}), ("north1", {"N"}), ("north2", {"N"}), ("nw", {"W", "N"})):
-            STRAIGHT[_tile(st[key])] = sides
+        for key, sides in (("west1", {"W"}), ("west2", {"W"}), ("north1", {"N"}), ("north2", {"N"}), ("nw", {"W", "N"}),
+                           ("west_end", {"W"}), ("west_start", {"W"}), ("north_end", {"N"}), ("north_start", {"N"})):
+            if key in st:                                # (a field hedge's rounded ends too)
+                STRAIGHT[_tile(st[key])] = sides
     g = np.asarray(Image.open(os.path.join(map_dir, f"{name}.bmp")).convert("RGB"))
     H, W = g.shape[:2]
 
@@ -119,14 +121,14 @@ def main() -> int:
     blocking = {p for (p, _sd, _t) in edges}
     holes, ex_h = 0, []
     for (x, y), tiles in pcs.items():
-        if not any(t.startswith(DIAG) and int(t[len(DIAG):]) % SLOTS < 14 for t in tiles):
+        if not any(t.startswith(DIAG) and int(t.rsplit("_", 1)[1]) % SLOTS < 14 for t in tiles):
             continue
         near = any((x + dx, y + dy) in blocking for dx in (-1, 0, 1) for dy in (-1, 0, 1))
         if not near:
             holes += 1
             ex_h.append((x, y))
     pics = {p for p, tiles in pcs.items()
-            if any(t.startswith(DIAG) and int(t[len(DIAG):]) % SLOTS < 14 for t in tiles)}
+            if any(t.startswith(DIAG) and int(t.rsplit("_", 1)[1]) % SLOTS < 14 for t in tiles)}
     dashed = sorted(p for p in pics
                     if not any((p[0] + dx, p[1] + dy) in pics for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy)
                     and any((p[0] + dx, p[1] + dy) in pics for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)
@@ -147,14 +149,14 @@ def along_street(pcs: dict, wkb_path: str) -> dict:
     """{kind: (pieces, {band: count})} for the pieces running along the
     street: angled pictures (the middle of their cut) and straight sides."""
     import shapely
-    from knoxbuild.fences import DIAG_CUTS
+    from knoxbuild.fences_uk import DIAG_CUTS
     street = shapely.from_wkb(open(wkb_path, "rb").read())
     edge = street.boundary
     pts, kinds, dirs = [], [], []
     for (x, y), tiles in pcs.items():
         for t in tiles:
             if t.startswith(DIAG):
-                slot = int(t[len(DIAG):]) % SLOTS
+                slot = int(t.rsplit("_", 1)[1]) % SLOTS
                 if slot < 14:
                     a, b = DIAG_CUTS[slot]
                     pts.append((x + (a[0] + b[0]) / 2, y + (a[1] + b[1]) / 2))

@@ -1,7 +1,7 @@
 """A new area in one command (PLAN U stage 2): its source map and all its data.
 
-    python setup_area.py <map name> S W N E [--area <folder>] [--data full|osm_lidar]
-                         [--town <name>] [--council-code E07000085] [--rotate DEG] [--settings <file>] [--force]
+    python setup_area.py <map name> S W N E [--area <folder>] [--data full|osm_lidar|osm_only]
+                         [--mpt 2.0] [--warp <warp.json>] [--town <name>] [--council-code E07000085] [--rotate DEG] [--settings <file>] [--force]
 
 Run from Knoxmap/ with its environment. Writes data/<area>/ (by default the map
 name in lower case, `Alton_town` -> `alton_town`) and output/<map name>/, in order:
@@ -19,6 +19,7 @@ name in lower case, `Alton_town` -> `alton_town`) and output/<map name>/, in ord
 6. the point cloud: the box's EA survey tiles (the catalogue's search), the
    newest National LiDAR Programme point cloud and intensity downloaded into
    data/raw/nlp<year>/ (and nlp<year>i/), cut to nlp/core.npz (nlp_crop.py);
+   then the crop map (crome.py: CROME 2024 over the box, for the fields' crops);
 7. rail land and road nodes (Overpass);
 8. full: FSA round the middle, EPC for the council (extract_epc.py from
    data/raw's national zips, once per council into data/<council>), OS Open
@@ -27,6 +28,11 @@ name in lower case, `Alton_town` -> `alton_town`) and output/<map name>/, in ord
 9. assign_types.py;
 10. data/<area>/area.json: name, town, council, data level, box and what was
    found ({source: true / false / "failed: ..."}).
+
+--data osm_only: steps 5 and 6 are left out (no EA LiDAR, point cloud or crop map), for
+ground outside England; the map is north-up unless --rotate or --warp says otherwise.
+--mpt: metres of real ground a tile (default 1; new_map.py's road widths at more than 1).
+--warp: the map's frame (new_map.py --warp).
 
 A step whose output is there is skipped (--force: all again). A step of the
 extra data that fails is noted in area.json and the rest go on (each later
@@ -119,7 +125,9 @@ def map_box_bng(map_dir: str) -> tuple[int, int, int, int]:
 
 
 def nlp_tiles(box) -> dict[str, list[dict]]:
-    """{product: [the newest year's tiles over the box]} from the EA catalogue."""
+    """{product: [each tile's newest year over the box]} from the EA catalogue. Per tile: the
+    newest year over the whole box dropped the tiles flown only earlier (Odiham_wide: SU7550
+    2023 kept, SU7050 2019 lost)."""
     from pyproj import Transformer
     to_ll = Transformer.from_crs(27700, 4326, always_xy=True)
     e0, n0, e1, n1 = box
@@ -131,9 +139,13 @@ def nlp_tiles(box) -> dict[str, list[dict]]:
     out = {}
     for product in NLP_PRODUCTS:
         mine = [r for r in results if r["product"]["id"] == product]
-        if mine:
-            year = max(r["year"]["id"] for r in mine)
-            out[product] = [r for r in mine if r["year"]["id"] == year]
+        newest = {}
+        for r in mine:
+            t = r["tile"]["id"]
+            if t not in newest or r["year"]["id"] > newest[t]["year"]["id"]:
+                newest[t] = r
+        if newest:
+            out[product] = [newest[t] for t in sorted(newest)]
     return out
 
 
@@ -195,6 +207,8 @@ def main() -> int:
     force = "--force" in a
     area = os.path.join(DATA, arg("--area", name.lower()))
     level = arg("--data", "full")
+    mpt = float(arg("--mpt", 1.0))
+    scale = ["--mpt", str(mpt)] if mpt != 1.0 else []
     os.makedirs(area, exist_ok=True)
     map_dir = os.path.join("output", name)
     conf_path = os.path.join(area, "area.json")
@@ -245,10 +259,10 @@ def main() -> int:
     # 2. the OSM download
     settings = ["--settings", os.path.abspath(arg("--settings"))] if arg("--settings") else []
     step("osm", glob.glob(os.path.join(map_dir, "*_osm.json.gz")),
-         lambda: run(os.path.join(HERE, "new_map.py"), name, south, west, north, east, "--download-only", *settings),
+         lambda: run(os.path.join(HERE, "new_map.py"), name, south, west, north, east, "--download-only", *settings, *scale),
          core=True)
     from generator import renderer
-    cover = renderer.cover_bbox(south, west, north, east, 1.0)
+    cover = renderer.cover_bbox(south, west, north, east, mpt)
 
     # 3. what features.py reads
     if full:
@@ -262,18 +276,25 @@ def main() -> int:
     # 4. features, then the map with the streets' real widths
     step("features", [os.path.join(area, "buildings.geojson")],
          lambda: run(os.path.join(HERE, "features.py"), map_dir, area), core=True)
-    render = [os.path.join(HERE, "new_map.py"), name, south, west, north, east, "--widths", area, *settings]
-    if arg("--rotate") is not None:
+    render = [os.path.join(HERE, "new_map.py"), name, south, west, north, east, "--widths", area, *settings, *scale]
+    if arg("--warp"):
+        render += ["--warp", os.path.abspath(arg("--warp"))]
+    elif arg("--rotate") is not None:
         render += ["--rotate", arg("--rotate")]
+    elif level == "osm_only":
+        render += ["--rotate", "0"]
     step("map", [os.path.join(map_dir, f"{name}_info.json")], lambda: run(*render), core=True)
     box = map_box_bng(map_dir)
     conf["box_bng"] = list(box)
 
-    # 5. LiDAR heights and roofs
-    step("lidar", [os.path.join(area, "roofs.csv")], lambda: run(os.path.join(HERE, "roofs.py"), area, "--fetch"),
-         core=True)
-    # 6. the point cloud
-    step("point_cloud", [os.path.join(area, "nlp", "core.npz")], lambda: fetch_nlp(area, box))
+    if level != "osm_only":
+        # 5. LiDAR heights and roofs
+        step("lidar", [os.path.join(area, "roofs.csv")], lambda: run(os.path.join(HERE, "roofs.py"), area, "--fetch"),
+             core=True)
+        # 6. the point cloud
+        step("point_cloud", [os.path.join(area, "nlp", "core.npz")], lambda: fetch_nlp(area, box))
+        # 6b. the crop map (CROME 2024, OGL): what each field grows (crome.py; country_ground.py reads it)
+        step("crome", [os.path.join(area, "crome.geojson")], lambda: run(os.path.join(HERE, "crome.py"), area, *box))
     # 7. Overpass extras
     step("rail_land", [os.path.join(area, "rail_land.geojson")],
          lambda: run(os.path.join(HERE, "fetch_rail_land.py"), area, *cover))

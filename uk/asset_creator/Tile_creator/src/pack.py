@@ -64,6 +64,9 @@ SHEETS = {
     "street_curbs_uk_01_blend_medium_grass": (8, 11, "street_curbs_01_blend_medium_grass", list(range(88))),
     "street_curbs_uk_01_blend_light_grass": (8, 11, "street_curbs_01_blend_light_grass", list(range(88))),
     "street_curbs_uk_01_blend_street": (8, 11, "street_curbs_01_blend_street", list(range(88))),
+    # A country lane's worn edge (lane_edges.py, 2026-11-03): floor overlays, as vanilla's grass
+    # kerb overlay (markings.py lays them on a lane's carriageway beside the verge).
+    "street_curbs_uk_01_lane_edge": (8, 4, "street_curbs_01_blend_dark_grass", [40] * 32),
     # Garden walls (walls.py): low ones as vanilla's low brick wall (hoppable),
     # tall ones as its tall concrete fence (climbable); slots name their vanilla tile.
     "walls_garden_uk_01": (8, 2, None, [f"walls_exterior_house_low_01_{i}" for i in (12, 12, 13, 13, 14, 15)] + [None] * 2
@@ -80,9 +83,15 @@ DIAG_STYLE_TILES = {   # style: its straight west, north and corner pieces (vani
     "short_wooden": ("fencing_01_35", "fencing_01_32", "fencing_01_36"),
     "tall_wooden": ("fencing_01_11", "fencing_01_8", "fencing_01_12"),
     "black_metal": ("fencing_01_2", "fencing_01_1", "fencing_01_3"),
+    # English fences (uk_fences.py, 2026-10-28): as vanilla's tall wooden fence and its white picket
+    "uk_closeboard": ("fencing_01_11", "fencing_01_8", "fencing_01_12"),
+    "uk_lap": ("fencing_01_11", "fencing_01_8", "fencing_01_12"),
+    "uk_picket": ("fencing_01_4", "fencing_01_5", "fencing_01_6"),
+    "uk_closeboard_low": ("fencing_01_35", "fencing_01_32", "fencing_01_36"),     # as the short wooden: hoppable
 }
-DIAG_ORDER = ["uk_brick_low", "uk_brick_tall", "hedge_low", "hedge_tall", "short_wooden", "tall_wooden", "black_metal"]
-SHEETS["boundaries_diag_uk_01"] = (8, 21, None, [v for st in DIAG_ORDER
+DIAG_ORDER = ["uk_brick_low", "uk_brick_tall", "hedge_low", "hedge_tall", "short_wooden", "tall_wooden", "black_metal",
+              "uk_closeboard", "uk_lap", "uk_picket", "uk_closeboard_low"]
+SHEETS["boundaries_diag_uk_01"] = (8, len(DIAG_ORDER) * 3, None, [v for st in DIAG_ORDER
                                                  for v in [None] * 16 + list(DIAG_STYLE_TILES[st]) + [None] * 5])
 # Dirt from the user's photo (dirt.py), after every other sheet (a sheet's id is its place).
 SHEETS["blends_natural_uk_02"] = (8, 2, "blends_natural_01", floor_set(64))
@@ -113,8 +122,11 @@ SHEETS["doors_uk_01"] = (8, 4, None, [f"fixtures_doors_01_{i}" for i in range(4)
 # vanilla's ground cover (low) or its low bush (tall); hawthorn, elder, holly
 # and gorse as its bush; the fruiting brambles keep the bush's berries to forage.
 _GC, _FO = "vegetation_groundcover_01_0", "vegetation_foliage_01_"
-SHEETS["vegetation_uk_01"] = (8, 3, None, [_GC] * 4 + [_FO + "11"] * 7 + [_FO + "8", _FO + "11"] + [_GC] * 3
-                              + [_FO + "8"] * 4 + [None] * 4)
+# The grasses (meadow 0-3, pasture sward 20-23: user, 2026-11-10) as vanilla's long-grass overlay:
+# canBeRemoved (the player can pull it up, "Remove Grass") and MoveWithWind, which the ground cover lacks.
+_LG = "blends_grassoverlays_01_24"
+SHEETS["vegetation_uk_01"] = (8, 3, None, [_LG] * 4 + [_FO + "11"] * 7 + [_FO + "8", _FO + "11"] + [_GC] * 3
+                              + [_FO + "8"] * 4 + [_LG] * 4)
 # The street's last American pieces and the countryside's (asset_creator
 # streetscape.py, 2026-10-14): the street lamp (vanilla's lamp, its arm N E S W,
 # sodium-orange light); double yellows (vanilla's lines); field gates (its
@@ -175,7 +187,8 @@ ADD_PROPS = {"street_furniture_uk_01": {**{k: [("solid", "")] for k in range(4, 
                                    12: [("CustomName", "Telegraph Pole"), ("solidtrans", ""), ("BlocksPlacement", "")]},
              "vegetation_uk_01": {k: [("CustomName", n)] for k, n in enumerate(
                  ["Long Grass"] * 4 + ["Nettles"] * 2 + ["Cow Parsley"] * 2 + ["Bracken"] * 2 + ["Brambles"] * 2
-                 + ["Foxgloves", "Bluebells", "Daffodils", "Rushes", "Hawthorn", "Elder", "Holly", "Gorse"])},
+                 + ["Foxgloves", "Bluebells", "Daffodils", "Rushes", "Hawthorn", "Elder", "Holly", "Gorse"]
+                 + ["Grass", "Grass", "Buttercups", "Daisies"])},
              "road_signs_uk_01": {k: [("solidtrans", "")] for k in range(48)},
              "street_furniture_uk_03": {**{k: [("solidtrans", ""), ("CustomName", "Bus Stop")] for k in range(4)},
                                         **{k: [("CustomName", "Bus Shelter")] for k in range(4, 12)},
@@ -215,7 +228,9 @@ _DIAG_CUTS = [((0, 1), (1, 0)), ((0, 0), (1, 1)), ((0, 1), (1, .5)), ((0, .5), (
               ((0, .5), (1, 1)), ((0, 1), (.5, 0)), ((.5, 1), (1, 0)), ((0, 0), (.5, 1)), ((.5, 0), (1, 1)),
               ((.5, 0), (0, .5)), ((1, .5), (.5, 1)), ((.5, 0), (1, .5)), ((0, .5), (.5, 1))]
 _DIAG_H = {"uk_brick_low": 62, "uk_brick_tall": 117, "hedge_low": 60, "hedge_tall": 108,
-           "short_wooden": 66, "tall_wooden": 146, "black_metal": 70}      # px, as diag_walls.py
+           "short_wooden": 66, "tall_wooden": 146, "black_metal": 70,      # px, as diag_walls.py
+           "uk_closeboard": 121, "uk_lap": 119, "uk_picket": 63,           # (uk_fences.py: posts' tops)
+           "uk_closeboard_low": 68}
 # The angled pictures: DIAG_BOXES upright boxes, each round its own stretch of
 # the line plus the wall's thickness, so together they cover the whole picture
 # (three small boxes left most of each picture without depth - gaps in game,
@@ -317,43 +332,52 @@ def _add_kits() -> None:
         return
     vdepth = _vanilla_depth()
     for sheet in KIT_SHEETS + WESTMINSTER_SHEETS:
-        path = sheet_file(sheet + ".slots.json")
-        if not os.path.exists(path):
-            # A sheet's tileset id is its place in this order: one left out would
-            # shift every sheet after it (and the maps that name them). Make it first.
-            raise SystemExit(f"pack.py: {sheet} has not been drawn yet ({path} is missing): run its maker "
-                             f"(listed_building_maker/makers, recipe_kit.py for a recipe sheet), then pack again")
-        slots = json.load(open(path, encoding="utf-8"))
-        names, drop, add = [], {}, {}
-        for k, s in enumerate(slots):
-            if isinstance(s, dict) and s.get("like") and "WindowShape" not in s:
-                # a recipe piece (recipe_kit.py): a vanilla tile's properties, ours added, our own depth
-                names.append(s["like"])
-                # its own properties replace the like-tile's of the same name (a chest's CustomName);
-                # never the like-tile's place in a multi-tile object: our piece is its own sprite on
-                # each square, and a one-square statue liking half a gallery statue, or a bench turned
-                # east liking a pew laid west-east, was half an object to the game (multitile_check:
-                # 392 on Parliament, 2026-10-22; the game hangs on those, LOG 2026-10-18)
-                drop[k] = KIT_DROP | {"SpriteGridPos"} | set(s.get("drop", ())) | {pv[0] for pv in s.get("props", ())}
-                add[k] = [tuple(pv) for pv in s.get("props", ())]
-                continue
-            if isinstance(s, dict) and "props" in s:      # a piece of its own: only these properties
-                names.append(None)
-                add[k] = [tuple(pv) for pv in s["props"]]
-                continue
-            if isinstance(s, dict):
-                names.append(s["like"])
-                drop[k] = WINDOW_DROP
-                add[k] = [("WindowShape", str(s["WindowShape"])), ("GroupName", "UK Window"),
-                          ("CustomName", "Window")]
-            else:
-                names.append(s)
-                drop[k] = KIT_DROP
-            if names[-1]:
-                DEPTH[f"{sheet}_{k}"] = vdepth.get(names[-1], names[-1])
-        SHEETS[sheet] = (8, -(-len(slots) // 8), None, names)
-        SLOT_DROP[sheet] = drop
-        ADD_PROPS[sheet] = add
+        _add_slots(sheet, vdepth, "listed_building_maker/makers, recipe_kit.py for a recipe sheet")
+
+
+def _add_slots(sheet: str, vdepth: dict, maker: str, like_depth: bool = False) -> None:
+    """One sheet from its <sheet>.slots.json into SHEETS (see _add_kits). like_depth: a
+    piece liking a vanilla tile takes that tile's depth picture too (a sheet with no DEPTH_
+    picture of its own: floors, floor overlays)."""
+    path = sheet_file(sheet + ".slots.json")
+    if not os.path.exists(path):
+        # A sheet's tileset id is its place in this order: one left out would
+        # shift every sheet after it (and the maps that name them). Make it first.
+        raise SystemExit(f"pack.py: {sheet} has not been drawn yet ({path} is missing): run its maker "
+                         f"({maker}), then pack again")
+    slots = json.load(open(path, encoding="utf-8"))
+    names, drop, add = [], {}, {}
+    for k, s in enumerate(slots):
+        if isinstance(s, dict) and s.get("like") and "WindowShape" not in s:
+            # a recipe piece (recipe_kit.py): a vanilla tile's properties, ours added, our own depth
+            names.append(s["like"])
+            # its own properties replace the like-tile's of the same name (a chest's CustomName);
+            # never the like-tile's place in a multi-tile object: our piece is its own sprite on
+            # each square, and a one-square statue liking half a gallery statue, or a bench turned
+            # east liking a pew laid west-east, was half an object to the game (multitile_check:
+            # 392 on Parliament, 2026-10-22; the game hangs on those, LOG 2026-10-18)
+            drop[k] = KIT_DROP | {"SpriteGridPos"} | set(s.get("drop", ())) | {pv[0] for pv in s.get("props", ())}
+            add[k] = [tuple(pv) for pv in s.get("props", ())]
+            if like_depth:
+                DEPTH[f"{sheet}_{k}"] = vdepth.get(s["like"], s["like"])
+            continue
+        if isinstance(s, dict) and "props" in s:      # a piece of its own: only these properties
+            names.append(None)
+            add[k] = [tuple(pv) for pv in s["props"]]
+            continue
+        if isinstance(s, dict):
+            names.append(s["like"])
+            drop[k] = WINDOW_DROP
+            add[k] = [("WindowShape", str(s["WindowShape"])), ("GroupName", "UK Window"),
+                      ("CustomName", "Window")]
+        else:
+            names.append(s)
+            drop[k] = KIT_DROP
+        if names[-1]:
+            DEPTH[f"{sheet}_{k}"] = vdepth.get(names[-1], names[-1])
+    SHEETS[sheet] = (8, -(-len(slots) // 8), None, names)
+    SLOT_DROP[sheet] = drop
+    ADD_PROPS[sheet] = add
 
 
 # Rules.txt and Blends.txt: the vanilla floor sets ours replace (register.py):
@@ -374,7 +398,245 @@ def game_dir() -> str:
     return cfg["pz_install"]
 
 
+def vanilla_tdef() -> str:
+    """The game's own newtiledefinitions.tiles: in media/tile_definitions/ since the game's
+    update of 2026-11-09, in media/ before."""
+    for sub in (("media", "tile_definitions"), ("media",)):
+        path = os.path.join(game_dir(), *sub, "newtiledefinitions.tiles")
+        if os.path.exists(path):
+            return path
+    raise FileNotFoundError(f"newtiledefinitions.tiles not found under {game_dir()}\\media")
+
+
 _add_kits()
+
+# English garden fences (uk_fences.py, 2026-10-28): close-board, waney-lap, picket, low close-board - west,
+# west (no post), north, north (no post), corner, post a row. After every kit sheet: a sheet
+# here moves no kit sheet's id. Close-board and lap as vanilla's tall wooden fence
+# (climbable), the picket as its white picket (hoppable).
+_TW, _PK = [f"fencing_01_{i}" for i in (11, 10, 8, 9, 12, 13)], [f"fencing_01_{i}" for i in (4, 4, 5, 5, 6, 7)]
+_SW = [f"fencing_01_{i}" for i in (35, 34, 32, 33, 36, 37)]     # the low close-board: as the short wooden (hoppable)
+SHEETS["fences_uk_01"] = (8, 4, None, _TW + [None] * 2 + _TW + [None] * 2 + _PK + [None] * 2 + _SW + [None] * 2)
+_FT = 1400                                   # uk_fences.py: the line EDGE 0.07 m in, posts 0.1-0.13 m
+_FBOX = {"west": [(-5000, 0, -5000, -5000 + _FT, 5000)], "north": [(-5000, 0, -5000, 5000, -5000 + _FT)],
+         "post": [(-5000, 0, -5000, -5000 + _FT, -5000 + _FT)]}
+_FBOX["corner"] = _FBOX["west"] + _FBOX["north"]
+GEOMETRY["fences_uk_01"] = {base + i: [(x0, y0, z0, x1, h, z1) for x0, y0, z0, x1, z1 in _FBOX[kind]]
+                            for base, h in ((0, 18900), (8, 18600), (16, 9900), (24, 10600))
+                            for i, kind in enumerate(("west", "west", "north", "north", "corner", "post"))}
+
+# More UK pavements (pavements.py, 2026-10-29): the tarmac footway, red and buff herringbone
+# blocks, granite setts, York stone, buff and red blister tactile - floor sets with the
+# pavement slabs' properties (blends_street_01 96-107), laid by their own Rules.txt colours
+# (register.py SURFACE_RULES; the tactile by markings.py as floor overlays) - and the five
+# floors' kerb-side overlays in the pavement's 88 shapes (overlays.py). At the end: no id
+# before them moves.
+for _n in range(4, 11):
+    SHEETS[f"blends_street_uk_{_n:02d}"] = (8, 2, "blends_street_01", floor_set(96))
+for _s in ("footway", "block_red", "block_buff", "setts", "york"):
+    SHEETS[f"street_curbs_uk_01_blend_{_s}"] = (8, 11, "street_curbs_01_blend_gravel", list(range(88)))
+
+# The English countryside (countryside.py, 2026-10-29): field hedges (straight, angled), the
+# hedge-foot plants, the field floors, the farm tracks (two-rut sets by offset across the
+# track; hardcore, concrete, lanes) and the field furniture - each sheet from its
+# <sheet>.slots.json (the vanilla piece each slot stands in for). The floors are laid by their
+# own Rules.txt colours (register.py COUNTRY_RULES; painted by Building_types'
+# streets/country_ground.py), the rest by the objects' steps. At the end: no id before them moves.
+COUNTRY_SHEETS = ["countryside_hedges_uk_01", "countryside_hedges_uk_02", "countryside_flora_uk_01",
+                  "blends_fields_uk_01", "blends_tracks_uk_01", "blends_tracks_uk_02", "countryside_furniture_uk_01",
+                  "blends_tracks_uk_03"]      # the two-rut track's bends (2026-10-31)
+if SHEETS.get(KIT_SHEETS[0]):              # built sheets here (not the fork: _add_kits)
+    _vd = _vanilla_depth()
+    for _s in COUNTRY_SHEETS:
+        _add_slots(_s, _vd, "countryside.py --only slots",
+                   like_depth=not os.path.exists(sheet_file(f"DEPTH_{_s}.png")))
+
+# English trees (uk_trees.py, baked in Blender by uk_trees_bake.py, 2026-10-31): oak, parkland oak,
+# ash, beech, horse chestnut, sycamore, weeping willow, each in vanilla's four tree sizes (normal,
+# JUMBO, JUMBOXL, JUMBOXXL) and its slot layout; every slot's properties its own (tree, wind,
+# SnowTile, BurntTile) from <sheet>.slots.json, and its frame size there too (FRAME: 128 x 256 up to
+# 896 x 1024, as vanilla's jumbo trees). Laid by register.py's tree rules (colours from
+# uk_trees.rule_table); their seasons by the map mod's KnoxMapUKTrees.lua. At the end: no id moves.
+FRAME: dict[str, tuple[int, int]] = {}      # sheet -> its frame (w, h), where not 128 x 256
+TREE_SHEETS = []
+if SHEETS.get(KIT_SHEETS[0]):
+    import uk_trees as _ukt
+    TREE_SHEETS = _ukt.sheets()
+    for _s in TREE_SHEETS:
+        _add_slots(_s, _vd, "uk_trees_bake.py")
+        _fr = next(sl["frame"] for sl in json.load(open(sheet_file(_s + ".slots.json"), encoding="utf-8")) if sl)
+        FRAME[_s] = (int(_fr[0]), int(_fr[1]))
+
+# More of the countryside, after the trees (no id before them moves): the angled stock fence
+# (countryside.py, 2026-10-31: diag_walls' layout, a/b blocks with and without a post; laid by
+# Building_types' fences.py).
+COUNTRY2_SHEETS = ["countryside_fences_uk_02"]
+if SHEETS.get(KIT_SHEETS[0]):
+    for _s in COUNTRY2_SHEETS:
+        _add_slots(_s, _vd, "countryside.py --only slots",
+                   like_depth=not os.path.exists(sheet_file(f"DEPTH_{_s}.png")))
+
+# The car parks (Building_types carparks/, PLAN K; 2026-11-10), after everything (no id before them
+# moves): the trolley shelter (src/car_park_objects.py: 1 x 3 squares in pieces, running N-S and
+# E-W; solid but seen through), bottle banks and a clothes bank (the grey bin: searched); the bay
+# markings (src/car_park_markings.py: accessible and parent-and-child symbols, transfer hatching).
+SHEETS["car_park_uk_01"] = (8, 2, None, [None] * 6 + ["trashcontainers_01_18"] * 7 + [None] * 3)
+SHEETS["car_park_markings_uk_01"] = (8, 8, None, ["street_trafficlines_01_24"] * 63 + [None])
+ADD_PROPS["car_park_uk_01"] = {**{k: [("solidtrans", ""), ("CustomName", "Trolley Shelter")] for k in range(6)},
+                               **{k: [("solid", ""), ("CustomName", "Bottle Bank")] for k in (6, 7, 8)},
+                               **{k: [("solid", ""), ("CustomName", "Clothes Bank")] for k in range(9, 13)}}
+SLOT_DROP["car_park_uk_01"] = {k: {"Facing", "GroupName", "CustomName", "BurntTile", "SnowTile"} for k in range(6, 13)}
+STREET_SHEETS.add("car_park_uk_01")
+GEOMETRY["car_park_uk_01"] = _street_geometry("car_park_uk_01")      # the shelter's and banks' shapes (left out until 2026-11-11)
+
+# The back gardens (Building_types gardens/, PLAN P4a; 2026-11-11), after the car parks (no id before
+# them moves): the paving (Tile_creator/src/garden_floors.py: crazy paving, grey and buff riven slabs,
+# brushed concrete and its bay joints, red paviors; laid as loose floor tiles by gardens/dress.py).
+if SHEETS.get(KIT_SHEETS[0]):
+    _add_slots("floors_garden_uk_01", _vd, "garden_floors.py", like_depth=True)
+# Then the garden objects (src/garden_objects.py, slot table in its docstring): rotary airers, a Dalek
+# compost bin (a composter in game: Knoxmap's knoxbuild/lua/ukgarden.lua, shipped by make_map_mod.py, as MOCompost.lua
+# makes one of its own sprites), a water butt (to look at: vanilla's rain barrel is made by a hook that puts
+# its own sprite and game entity in), a dustbin and wheelie bins (searched), dwarf conifers, modular prop
+# washing lines, rabbit runs, hutches and coal bunkers in two-square pieces (each piece its own sprite, no
+# SpriteGridPos: as the trolley shelter). None carried off: picking one up would place vanilla's item.
+_HUTCH, _CRATE = "location_farm_accesories_01_8", "carpentry_01_16"
+SHEETS["garden_uk_01"] = (8, 6, None, [None, None, "camping_01_19", "carpentry_02_52", "trashcontainers_01_20",
+                                       "vegetation_ornamental_01_8", "vegetation_ornamental_01_8", None]
+                          + ["trashcontainers_01_0"] * 8 + [None] * 16
+                          + [None, _HUTCH] * 4 + [_CRATE, None] * 4)
+# (a car's knock: vanilla's dented-bin picture is its own sprite, and without it the bin went at once)
+GARDEN_DROP = {"IsMoveAble", "PickUpLevel", "PickUpTool", "PickUpWeight", "PlaceTool", "MoveType", "CustomItem",
+               "SnowTile", "DamagedSprite", "SpriteGridPos", "GroupName", "Facing", "CustomName", "Material2",
+               "BurntTile", "WheelieBin", "IsTable", "Surface", "IsStackable", "IsPaintable", "PaintingType",
+               "HitByCar", "MinimumCarSpeedDmg"}
+_GN = {0: "Rotary Washing Line", 1: "Rotary Washing Line", 2: "Compost Bin", 3: "Water Butt", 4: "Dustbin",
+       5: "Dwarf Conifer", 6: "Dwarf Conifer", **{k: "Wheelie Bin" for k in range(8, 16)},
+       **{k: "Washing Line" for k in (*range(16, 22), *range(24, 30))},
+       **{k: "Rabbit Run" for k in (22, 23, 30, 31)}, **{k: "Rabbit Hutch" for k in range(32, 40)},
+       **{k: "Coal Bunker" for k in range(40, 48)}}
+ADD_PROPS["garden_uk_01"] = {k: [("CustomName", n)]
+                             + ([("solidtrans", "")] if k in (0, 1, 5, 6, *range(8, 16), 16, 18, 24, 26) else [])
+                             + ([("solidtrans", ""), ("IsLow", "")] if n == "Rabbit Run" else [])
+                             + ([("solid", "")] if n in ("Rabbit Hutch", "Coal Bunker") else [])
+                             + ([("Material", "PlasticHard")] if k == 2 else [])
+                             + ([("BlocksPlacement", "")] if SHEETS["garden_uk_01"][3][k] is None else [])
+                             for k, n in _GN.items()}
+SLOT_DROP["garden_uk_01"] = {k: GARDEN_DROP | ({"Material"} if k == 2 else set())
+                             | ({"IsWaterCollector"} if k == 3 else set())       # (no rain barrel: above)
+                             | ({"container", "ContainerCapacity"} if 32 <= k < 40 else set())   # (a dog kennel's loot)
+                             | ({"solidtrans"} if k >= 32 else set()) for k in range(48)}    # hutch, bunker: solid
+GEOMETRY["garden_uk_01"] = _street_geometry("garden_uk_01")
+# Then the shed and greenhouse (src/garden_structures.py): a felt-roofed pent shed and an aluminium greenhouse,
+# 2 x 3 squares each in six pieces, running N-S and E-W, the door either side (slot table in its docstring).
+# Solid; the greenhouse seen through. Not entered (a closed piece, as the trolley shelter).
+_SHED = {*range(0, 12), *range(24, 36)}
+SHEETS["garden_uk_02"] = (8, 6, None, [None] * 48)
+ADD_PROPS["garden_uk_02"] = {k: [("BlocksPlacement", "")] + ([("solid", ""), ("CustomName", "Garden Shed")] if k in _SHED
+                                                             else [("solidtrans", ""), ("CustomName", "Greenhouse")])
+                             for k in range(48)}
+GEOMETRY["garden_uk_02"] = _street_geometry("garden_uk_02")
+# Then the enterable greenhouse's kit (listed_building_maker/makers/greenhouse_kit.py): glazed aluminium walls,
+# corner, post and door frames, the same over a brick dwarf wall, a glazed door, the glass roof laid on the
+# level above - each slot a vanilla wall, door or flat roof's properties and depth picture. Build's gardens
+# (knoxbuild/gardens_uk.py) make each greenhouse a one-room building named "greenhouse".
+if SHEETS.get(KIT_SHEETS[0]):
+    _add_slots("walls_greenhouse_uk_01", _vd, "greenhouse_kit.py", like_depth=True)
+
+# Natural ground the game knows by its name (2026-11-11): B42's erosion (its regions, ErosionRegions,
+# "blends_natural_01" - ErosionWorld matches a square's floor to them by startsWith), digging and
+# graves (DiggingUtil, ISEmptyGraves), scooping dirt (the context menu: "blends_natural_01_"), grass
+# footsteps and a vehicle's ground all go by that prefix, as B42's world generator places its ground
+# cover by "blends_natural_01_*" - so on our grass, earth and fields none of it happened (d_generic_1
+# clutter: 0 against vanilla's 188 in a 61 x 61 square). The same sheets again under names with the
+# prefix and its underscore (NatureGeneric reads the digits after it, letters as 0, for vanilla's dark,
+# medium and light grass: ours come out as none of them, the grass's default season look), last in the
+# pack (no id moves), the rules naming these
+# (FLOOR_REPLACES, register.py's country rules); the old names stay for maps compiled before.
+NATURAL_NAMES = {"blends_natural_uk_01": "blends_natural_01_uk01", "blends_natural_uk_02": "blends_natural_01_uk02",
+                 "blends_fields_uk_01": "blends_natural_01_uk03"}
+NATURAL_TRIED = {"blends_natural_01uk_01": "blends_natural_01_uk01", "blends_natural_01uk_02": "blends_natural_01_uk02",
+                 "blends_natural_01uk_03": "blends_natural_01_uk03"}   # a test's names (2026-11-11), never released
+SHEET_PNG: dict[str, str] = {}               # sheet -> the sheet whose picture it is
+for _src, _alias in NATURAL_NAMES.items():
+    if _src in SHEETS:
+        SHEETS[_alias] = SHEETS[_src]
+        for _d in (ADD_PROPS, SLOT_DROP):
+            if _src in _d:
+                _d[_alias] = _d[_src]
+        DEPTH.update({f"{_alias}_{k.rsplit('_', 1)[1]}": v for k, v in list(DEPTH.items()) if k.rsplit("_", 1)[0] == _src})
+        SHEET_PNG[_alias] = _src
+FLOOR_REPLACES = [(NATURAL_NAMES.get(o, o), s, v, b, n) for o, s, v, b, n in FLOOR_REPLACES]
+
+# Garden bedding and border plants and pond plants (src/garden_plants.py, slot table in its docstring;
+# 2026-11-12), after everything (no id before them moves). The beds as vanilla's flowerbed
+# (vegetation_ornamental_01_16: low, walked through, broken by a zombie or a shovel), lavender, hebe and
+# the pokers and lupins as its ornamental bush (_8: a bush, slows a walker, not solid); not carried
+# off (GARDEN_DROP: picking one up would place vanilla's flowerbed), vanilla's snow overlay dropped (its
+# shape). Vanilla has no water plants: the lily pads and the marginal clump are decoration of their own.
+_FB, _OB = "vegetation_ornamental_01_16", "vegetation_ornamental_01_8"
+SHEETS["garden_uk_03"] = (8, 3, None, [_FB] * 10 + [_OB, _FB, _OB, _OB, _FB, _FB] + [None] * 8)
+_PN = ["French Marigolds", "French Marigolds", "Busy Lizzies", "Busy Lizzies", "Geraniums", "Pansies", "Begonias",
+       "Petunias", "Lobelia and Alyssum", "Salvias", "Lavender", "Heather", "Hebe", "Red Hot Pokers and Lupins",
+       "Hostas", "Bedding Plants", "Water Lilies", "Water Lilies", "Water Lilies", "Yellow Flag Iris"]
+ADD_PROPS["garden_uk_03"] = {k: [("CustomName", n)] + ([("IsLow", "")] if k >= 16 else []) for k, n in enumerate(_PN)}
+SLOT_DROP["garden_uk_03"] = {k: GARDEN_DROP for k in range(16)}
+GEOMETRY["garden_uk_03"] = _street_geometry("garden_uk_03")       # the shrubs' cylinders, as vanilla's bushes'
+
+# The mown, striped lawn (lawn_floors.py, 2026-11-12), after the garden plants (no id before it moves): light
+# and dark stripes one square wide along x and y, two variants each, laid as loose floor tiles as
+# floors_garden_uk_01 (Building_types gardens/dress.py) and grown out by the map mod's KnoxMapUKLawn.lua. Named
+# blends_natural_01_* from the start (natural ground, above); each slot as vanilla's medium grass
+# (blends_natural_01_32) from its slots.json.
+if SHEETS.get(KIT_SHEETS[0]):
+    _add_slots("blends_natural_01_uk04", _vd, "lawn_floors.py", like_depth=True)
+
+# Front garden railings on a brick dwarf wall (uk_railings.py, 2026-11-16: Church Street, Alton), after the
+# lawn (no id before it moves): west, west (no standard), north, north, corner as vanilla's black metal fence
+# (fencing_01: see-through, hoppable), the brick pier as its post, the railing gate as its fence gate
+# (fixtures_doors_fences_01_0-3: closed W, N, open W, N). Not vanilla's burnt or snow-covered sprites (theirs
+# are a bare iron fence's shape).
+_BM = [f"fencing_01_{i}" for i in (2, 2, 1, 1, 3, 0)]
+SHEETS["walls_garden_uk_02"] = (8, 2, None, _BM + [None] * 2 + [f"fixtures_doors_fences_01_{i}" for i in range(4)]
+                                + [None] * 4)
+SLOT_DROP["walls_garden_uk_02"] = {k: {"BurntTile", "SnowTile"} for k in range(6)}
+_RT, _RH, _PH = 2190, 12000, 12000           # uk_railings.py: the wall one brick thick, finials 1.2 m, pier 1.2 m
+_RP0, _RP1 = -5000 + 1095 - 1700, -5000 + 1095 + 1700   # the pier, 0.34 m square, centred on the wall's line
+GEOMETRY["walls_garden_uk_02"] = {
+    **{i: [(x0, y0, z0, x1, _RH, z1) for x0, y0, z0, x1, z1 in _BOX[kind]]
+       for i, kind in enumerate(("west", "west", "north", "north", "corner"))},
+    5: [(_RP0, 0, _RP0, _RP1, _PH, _RP1)]}
+
+# Car ramps a vehicle drives up (src/car_ramps.py, 2026-11-17: multi-storey car parks, bridges, overpasses),
+# after everything (no id before them moves): vanilla's ramps_01 slot for slot (20 segments a storey, rising
+# N, S, W, E; PhysicsMesh ramp20segment<k><d>, SlopedSurface*, solidfloor), in tarmac (0-95) and grooved
+# concrete (96-191). Only the pictures and depth are ours.
+SHEETS["car_ramps_uk_01"] = (8, 24, "ramps_01", [i % 96 if i % 24 < 20 else None for i in range(192)])
+
+# Their parapets, deck edges and pillars (src/bridge_parts.py, 2026-11-17; slot table in its docstring), after
+# the ramps: a parapet is vanilla's low brick wall (WallW/N + HoppableW/N: a wall to cars in Bullet, climbable),
+# W-edge pieces as its west wall, N-edge as its north, NW its corner, SE its corner post; a deck's edge is a
+# picture only; a pillar is solid.
+_LW = "walls_exterior_house_low_01_"
+
+
+def _bridge_donor(i):
+    if i < 4:
+        return _LW + str(12 + i)
+    if 24 <= i < 120 and (i - 24) % 24 < 20:
+        return _LW + ("12" if (i - 24) // 24 < 2 else "13")          # rising N, S: W edge; W, E: N edge
+    if 120 <= i < 152 and (i - 120) % 8 < 7:
+        return _LW + ("12" if (i - 120) // 8 < 2 else "13")
+    return None
+
+
+SHEETS["bridge_parts_uk_01"] = (8, 19, None, [_bridge_donor(i) for i in range(152)])
+ADD_PROPS["bridge_parts_uk_01"] = {8: [("solid", "")], 9: [("solid", "")]}
+GEOMETRY["bridge_parts_uk_01"] = _street_geometry("bridge_parts_uk_01")
+
+# Cracks and potholes on worn tarmac (src/road_cracks.py, 2026-11-17), after the bridge parts: floor decals as
+# the road markings (vanilla's own, d_streetcracks_1, are erosion's: the cell loader refuses them in lots).
+SHEETS["road_cracks_uk_01"] = (8, 2, None, ["street_trafficlines_01_24"] * 16)
 
 # The packs: id -> (name, tiledef, description, its sheets in tileset-id order). A sheet's
 # tileset id is its place in its own pack's list.
@@ -445,17 +707,25 @@ def write_pack(path: str, sheets: dict[str, str], pack: str = PACK) -> int:
     for k, (name, png) in enumerate(sheets.items()):
         im = Image.open(png).convert("RGBA")
         a = np.asarray(im)
-        cols = im.width // 128
+        tw, th = FRAME.get(name, (128, 256))      # a tree sheet's frame is bigger (FRAME)
+        cols = im.width // tw
         entries = []
-        for r in range(im.height // 256):
+        for r in range(im.height // th):
             for c in range(cols):
-                alpha = a[r * 256:(r + 1) * 256, c * 128:(c + 1) * 128, 3]
+                alpha = a[r * th:(r + 1) * th, c * tw:(c + 1) * tw, 3]
                 ys, xs = np.nonzero(alpha)
                 if len(xs) == 0:
+                    # a blank slot: kept as a 1 x 1 clear sprite (dropped below if nothing drawn
+                    # follows it). Maps use blank slots (a dormer's empty piece, an unseen rail);
+                    # with no sprite the game draws its "?" (seen in game 2026-11-18)
+                    entries.append((f"{name}_{r * cols + c}", c * tw, r * th, 1, 1, 0, 0, tw, th, True))
                     continue
                 x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
-                entries.append((f"{name}_{r * cols + c}", c * 128 + x0, r * 256 + y0,
-                                x1 - x0, y1 - y0, x0, y0, 128, 256))
+                entries.append((f"{name}_{r * cols + c}", c * tw + x0, r * th + y0,
+                                x1 - x0, y1 - y0, x0, y0, tw, th))
+        while entries and len(entries[-1]) == 10:  # the sheet's unused end
+            entries.pop()
+        entries = [e[:9] for e in entries]
         string(f"{pack}{k}")
         put(len(entries))
         put(1)                                   # mask, as Erika's
@@ -501,9 +771,18 @@ def write_geometry(media: str, sheets) -> None:
         open(os.path.join(media, name), "w", encoding="utf-8", newline="\r\n").write("\n".join(lines) + "\n")
 
 
+MAX_SHEET_TILES, MAX_SHEET_PX = 512, 16384     # see build(): past either, the game drops the pack's rest
+
+
 def build(pack: str = PACK) -> str:
     title, tiledef, desc, sheets = PACKS[pack]
-    vanilla = read_tdef(os.path.join(game_dir(), "media", "newtiledefinitions.tiles"))
+    vanilla = read_tdef(vanilla_tdef())
+    # B42's own newer tilesets (ramps_01, the car ramps' donor: src/car_ramps.py) are in a file of
+    # their own beside it; only a tileset newtiledefinitions lacks is taken from there.
+    extra = os.path.join(os.path.dirname(vanilla_tdef()), "tiledefinitions_b42chunkcaching.tiles")
+    if os.path.exists(extra):
+        for _name, _tiles in read_tdef(extra).items():
+            vanilla.setdefault(_name, _tiles)
     root = os.path.join(BUILD, "mod", pack)
     shutil.rmtree(root, ignore_errors=True)
     media = os.path.join(root, "common", "media")
@@ -512,6 +791,12 @@ def build(pack: str = PACK) -> str:
     tilesets, pngs = [], {}
     for tid, name in enumerate(sheets, 1):
         cols, rows, like, slots = SHEETS[name]
+        # (2026-11-17, found in game) the game silently stops loading the whole pack at a sheet past
+        # its limits (an 8 x 72 sheet, 576 tiles, 18432 px: every sheet after it was missing in game,
+        # with no error in the log). The tallest that loads is 43 rows; split anything bigger.
+        if cols * rows > MAX_SHEET_TILES or rows * 256 > MAX_SHEET_PX:
+            raise SystemExit(f"{name}: {cols} x {rows} is past the game's sheet limits "
+                             f"({MAX_SHEET_TILES} tiles, {MAX_SHEET_PX} px): split it")
         props, ours = [], {}
         for k, i in enumerate(slots):
             if i is None:                         # no vanilla tile: only what we give it
@@ -528,14 +813,14 @@ def build(pack: str = PACK) -> str:
         # (a corner's CornerNorthWall / CornerWestWall).
         props = [[(p, ours.get(v, v)) for p, v in pr] for pr in props]
         tilesets.append((name, cols, rows, tid, props))
-        pngs[name] = sheet_file(name + ".png")
+        pngs[name] = sheet_file(SHEET_PNG.get(name, name) + ".png")
     write_tdef(os.path.join(media, pack + ".tiles"), tilesets)
     write_geometry(media, sheets)
     # Build 42 draws a sprite with the depth picture of its sheet (Erika's
     # layout: loose PNGs); a sheet without one is guessed and cut in game.
     os.makedirs(os.path.join(media, "depthmaps"))
     for name in sheets:
-        src = sheet_file(f"DEPTH_{name}.png")
+        src = sheet_file(f"DEPTH_{SHEET_PNG.get(name, name)}.png")
         if os.path.exists(src):
             shutil.copy(src, os.path.join(media, "depthmaps", f"DEPTH_{name}.png"))
     n = write_pack(os.path.join(media, "texturepacks", pack + ".pack"), pngs, pack)

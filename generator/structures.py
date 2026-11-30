@@ -37,6 +37,10 @@ from shapely.ops import unary_union
 RAMP_FIRST = {"N": 0, "S": 24, "W": 48, "E": 72}
 RAMP_STEPS = 20                      # segments, and so tiles, to climb a storey
 MAX_LEVEL = 2
+# Elevated flyover bridges (ramps + upper decks) are disabled until they avoid
+# clipping into nearby houses, fences, and yards. Ground-level water bridges
+# stay enabled.
+ENABLE_FLYOVERS = False
 
 
 def ramp_tile(direction: str, segment: int) -> str:
@@ -284,6 +288,19 @@ def plan_bridges(buckets: dict, proj, meters_per_tile: float, way_width, plan: P
                 else:
                     plan.water_rails.append(run.buffer(width / 2, cap_style=2))
                 continue
+            from .rendering import widths
+            if not (ENABLE_FLYOVERS or widths.UK_MEASURED):     # KnoxMap UK: raised bridges kept
+                continue
+            # A flyover is only walkable where its ramps line up with the tile
+            # grid. Laid along a diagonal the ramp tiles step one at a time and
+            # never join the deck, so the player sees a bridge over the street
+            # and cannot get onto it. A diagonal crossing is left at ground
+            # level instead: it meets the road below as a junction, which a
+            # player can use. Axis-aligned flyovers keep their ramps.
+            (ax, ay), (bx, by) = run.coords[0], run.coords[-1]
+            dx, dy = abs(bx - ax), abs(by - ay)
+            if zones and min(dx, dy) > 0.2 * max(dx, dy):
+                continue
             offset_line = _extend(run, ground_ends, RAMP_STEPS * level + 4, used)
             # Where the run starts inside the extended line.
             shift = offset_line.project(Point(run.coords[0]))
@@ -335,45 +352,78 @@ def _substring(line: LineString, a: float, b: float) -> LineString:
     return substring(line, a, b)
 
 
+def _covered_tiles(shape, x0, y0, x1, y1):
+    """Tile centres inside the shape, in row order, without per-tile Points."""
+    import numpy as np
+    from shapely import contains_xy
+
+    xs = np.arange(x0, x1, dtype=float) + 0.5
+    for y in range(y0, y1):
+        for offset in np.flatnonzero(contains_xy(shape, xs, y + 0.5)):
+            yield x0 + int(offset), y
+
+
 def _lay_run(plan: Plan, line: LineString, h, level: int, width: float, cat: str, proj) -> None:
     half = width / 2
     area = line.buffer(half, cap_style=2)
     x0, y0, x1, y1 = (int(math.floor(v)) for v in area.bounds)
     deck: dict[int, set] = {}
     ramps: set = set()
-    for y in range(max(0, y0), min(proj.height, y1 + 1)):
-        for x in range(max(0, x0), min(proj.width, x1 + 1)):
-            centre = Point(x + 0.5, y + 0.5)
-            if not area.contains(centre):
-                continue
-            s = line.project(centre)
-            height = h(s)
-            if height <= 0:
-                continue
-            steps = int(round(height * RAMP_STEPS))
-            z, seg = divmod(steps, RAMP_STEPS)
-            if steps == 0:
-                continue
-            plan.clear_veg.add((x, y))
-            if seg == 0:
-                plan.put(x, y, z, "Floor", DECK_FLOOR)
-                deck.setdefault(z, set()).add((x, y))
-                continue
-            ahead = line.interpolate(min(line.length, s + 1)).coords[0]
-            behind = line.interpolate(max(0.0, s - 1)).coords[0]
-            dx, dy = ahead[0] - behind[0], ahead[1] - behind[1]
-            if h(min(line.length, s + 1)) < h(max(0.0, s - 1)):
-                dx, dy = -dx, -dy
-            if abs(dx) >= abs(dy):
-                direction = "E" if dx > 0 else "W"
-            else:
-                direction = "S" if dy > 0 else "N"
-            plan.put(x, y, z, "Floor", ramp_tile(direction, seg))
-            ramps.add((x, y))
+    tops: list = []
+    for x, y in _covered_tiles(area, max(0, x0), max(0, y0),
+                               min(proj.width, x1 + 1), min(proj.height, y1 + 1)):
+        centre = Point(x + 0.5, y + 0.5)
+        s = line.project(centre)
+        height = h(s)
+        if height <= 0:
+            continue
+        steps = int(round(height * RAMP_STEPS))
+        z, seg = divmod(steps, RAMP_STEPS)
+        if steps == 0:
+            continue
+        plan.clear_veg.add((x, y))
+        if seg == 0:
+            plan.put(x, y, z, "Floor", DECK_FLOOR)
+            deck.setdefault(z, set()).add((x, y))
+            continue
+        ahead = line.interpolate(min(line.length, s + 1)).coords[0]
+        behind = line.interpolate(max(0.0, s - 1)).coords[0]
+        dx, dy = ahead[0] - behind[0], ahead[1] - behind[1]
+        if h(min(line.length, s + 1)) < h(max(0.0, s - 1)):
+            dx, dy = -dx, -dy
+        if abs(dx) >= abs(dy):
+            direction = "E" if dx > 0 else "W"
+        else:
+            direction = "S" if dy > 0 else "N"
+        plan.put(x, y, z, "Floor", ramp_tile(direction, seg))
+        ramps.add((x, y))
+        if seg == RAMP_STEPS - 1:
+            tops.append((x, y, z, direction))
+    _cap_tops(plan, tops, deck, proj)
     footprint = set(ramps).union(*deck.values()) if deck else set(ramps)
     for z, tiles in deck.items():
         _rail(plan, tiles, footprint, z)
         _posts(plan, tiles, footprint, z)
+
+
+def _cap_tops(plan: Plan, tops: list, deck: dict, proj) -> None:
+    """Lay the deck a ramp climbs to when rounding left it short.
+
+    A last segment at 19/20 storey with nothing at the next level is a ramp
+    that tops out in mid-air: the player walks up and cannot step off.
+    """
+    ahead = {"N": (0, -1), "S": (0, 1), "W": (-1, 0), "E": (1, 0)}
+    for x, y, z, direction in tops:
+        if any((x + dx, y + dy) in deck.get(z + 1, ())
+               for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            continue
+        dx, dy = ahead[direction]
+        nx, ny = x + dx, y + dy
+        if not (0 <= nx < proj.width and 0 <= ny < proj.height):
+            nx, ny = x, y
+        plan.put(nx, ny, z + 1, "Floor", DECK_FLOOR)
+        deck.setdefault(z + 1, set()).add((nx, ny))
+        plan.clear_veg.add((nx, ny))
 
 
 def _rail(plan: Plan, tiles: set, footprint: set, z: int) -> None:
@@ -408,9 +458,8 @@ def rail_water(plan: Plan, landscape, water_colour) -> None:
     w, h = landscape.size
     for shape in plan.water_rails:
         x0, y0, x1, y1 = (int(math.floor(v)) for v in shape.bounds)
-        tiles = {(x, y) for y in range(max(0, y0), min(h, y1 + 1))
-                 for x in range(max(0, x0), min(w, x1 + 1))
-                 if shape.contains(Point(x + 0.5, y + 0.5))}
+        tiles = set(_covered_tiles(shape, max(0, x0), max(0, y0),
+                                   min(w, x1 + 1), min(h, y1 + 1)))
         for x, y in tiles:
             for (nx, ny), (ex, ey, side) in (((x - 1, y), (x, y, "W")), ((x + 1, y), (x + 1, y, "W")),
                                              ((x, y - 1), (x, y, "N")), ((x, y + 1), (x, y + 1, "N"))):
@@ -451,28 +500,48 @@ MAX_MONUMENT_M2 = 900
 # ordinary housing - thinned like a house, grown like a house and furnished
 # with a sofa and two bedrooms. They are built as what they are instead, and
 # taken off the building list the way an obelisk already is.
-TOWER_MAN_MADE = {"water_tower", "lighthouse", "windmill", "tower"}
+TOWER_MAN_MADE = {"water_tower", "lighthouse", "windmill", "tower", "silo",
+                 "grain_elevator"}
 # man_made=tower is also every phone mast and floodlight there is, and a
 # hundred concrete blocks up the hillside is not a landmark. Only the towers
 # somebody would give directions by.
 TOWER_TYPES = {"clock", "bell_tower", "observation", "watchtower", "defensive",
-               "campanile", "cooling", "water_tower"}
+               "campanile", "cooling", "water_tower", "spire"}
+# A bell tower is a church's, and is called what it is: a steeple, so that it
+# gets a spire and not the flat top every other man_made=tower gets.
+STEEPLE_TYPES = {"bell_tower", "campanile", "spire"}
 # How tall each stands when OpenStreetMap does not say, in storeys.
-TOWER_LEVELS = {"water_tower": 6, "lighthouse": 7, "windmill": 4, "tower": 5}
+TOWER_LEVELS = {"water_tower": 6, "lighthouse": 7, "windmill": 4, "tower": 5,
+                "steeple": 6, "silo": 6, "pylon": 5}
 # A tower is tall, not broad: past this the footprint is the base it stands on
 # and the shaft rises from the middle of it.
 TOWER_SHAFT = 3
 
 
 def tower_kind(tags: dict) -> str | None:
-    """water_tower, lighthouse, windmill or tower; None for anything else."""
+    """water_tower, lighthouse, windmill, tower, steeple, silo or pylon; None else.
+
+    The last two are not towers of a town but landmarks all the same: a grain
+    silo stands over the yard it is on, and a transmission tower is one of the
+    few things seen over a county line, so they are built as their own
+    silhouettes rather than left out of the map (an untagged silo is on
+    knoxbuild/build.py's list of things that are not buildings).
+    """
+    if (tags.get("power") or "").lower() == "tower":
+        return "pylon"                     # a transmission tower, power=tower
     made = (tags.get("man_made") or "").lower()
     if made not in TOWER_MAN_MADE:
         made = (tags.get("building") or "").lower()
         if made not in TOWER_MAN_MADE:
             return None
-    if made == "tower" and (tags.get("tower:type") or "").lower() not in TOWER_TYPES:
-        return None
+    if made in {"silo", "grain_elevator"}:
+        return "silo"
+    if made == "tower":
+        kind = (tags.get("tower:type") or "").lower()
+        if kind in STEEPLE_TYPES:
+            return "steeple"
+        if kind not in TOWER_TYPES:
+            return None
     return made
 
 
@@ -572,7 +641,10 @@ def plan_monuments(feats: list, proj, meters_per_tile: float, plan: Plan) -> Non
             continue
         if "building" in feat.tags:
             plan.not_buildings.add(id(feat))
-        plan.paving.append(shape.buffer(1.0, join_style=2))
+        if kind == "tower" and tower_kind(feat.tags) not in ("silo", "pylon"):
+            # A silo stands on the yard it serves and a mast on the verge: a
+            # paved square round either would be a plaza in a wheat field.
+            plan.paving.append(shape.buffer(1.0, join_style=2))
         {"arch": _arch, "column": _column, "statue": _statue,
          "fountain": _fountain, "stone": _stone, "tower": _tower}[kind](plan, shape, feat.tags)
         plan.monuments += 1
@@ -580,8 +652,7 @@ def plan_monuments(feats: list, proj, meters_per_tile: float, plan: Plan) -> Non
 
 def _cells(shape) -> list[tuple[int, int]]:
     x0, y0, x1, y1 = (int(math.floor(v)) for v in shape.bounds)
-    cells = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)
-             if shape.contains(Point(x + 0.5, y + 0.5))]
+    cells = list(_covered_tiles(shape, x0, y0, x1 + 1, y1 + 1))
     if not cells:
         c = shape.centroid
         cells = [(int(c.x), int(c.y))]
@@ -623,11 +694,12 @@ def _column(plan: Plan, shape, tags: dict) -> None:
 def _tower(plan: Plan, shape, tags: dict) -> None:
     """A shaft rising from its footprint, topped the way its kind is known by.
 
-    A water tower is a tank on legs, so the shaft is narrow all the way and the
-    last two storeys spread back out to the whole footprint. The rest stand on
-    their base: the shaft rises from the middle and what is left of the
-    footprint is a low plinth around it, which is a lighthouse or a mill seen
-    from across a town.
+    Seen from the far side of town - which is how these are seen, since nobody
+    walks into one - the silhouette is the whole of it: a tank on legs, a lamp
+    room on a shaft, a mill under its cap, a spire, a domed silo, a lattice
+    mast with its arms out. The same shaft is drawn for all of them with a
+    different top, so what a tower reads as is decided by its kind and nothing
+    else.
     """
     kind = tower_kind(tags) or "tower"
     cells = _cells(shape)
@@ -636,18 +708,53 @@ def _tower(plan: Plan, shape, tags: dict) -> None:
     shaft = [(x, y) for x, y in cells
              if abs(x - cx) <= half and abs(y - cy) <= half] or [(cx, cy)]
     height = max(2, min(8, _storeys(tags, TOWER_LEVELS.get(kind, 5))))
-    for z in range(height):
+    if kind == "pylon":
+        # A transmission tower is a mast, not a building: one square from the
+        # ground to the top, and two pairs of arms out along both axes below
+        # the highest wire, which is what makes it a pylon and not a flagpole.
+        for z in range(height):
+            plan.put(cx, cy, z, "Floor", BLOCK)
+        for z in (height - 3, height - 2):
+            if z < 0:
+                continue
+            for x in range(cx - half, cx + half + 1):
+                if x != cx:
+                    plan.put(x, cy, z, "Furniture", RAIL_W)
+            for y in range(cy - half, cy + half + 1):
+                if y != cy:
+                    plan.put(cx, y, z, "Furniture", RAIL_N)
+        return
+    # A spire narrows above the shaft, so the shaft itself stops short and the
+    # needle is drawn on top of nothing.
+    body = height - 2 if kind == "steeple" else height
+    for z in range(body):
         for x, y in shaft:
             plan.put(x, y, z, "Floor", BLOCK)
-    if kind == "water_tower":
+    if kind == "silo":
+        # A cylinder with a domed cap: wider than the shaft all the way up, so
+        # it stands as a drum over the farmyard rather than a needle.
+        for z in range(height):
+            for x, y in cells:
+                plan.put(x, y, z, "Floor", BLOCK)
+        plan.put(cx, cy, height, "Floor", PLINTH)
+    elif kind == "steeple":
+        # A spire: the shaft, then one square that rises to a point over the
+        # roof it stands beside.
+        for z in range(body, height):
+            plan.put(cx, cy, z, "Floor", BLOCK)
+        plan.put(cx, cy, height, "Floor", PLINTH)
+    elif kind == "water_tower":
         # The tank, wider than the legs it stands on.
         for z in range(max(0, height - 2), height):
             for x, y in cells:
                 plan.put(x, y, z, "Floor", BLOCK)
     else:
+        # A lighthouse or a mill: a shaft on its base, and a cap on top that a
+        # sawmill or a lamp room sits under.
         for x, y in cells:
             if (x, y) not in shaft:
                 plan.put(x, y, 0, "Floor", PLINTH)
+        plan.put(cx, cy, height, "Floor", PLINTH)
 
 
 def _statue(plan: Plan, shape, tags: dict) -> None:

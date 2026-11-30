@@ -50,7 +50,7 @@ LABELS = {"generate": "Generate map", "build": "Build", "compile": "Compile",
 def _parse(version: str) -> tuple[int, ...]:
     import re
 
-    return tuple(int(p) for p in re.findall(r"\d+", version or "")[:4]) or (0,)
+    return tuple(int(p) for p in re.findall(r"\d+", version or "")) or (0,)
 
 
 def _path(map_dir: str) -> str:
@@ -66,14 +66,22 @@ def read(map_dir: str) -> dict:
         return {}
 
 
-def stamp(map_dir: str, stage: str, version: str | None = None) -> None:
-    """Record that `stage` just ran, with this KnoxMap's version."""
+def stamp(map_dir: str, stage: str, version: str | None = None,
+          took: float | None = None) -> None:
+    """Record that `stage` just ran, with this KnoxMap's version.
+
+    `took` is how many seconds it took, when the caller timed it: it is what the
+    window's forecast for the next map is worked out from, and it costs a line
+    in a file that is already being written.
+    """
     if version is None:
         import knoxlog
         version = knoxlog.version()
     state = read(map_dir)
     stages = state.setdefault("stages", {})
     stages[stage] = {"version": version, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    if took is not None and took > 0:
+        stages[stage]["took"] = round(float(took), 1)
     # A step invalidates whatever was made from its output.
     for later in STAGES[STAGES.index(stage) + 1:]:
         stages.pop(later, None)
@@ -83,11 +91,24 @@ def stamp(map_dir: str, stage: str, version: str | None = None) -> None:
         pass          # a map whose stamp cannot be written still works
 
 
-def record_install(map_dir: str, mod_root: str, mod_id: str) -> None:
+def took(map_dir: str, stage: str) -> float | None:
+    """How long this map's last run of `stage` took, or None if it was not timed.
+
+    Maps stamped before durations were recorded have only `at`, and a guessed
+    stage has nothing at all - both read as unknown rather than as fast.
+    """
+    rec = (read(map_dir).get("stages") or {}).get(stage) or {}
+    value = rec.get("took")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return None
+
+
+def record_install(map_dir: str, mod_root: str, mod_id: str, title: str = "") -> None:
     """Remember which mod folder this map was installed into, so the window can
     show it, check it is current and take it out again."""
     state = read(map_dir)
-    state["installed"] = {"modRoot": mod_root, "modId": mod_id,
+    state["installed"] = {"modRoot": mod_root, "modId": mod_id, "title": title,
                           "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
     try:
         knoxfiles.write(_path(map_dir), state, indent=2)

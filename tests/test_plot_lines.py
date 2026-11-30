@@ -16,7 +16,7 @@ sys.path.insert(0, ukdirs.UK_SRC)
 sys.path.insert(0, os.path.join(ukdirs.UK_SRC, "ground"))
 
 from ground import plots2  # noqa: E402
-from knoxbuild import fences as F  # noqa: E402
+from knoxbuild import fences_uk as F  # noqa: E402
 
 
 def side_offsets(a, b, pts):

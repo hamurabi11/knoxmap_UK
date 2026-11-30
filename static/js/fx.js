@@ -4,6 +4,9 @@
 // area is chosen, a step starts or finishes, and this shows it. If this file
 // failed to load, the app would still work.
 
+/* exported fx */
+// Called from app.js and the windows. A linter checking one script cannot see
+// that anybody uses it, so the line above says so.
 const fx = (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -14,14 +17,16 @@ const fx = (() => {
   function resetFrom() {}
 
   // ---- messages -----------------------------------------------------------
-  function toast(kind, title, msg, ms = 5000) {
+  function toast(kind, title, msg, ms = 5000, { literal = false } = {}) {
     const box = $('#toasts');
     if (!box) return;
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
     el.innerHTML = '<b></b> <span></span>';
     el.querySelector('b').textContent = title;
-    el.querySelector('span').textContent = msg || '';
+    const message = el.querySelector('span');
+    if (literal) message.dataset.noTranslate = '';
+    message.textContent = msg || '';
     box.appendChild(el);
     const kill = () => el.remove();
     el.addEventListener('click', kill);
@@ -89,6 +94,17 @@ const fx = (() => {
   let clockTimer = null;
   let started = 0;
 
+  function formatLeft(seconds) {
+    const mins = Math.max(1, Math.round(seconds / 60));
+    if (mins < 60) return `${mins} min`;
+    return `${Math.floor(mins / 60)} h ${mins % 60} min`;
+  }
+
+  function setEta(etaSeconds) {
+    const el = $('#gen-eta');
+    if (el) el.textContent = etaSeconds ? ` · ~${formatLeft(etaSeconds)} left` : '';
+  }
+
   const overlay = {
     show() {
       const el = $('#gen-overlay');
@@ -96,6 +112,8 @@ const fx = (() => {
       $('.gen-kicker', el).textContent = 'Generating terrain';
       $('#gen-stage').textContent = 'Contacting OpenStreetMap…';
       $('#gen-detail').textContent = '';
+      setEta(0);
+      $('#gen-bar').parentElement.classList.remove('is-indeterminate');
       $('#gen-bar').style.width = '4%';
       started = Date.now();
       clearInterval(clockTimer);
@@ -105,29 +123,51 @@ const fx = (() => {
       }, 500);
     },
     update(p) {
+      $('#gen-bar').parentElement.classList.toggle('is-indeterminate', p.stage === 'osm' && p.total === 0);
+      setEta(p && p.etaSeconds);
       if (p.stage === 'osm') {
         const total = p.total || 1;
         const done = p.done || 0;
         $('#gen-stage').textContent = 'Downloading map data';
-        $('#gen-detail').textContent = total > 1 ? `Part ${done + 1} of ${total}` : '';
-        $('#gen-bar').style.width = `${Math.max(6, Math.round(8 + 62 * done / total))}%`;
+        $('#gen-detail').textContent = p.note || (total > 1 ? `Part ${done + 1} of ${total}` : '');
+        $('#gen-bar').style.width = p.total === 0 ? '35%'
+          : `${Math.max(6, Math.round(8 + 62 * done / total))}%`;
+      } else if (p.stage === 'roads') {
+        $('#gen-stage').textContent = 'Routing the roads';
+        $('#gen-detail').textContent = `${(p.done || 0).toLocaleString()} of ${(p.total || 0).toLocaleString()} stretches`
+          + (p.slowRoads ? ' · slow: the fast road router is missing' : '');
+        $('#gen-bar').style.width = `${Math.round(70 + 12 * (p.done || 0) / Math.max(1, p.total || 1))}%`;
+      } else if (p.stage === 'chunks') {
+        const done = p.done || 0;
+        const total = Math.max(1, p.total || 1);
+        $('#gen-stage').textContent = 'Drawing & stitching chunks';
+        $('#gen-detail').textContent = `${done.toLocaleString()} of ${total.toLocaleString()} chunks`;
+        $('#gen-bar').style.width = `${Math.round(82 + 17 * done / total)}%`;
       } else if (p.stage === 'render') {
         $('#gen-stage').textContent = 'Drawing the terrain';
-        $('#gen-detail').textContent = `${(p.features || 0).toLocaleString()} features`;
-        $('#gen-bar').style.width = '82%';
+        const featText = `${(p.features || 0).toLocaleString()} features`;
+        $('#gen-detail').textContent = p.note ? `${featText} · ${p.note}` : featText;
+        const pct = typeof p.fraction === 'number' && p.fraction > 0 && p.fraction < 1
+          ? Math.round(70 + 28 * p.fraction)
+          : 82;
+        $('#gen-bar').style.width = `${pct}%`;
       }
     },
     done(summary) {
+      $('#gen-bar').parentElement.classList.remove('is-indeterminate');
       $('.gen-kicker').textContent = 'Done';
       $('#gen-stage').textContent = summary || '';
       $('#gen-detail').textContent = '';
+      setEta(0);
       $('#gen-bar').style.width = '100%';
       this.hide(600);
     },
     fail(message) {
+      $('#gen-bar').parentElement.classList.remove('is-indeterminate');
       $('.gen-kicker').textContent = 'Failed';
-      $('#gen-stage').textContent = message.length > 160 ? message.slice(0, 157) + '…' : message;
+      $('#gen-stage').textContent = message;
       $('#gen-detail').textContent = '';
+      setEta(0);
       this.hide(2500);
     },
     hide(delay = 0) {
@@ -174,7 +214,12 @@ const fx = (() => {
   // ---- basemaps -------------------------------------------------------------
   function mapExtras() {
     if (typeof map === 'undefined') return;
-    const attribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+    // pywebview sends new-tab links to the system browser. Keep Leaflet's
+    // default attribution text and flag when changing its link target.
+    const external = 'target="_blank" rel="noopener noreferrer"';
+    const control = map.attributionControl;
+    control.setPrefix(control.options.prefix.replace('<a ', `<a ${external} `));
+    const attribution = `© <a href="https://www.openstreetmap.org/copyright" ${external}>OpenStreetMap</a> contributors`;
     const layers = {
       streets: L.tileLayer('/tiles/{z}/{x}/{y}.png', { maxZoom: 19, attribution }),
       // The same tiles, darkened in CSS.
@@ -231,7 +276,12 @@ const fx = (() => {
     });
     root.querySelectorAll('.dice').forEach(d => {
       d.addEventListener('click', () => {
-        d.parentElement.querySelector('input').value = Math.floor(Math.random() * 999999) + 1;
+        const input = d.parentElement.querySelector('input');
+        input.value = Math.floor(Math.random() * 999999) + 1;
+        // Setting a value from code fires nothing, and the Forest preview and
+        // the re-apply notice both listen for the change.
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
       });
     });
   }
@@ -349,9 +399,8 @@ const fx = (() => {
     const older = versionBefore(versionParts(item.version), versionParts(current));
     if (older && versionBefore(versionParts(item.version), VERSION_MENU_SINCE)) {
       const ok = window.confirm(
-        `KnoxMap ${item.version} has no version menu. To come back, download the newest ` +
-        'KnoxMap from GitHub, or set "auto_update" to true in knoxmap_config.json. ' +
-        `Go back to ${item.version}?`);
+        i18n.t('KnoxMap {version} has no version menu. To return, download the latest KnoxMap from GitHub, or set "auto_update" to true in knoxmap_config.json.', { version: item.version })
+        + '\n\n' + i18n.t('Go back to {version}?', { version: item.version }));
       if (!ok) return;
     }
     for (const b of document.querySelectorAll('#versionList button')) b.disabled = true;
@@ -404,8 +453,7 @@ const fx = (() => {
     } else if (!data.managed) {
       versionNote('This copy of KnoxMap is a git checkout: switch versions with git.');
     } else if (!data.auto_update && !keepNote) {
-      versionNote('Automatic updates are off while you are on an older version. ' +
-                  'Choose the newest to turn them back on.');
+      versionNote('Automatic updates are off while you are on an older version. Choose the newest to turn them back on.');
     }
     for (const item of data.releases) {
       const li = document.createElement('li');

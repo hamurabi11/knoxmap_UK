@@ -42,7 +42,7 @@ class Cell:
         (nr,) = struct.unpack_from("<I", d, o); o += 4
         for _ in range(nr):
             e = d.index(b"\n", o); name = d[o:e].decode("latin-1"); o = e + 1
-            z, k = struct.unpack_from("<2I", d, o); o += 8
+            z, k = struct.unpack_from("<iI", d, o); o += 8      # a room's level signed: basements
             rects = [struct.unpack_from("<4I", d, o + 16 * j) for j in range(k)]; o += 16 * k
             (m,) = struct.unpack_from("<I", d, o); o += 4
             objs = [struct.unpack_from("<3I", d, o + 12 * j) for j in range(m)]; o += 12 * m
@@ -97,7 +97,7 @@ class Cell:
         h += struct.pack("<4i", self.fields[0], self.fields[1], self.min_z, self.max_z)
         h += struct.pack("<I", len(self.rooms))
         for name, z, rects, objs in self.rooms:
-            h += name.encode("latin-1") + b"\n" + struct.pack("<2I", z, len(rects))
+            h += name.encode("latin-1") + b"\n" + struct.pack("<iI", z, len(rects))
             for r in rects:
                 h += struct.pack("<4I", *r)
             h += struct.pack("<I", len(objs))

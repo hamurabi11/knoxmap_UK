@@ -4,6 +4,7 @@
  "grade": "II*",
  "osm_id": "624092130u2",
  "join": ["624092130u1"],
+ "described_on": "Odiham_town_graph",
  "origin": [442, 1024],
  "size": [18, 13],
  "hall": false,

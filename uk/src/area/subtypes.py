@@ -28,6 +28,8 @@ SUBTYPES = {
     # Georgian and Regency, 1714-1837
     "georgian_townhouse": ("georgian", "town house: symmetrical, sashes, parapet or hipped roof"),
     "georgian_house": ("georgian", "detached or rural Georgian house / Regency villa"),
+    # old town-centre terrace, before 1900 (Church Street, Alton: user, 2026-11-16)
+    "town_cottage": ("georgian", "painted-render cottage in an old town-centre terrace: flush to the pavement, plain tile, casements"),
     # Victorian, 1837-1901
     "vic_terrace": ("victorian", "terrace with rear outrigger (flat or bay fronted)"),
     "vic_villa": ("victorian", "semi or detached villa"),
@@ -82,7 +84,18 @@ SOCIAL_SHARE = 0.5        # a building's certificates this share social tenancie
 DEV_SOCIAL_SHARE = 0.3    # ...or its development's this share (Right to Buy sold many since)
 TALL_FLOOR_M = 2.75       # median EPC floor height this tall or more: a Georgian or Victorian house
 TERRACES = ("terrace_row", "mid_terrace", "end_terrace")
+# A town cottage (town_cottage): a small two-storey pre-1900 terrace house on the
+# street line in the old core, which the data shows as listed buildings near it
+# (NHLE points, assign_types: nhle_150m), never a landuse zone (user, 2026-11-16).
+COTTAGE_SETBACK_M = 6.0   # buildings.csv setback_m (to the road's centre line): Church Street's row 3.7-5.4
+COTTAGE_MAX_M2 = 75.0     # footprint (Church Street's corner house 72 m2; its mid-terrace 31-47)
+COTTAGE_NHLE_M = 150.0    # NHLE list entries within this far...
+COTTAGE_NHLE_N = 4        # ...at least this many (Church Street: 9; Alton's 130 lie in its old streets)
 SEMIS = ("semi", "semi_pair")
+# (flats2 package, 2026-11-17) A building whose certificates say "House" (or "Bungalow") is houses,
+# though its outline holds several addresses (multi_unit): a terrace row drawn as one outline. Only
+# a Flat or Maisonette certificate, or several addresses with no house certificate, make it flats.
+HOUSE_CERTS = ("House", "Bungalow")
 
 # Project Zomboid is set in 1993 (the Knox Event, July 1993): a building put
 # up since looks as one of the 1990s would (user, 2026-10-19). Its sub-type is
@@ -116,13 +129,22 @@ def _year_type(year: int) -> str | None:
     return None
 
 
-def listed_subtype(b: dict, reading) -> tuple[str, str] | None:
-    """A listed building's sub-type from its listing's date and features."""
+def listed_subtype(b: dict, reading, storeys: int | None = None) -> tuple[str, str] | None:
+    """A listed building's sub-type from its listing's date and features
+    (`storeys` the LiDAR's, where the listing gives none)."""
     if reading is None or not reading.era:
         return None
     year = reading.era
     kind = _year_type(year)
     terrace = b["form"] in TERRACES or (b.get("setback_m") is not None and b["setback_m"] <= 4)
+    # A small rendered / colour-washed Georgian or brick vernacular terrace house of
+    # two storeys: a town cottage (Church Street, Alton). Not the big ones (the Swan
+    # Hotel, a chapel, High Street town houses of 100 m2 and more), judged by the
+    # listing's biggest outline (assign_types: list_max_m2), so a listing's outlines agree.
+    rendered = reading.has("wall.render", "any") or reading.has("wall.painted_brick", "any")
+    plain = not any(reading.has(f, "any") for f in ("roof.thatch", "wall.timber_frame", "wall.flint"))
+    if terrace and rendered and plain and kind in ("vernacular", "georgian") and             (reading.storeys or storeys) == 2 and             (b.get("list_max_m2") or b.get("area_m2") or 0) <= COTTAGE_MAX_M2:
+        return "town_cottage", f"listing c.{year}, rendered terrace of 2 storeys"
     if kind == "vernacular" or (kind == "georgian" and reading.has("wall.timber_frame", "any")):
         if reading.has("roof.thatch", "any"):
             return "vern_thatched", f"listing c.{year}, thatch"
@@ -171,7 +193,7 @@ def subtype_of(b: dict, reading=None, roof: dict | None = None, dev_social: floa
     if b["form"] == "non_residential":
         return "non_domestic", "form"
     if b.get("listed_grade"):
-        got = listed_subtype(b, reading)
+        got = listed_subtype(b, reading, int((roof or {}).get("storeys_lidar") or 0) or None)
         if got:
             return got
     era = b.get("era") or ""
@@ -184,7 +206,8 @@ def subtype_of(b: dict, reading=None, roof: dict | None = None, dev_social: floa
     terrace = b["form"] in TERRACES or "terrace" in epc_form
     semi = b["form"] in SEMIS or "semi" in epc_form
     bungalow = b.get("epc_type") == "Bungalow" or storeys == 1
-    flats = b.get("epc_type") in ("Flat", "Maisonette") or b["form"] == "multi_unit"
+    flats = b.get("epc_type") in ("Flat", "Maisonette") or (b["form"] == "multi_unit"
+                                                            and b.get("epc_type") not in HOUSE_CERTS)
     social_n = b.get("epc_social") or 0.0
     social = social_n >= SOCIAL_SHARE or dev_social >= DEV_SOCIAL_SHARE
     why_social = f"social {social_n:.0%} / development {dev_social:.0%}"
@@ -204,6 +227,8 @@ def subtype_of(b: dict, reading=None, roof: dict | None = None, dev_social: floa
         tall = floor_h >= TALL_FLOOR_M or (storeys or 0) >= 3
         if tall and terrace and (b.get("setback_m") or 99) <= 4:
             return "georgian_townhouse", f"pre-1900, tall ({floor_h or storeys}), on the street line"
+        if terrace and not tall and (storeys or 2) <= 2 and (b.get("setback_m") or 99) <= COTTAGE_SETBACK_M                 and b["area_m2"] <= COTTAGE_MAX_M2 and (b.get("nhle_150m") or 0) >= COTTAGE_NHLE_N:
+            return "town_cottage", f"pre-1900 small terrace on the street line, {b['nhle_150m']} listed within {COTTAGE_NHLE_M:.0f} m"
         if terrace:
             return "vic_terrace", "pre-1900 terrace"
         if (b.get("epc_floor_m2") or 0) >= 130 or b["area_m2"] >= 120 or tall:

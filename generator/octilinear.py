@@ -29,7 +29,7 @@ forty tiles away from the road it led to.
 
 What is left is a town that reads like the real one, laid out like the game's.
 
-"Grid where buildings are" (the setting's third choice, straight_roads 2): a
+"Grid where buildings are" (KnoxMap UK, straight_roads GRID_BUILT_MODE): a
 stretch with buildings beside it (BUILT_TILES of an outline) is held along one
 of the grid's two directions only - no diagonal, the corners square - since
 the buildings are laid on the grid and a street of them on the diagonal ran
@@ -37,9 +37,16 @@ across their fronts. A built stretch more than BUILT_ANGLE off the grid is
 drawn as a stair of grid runs (STAIR_RUN tiles a run) along its real line. The
 roads between the built-up stretches keep the 45-degree runs and corners that
 join them up.
+
+The setting's choices 2 and 3 route the roads instead (generator/roadgraph:
+vanilla's sixteen directions and its own street shapes). The renderer saves
+the result as <map>_roadgraph.json and every later step that needs the roads
+where the renderer drew them reads that file back (replay) rather than
+working them out again.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 
@@ -78,7 +85,21 @@ WELD_TILES = 1.5               # a road end this near another road joins it
 WELD_LANE_TILES = 6.0          # ...a service lane's end (it stops at the kerb)
 PATH_REACH_TILES = 6.0         # a path end this near a road stays at that distance
 PATH_CATEGORIES = {"dirt_path", "paved_path"}
-BUILT_TILES = 12.0             # a stretch this near a building's outline is on the grid (straight_roads 2)
+# Upstream 1.8.5.8's "Knox County straight (clean)" choice of straight_roads (its default):
+# straightening with the short kinks between runs squared off (straighten_roads clean).
+CLEAN_MODE = 4
+# KnoxMap UK's "grid where buildings are" choice of straight_roads. It was 2 until upstream
+# 1.8 gave 2 and 3 to its routed roads (2026-11-09), then 4 until upstream 1.8.5.8 gave 4 to
+# CLEAN_MODE (2026-11-12); no map of ours was made with it. An info.json that says 4 on a map
+# of ours from before then is read as this (road_layout).
+# Then 5, until upstream 1.8.7 gave 5 to its "Vanilla 45 degree grid" (2026-11-28): negative
+# now, as upstream numbers its choices upwards and cannot take it again.
+GRID_BUILT_MODE = -1
+# In info.json: which numbering its straight_roads is in (road_layout). Handover.py wrote "uk"
+# from 2026-11-12 (5 ours); the renderer writes FORK_NUMBERING from 2026-11-28 (-1 ours).
+FORK_MARKER = "straight_roads_fork"
+FORK_NUMBERING = 2
+BUILT_TILES = 12.0             # a stretch this near a building's outline is on the grid (GRID_BUILT_MODE)
 BUILT_ANGLE = 22.5             # ...and one further than this off the grid a stair of grid runs
 STAIR_RUN = 40.0               # tiles a run of such a stair (long, so it reads as a street, not a saw)
 BUILT_SIMPLIFY_TILES = 8.0     # ...its wiggles smoothed this far first: a gently curving built street
@@ -99,34 +120,10 @@ def _from_road_graph(features: list, path: str, proj, classify, is_polygon) -> i
     along the roads, where they were and where the graph put them) moves
     everything else with the roads near it, as straightening does; without
     it nothing else moves. Set KNOXMAP_ROAD_GRAPH to the file for every step
-    that straightens the roads, or they disagree."""
-    import json
+    that straightens the roads, or they disagree. Upstream's own road graph
+    (1.8, from our fork) reads the same file format: apply_road_graph."""
     with open(path, encoding="utf-8") as fh:
-        graph = json.load(fh)
-    ways = {int(k): v for k, v in graph["ways"].items()}
-    drop = set(graph.get("drop", []))
-    kept, roads, real_lines, road_nodes = [], [], [], set()
-    for f in features:
-        if f.kind == "way" and f.osm_id in drop:
-            continue
-        g = ways.get(f.osm_id) if f.kind == "way" else None
-        if g:
-            before = list(f.geometry)
-            road_nodes |= {_key(lat, lon) for lat, lon in before}
-            f.geometry = [tuple(p) for p in g["geometry"]]
-            f.tags = {**f.tags, **g.get("tags", {})}
-            roads.append(f)
-            real_lines.append(([proj.to_px(lat, lon) for lat, lon in before],
-                               [proj.to_px(lat, lon) for lat, lon in f.geometry]))
-        kept.append(f)
-    features[:] = kept
-    if graph.get("shift") and proj is not None:
-        samples = []
-        for la0, lo0, la1, lo1 in graph["shift"]:
-            p0, p1 = np.array(proj.to_px(la0, lo0)), np.array(proj.to_px(la1, lo1))
-            samples.append((p0, p1 - p0))
-        _carry(features, roads, proj, classify, is_polygon, displacement(samples, proj), real_lines, road_nodes)
-    return len(roads)
+        return apply_road_graph(features, json.load(fh), proj, classify, is_polygon)
 
 
 def _key(lat: float, lon: float) -> tuple[int, int]:
@@ -208,6 +205,47 @@ def _tidy(path: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return out
 
 
+def _de_dogleg(path: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Two straight runs a tile apart are one run.
+
+    The fit puts a long street's halves on neighbouring grid lines more often
+    than it should, and the step between them reads in game as the road
+    shifting sideways for no reason. Everything from the step on moves back
+    onto the line it came from, so the street runs straight through.
+    """
+    out = [tuple(p) for p in path]
+    i = 1
+    while i <= len(out) - 2:
+        a, b, c = out[i - 1], out[i], out[i + 1]
+        step = (b[0] - a[0], b[1] - a[1])
+        ahead = (c[0] - b[0], c[1] - b[1])
+        step_len = abs(step[0]) + abs(step[1])
+        is_ortho_step = step_len == 1 or (
+            step_len == 2 and (step[0] == 0 or step[1] == 0)
+        )
+        min_ahead = 3 if step_len == 1 else 6
+        is_ortho_ahead = (step[0] * ahead[0] + step[1] * ahead[1] == 0
+                          and abs(ahead[0]) + abs(ahead[1]) >= min_ahead)
+        is_diag_ahead = (abs(ahead[0]) == abs(ahead[1]) >= min_ahead
+                         and step[0] * ahead[0] >= 0
+                         and step[1] * ahead[1] >= 0)
+        if is_ortho_step and ahead != step \
+                and (is_ortho_ahead or is_diag_ahead):
+            dx, dy = -step[0], -step[1]
+            # the run after the step, up to where it turns: that run moves
+            # onto the line, and the road carries on from the same corner.
+            last = i + 1
+            while last + 1 < len(out) and \
+                    (out[last + 1][0] - out[last][0], out[last + 1][1] - out[last][1]) == ahead:
+                last += 1
+            for j in range(i, last + 1):
+                out[j] = (out[j][0] + dx, out[j][1] + dy)
+            del out[i]
+            continue
+        i += 1
+    return out
+
+
 def _rigid(f, px: list) -> bool:
     """Whether this road is left exactly as it was drawn: a roundabout, or any
     small closed loop, which has no straight sides to fit."""
@@ -281,12 +319,32 @@ def _blur(a: np.ndarray, radius: int) -> np.ndarray:
     return a
 
 
-def _round_together(moved: np.ndarray, segs: np.ndarray, normals: np.ndarray) -> list:
+def _round_together(moved: np.ndarray, segs: np.ndarray, normals: np.ndarray, original: np.ndarray, pinned: np.ndarray, clean: bool = False) -> list:
     """Whole tiles for the points, the same row for every point along one
     east-west run, the same column along a north-south one and the same
     diagonal along a diagonal one - rounded one at a time, the ends of a long
     straight road can land either side of a tile edge, and it jogs."""
     n = len(moved)
+    cap = MAX_MOVE_TILES * (1.35 if clean else 1.0)
+    reach = cap / math.sqrt(2)
+    lower = np.ceil(original - reach).astype(int)
+    upper = np.floor(original + reach).astype(int)
+    orig_down = original[:, 0] - original[:, 1]
+    orig_up = original[:, 0] + original[:, 1]
+    down_lo = np.ceil(orig_down - cap).astype(int)
+    down_hi = np.floor(orig_down + cap).astype(int)
+    up_lo = np.ceil(orig_up - cap).astype(int)
+    up_hi = np.floor(orig_up + cap).astype(int)
+    if pinned is not None:
+        lower[pinned] = upper[pinned] = np.rint(original[pinned]).astype(int)
+        down_lo[pinned] = down_hi[pinned] = (lower[pinned, 0] - lower[pinned, 1])
+        up_lo[pinned] = up_hi[pinned] = (lower[pinned, 0] + lower[pinned, 1])
+    bounds = {
+        "row": [list(lower[:, 1]), list(upper[:, 1])],
+        "col": [list(lower[:, 0]), list(upper[:, 0])],
+        "down": [list(down_lo), list(down_hi)],
+        "up": [list(up_lo), list(up_hi)],
+    }
     parent = {kind: list(range(n)) for kind in ("row", "col", "down", "up")}
 
     def find(kind, a):
@@ -296,7 +354,9 @@ def _round_together(moved: np.ndarray, segs: np.ndarray, normals: np.ndarray) ->
             a = p[a]
         return a
 
-    for (a, b), (nx, ny) in zip(segs, normals):
+    order = sorted(range(len(segs)), key=lambda i: -math.dist(original[segs[i, 0]], original[segs[i, 1]]))
+    for edge in order:
+        (a, b), (nx, ny) = segs[edge], normals[edge]
         if abs(nx) < 1e-9:
             kind = "row"                  # runs along x: normal is (0, ±1)
         elif abs(ny) < 1e-9:
@@ -307,6 +367,12 @@ def _round_together(moved: np.ndarray, segs: np.ndarray, normals: np.ndarray) ->
             kind = "up"                   # along (-1, 1): x + y is constant
         ra, rb = find(kind, int(a)), find(kind, int(b))
         if ra != rb:
+            if kind in bounds:
+                lo, hi = bounds[kind]
+                left, right = max(lo[ra], lo[rb]), min(hi[ra], hi[rb])
+                if left > right:
+                    continue
+                lo[rb], hi[rb] = left, right
             parent[kind][ra] = rb
 
     def shared(kind, values):
@@ -314,12 +380,11 @@ def _round_together(moved: np.ndarray, segs: np.ndarray, normals: np.ndarray) ->
         for k in range(n):
             groups.setdefault(find(kind, k), []).append(values[k])
         mean = {g: round(sum(v) / len(v)) for g, v in groups.items()}
-        # Only where the run really did come out straight. A road the fit
-        # could not straighten - because straightening it would have dragged
-        # it off the map it is a model of - was still averaged onto one row
-        # here, which moved it bodily sideways and left the roads it met
-        # behind. That run keeps its own shape and is rounded point by point.
-        together = {g: len(v) > 1 and max(abs(x - mean[g]) for x in v) <= ROUND_SPREAD
+        # Axis and diagonal runs share a tile offset within their movement bounds.
+        if kind in bounds:
+            lo, hi = bounds[kind]
+            mean = {g: min(hi[g], max(lo[g], m)) for g, m in mean.items()}
+        together = {g: len(v) > 1 and (kind in bounds or max(abs(x - mean[g]) for x in v) <= ROUND_SPREAD)
                     for g, v in groups.items()}
         return ([mean[find(kind, k)] for k in range(n)],
                 [together[find(kind, k)] for k in range(n)])
@@ -334,9 +399,26 @@ def _round_together(moved: np.ndarray, segs: np.ndarray, normals: np.ndarray) ->
         y = row[k] if in_row[k] else round(ys[k])
         if in_col[k]:
             x = col[k]
+            if not in_row[k]:
+                if in_down[k]:
+                    y = x - down[k]
+                elif in_up[k]:
+                    y = up[k] - x
         elif in_down[k]:
+            if not in_row[k] and not in_up[k]:
+                y = round((xs[k] + ys[k] - down[k]) / 2)
+                lo_y = max(lower[k, 1], lower[k, 0] - down[k])
+                hi_y = min(upper[k, 1], upper[k, 0] - down[k])
+                if lo_y <= hi_y:
+                    y = min(hi_y, max(lo_y, y))
             x = down[k] + y
         elif in_up[k]:
+            if not in_row[k]:
+                y = round((ys[k] - xs[k] + up[k]) / 2)
+                lo_y = max(lower[k, 1], up[k] - upper[k, 0])
+                hi_y = min(upper[k, 1], up[k] - lower[k, 0])
+                if lo_y <= hi_y:
+                    y = min(hi_y, max(lo_y, y))
             x = up[k] - y
         else:
             x = round(xs[k])
@@ -344,6 +426,8 @@ def _round_together(moved: np.ndarray, segs: np.ndarray, normals: np.ndarray) ->
             # Where two diagonals cross, both hold.
             y = (up[k] - down[k]) // 2
             x = down[k] + y
+        x = min(upper[k, 0], max(lower[k, 0], x))
+        y = min(upper[k, 1], max(lower[k, 1], y))
         out.append((int(x), int(y)))
     return out
 
@@ -519,29 +603,145 @@ def _in_built(built: np.ndarray, pa, pb) -> bool:
     return on >= 4
 
 
-def _grid_mode(map_dir: str | None) -> bool:
-    """Whether the map was drawn with "grid where buildings are" (info.json straight_roads 2)."""
+def road_layout(info: dict) -> int:
+    """The Road layout (straight_roads) a map was drawn with, from its info.json, in
+    today's numbering. KnoxMap UK, 2026-11-12 (merging upstream 1.8.5.8): 4 was our
+    "grid where buildings are" until upstream gave 4 to its "Knox County straight
+    (clean)"; ours was 5 from then, and is -1 (GRID_BUILT_MODE) now. An info.json that says 4 is upstream's
+    clean mode, unless it is an older map of ours: one Building_types' handover.py
+    made ("road_graph" in it) before handover started writing FORK_MARKER, the mark
+    that its straight_roads is in today's numbering. (Handover renders with 1, so in
+    practice no map of ours says 4; and a road-graph map draws its roads from its
+    graph whichever straightening mode it names. The rule is there so that an old 4
+    can never be read as the clean mode on a map of ours.)"""
+    mode = int(info.get("straight_roads") or 0)
+    if mode == CLEAN_MODE and info.get("road_graph") and not info.get(FORK_MARKER):
+        return GRID_BUILT_MODE
+    # 5 was ours until upstream 1.8.7's Vanilla 45 degree grid: a map our renderer made before
+    # then says so by its "warp" key (always written, None without one) and no numbering.
+    if mode == 5 and info.get(FORK_MARKER) != FORK_NUMBERING and ("warp" in info or info.get("road_graph")):
+        return GRID_BUILT_MODE
+    return mode
+
+
+def _map_layout(map_dir: str | None) -> int:
+    """road_layout of the map in map_dir (0 if it has no readable info.json)."""
     if not map_dir:
-        return False
-    import json
+        return 0
     name = os.path.basename(os.path.normpath(map_dir))
     try:
         with open(os.path.join(map_dir, f"{name}_info.json"), encoding="utf-8") as f:
-            return int(json.load(f).get("straight_roads") or 0) == 2
+            return road_layout(json.load(f))
     except (OSError, ValueError, TypeError):
-        return False
+        return 0
 
 
-def straighten_roads(features: list, proj, classify, is_polygon, map_dir: str | None = None,
-                     grid_built: bool | None = None) -> int:
+def _square_short_bends(p0, segs, normals, pinned, clean: bool = False):
+    """Square small kinks between long grid runs, keeping major diagonals."""
+    lengths = np.linalg.norm(p0[segs[:, 1]] - p0[segs[:, 0]], axis=1)
+    axial = np.min(np.abs(normals), axis=1) < 1e-9
+    incident = {}
+    all_incident = {}
+    for i, (a, b) in enumerate(segs):
+        all_incident.setdefault(a, []).append(i)
+        all_incident.setdefault(b, []).append(i)
+        if axial[i]:
+            incident.setdefault(a, []).append(i)
+            incident.setdefault(b, []).append(i)
+    out = normals.copy()
+    max_kink = MAX_MOVE_TILES * (2.0 if clean else 1.0)
+    ratio = 1.5 if clean else 2.0
+    for i, (a, b) in enumerate(segs):
+        if lengths[i] > max_kink or pinned[a] or pinned[b]:
+            continue
+        if not axial[i]:
+            before = [j for j in incident.get(a, ()) if j != i and lengths[j] >= ratio * lengths[i]]
+            after = [j for j in incident.get(b, ()) if j != i and lengths[j] >= ratio * lengths[i]]
+            if before and after:
+                j = max(before + after, key=lambda j: lengths[j])
+                out[i] = normals[j]
+                continue
+        # Also straighten a short kink (axial or diagonal) sandwiched between
+        # two longer runs that share the same direction.
+        for j in all_incident.get(a, ()):
+            if j == i or lengths[j] < ratio * lengths[i]:
+                continue
+            for k in all_incident.get(b, ()):
+                if k == i or lengths[k] < ratio * lengths[i]:
+                    continue
+                if abs(float(np.dot(normals[j], normals[k]))) > 1.0 - 1e-6:
+                    out[i] = normals[j]
+                    break
+    return out
+
+
+def _align_snapped_segments(snapped: list[tuple[int, int]], road_vertices: list[list[int]],
+                            rigid: list[bool], p0: np.ndarray, pinned: np.ndarray,
+                            clean: bool = False) -> None:
+    """Eliminate 1-3 tile residual cross-axis shifts along straight and diagonal
+    road segments when an unpinned internal vertex can sit on the exact line."""
+    v_uses: dict[int, int] = {}
+    for held, verts in zip(rigid, road_vertices):
+        if held:
+            continue
+        for idx, v in enumerate(verts):
+            v_uses[v] = v_uses.get(v, 0) + (2 if idx in (0, len(verts) - 1) else 1)
+
+    max_err = 4 if clean else 2
+    cap = MAX_MOVE_TILES
+    for held, verts in zip(rigid, road_vertices):
+        if held or len(verts) < 2:
+            continue
+        for u, v in zip(verts, verts[1:]):
+            if u == v:
+                continue
+            ax, ay = snapped[u]
+            bx, by = snapped[v]
+            dx, dy = bx - ax, by - ay
+            adx, ady = abs(dx), abs(dy)
+            if adx == 0 or ady == 0 or adx == ady:
+                continue
+            axial_err = min(adx, ady)
+            diag_err = abs(adx - ady)
+            if axial_err <= max_err and max(adx, ady) >= 3 * axial_err:
+                for target, ref in ((v, (ax, ay)), (u, (bx, by))):
+                    if pinned[target] or (not clean and v_uses.get(target, 0) > 1):
+                        continue
+                    nx = ref[0] if adx < ady else snapped[target][0]
+                    ny = ref[1] if ady < adx else snapped[target][1]
+                    if math.hypot(nx - p0[target, 0], ny - p0[target, 1]) <= cap:
+                        snapped[target] = (int(nx), int(ny))
+                        break
+            elif diag_err <= max_err and min(adx, ady) >= 2 * diag_err:
+                sx = 1 if dx > 0 else -1
+                sy = 1 if dy > 0 else -1
+                for target, origin, sign in ((v, (ax, ay), 1), (u, (bx, by), -1)):
+                    if pinned[target] or (not clean and v_uses.get(target, 0) > 1):
+                        continue
+                    tx, ty = snapped[target]
+                    step = round((abs(tx - origin[0]) + abs(ty - origin[1])) / 2)
+                    nx = origin[0] + sign * sx * step
+                    ny = origin[1] + sign * sy * step
+                    if math.hypot(nx - p0[target, 0], ny - p0[target, 1]) <= cap:
+                        snapped[target] = (int(nx), int(ny))
+                        break
+
+
+def straighten_roads(features: list, proj, classify, is_polygon, clean: bool | None = None,
+                     map_dir: str | None = None, grid_built: bool | None = None) -> int:
     """Redraw the roads in `features` and move the rest of the town with them,
     in place. Returns how many roads were redrawn. map_dir: the map they are
     for - its road graph, if it was made with one, is used (road_graph_of).
-    grid_built: roads where buildings are on the grid (the setting's third
-    choice); None reads it from the map's info.json (every later step that
-    straightens again must draw the roads where the renderer did)."""
-    if grid_built is None:
-        grid_built = _grid_mode(map_dir)
+    clean: upstream's clean straightening (CLEAN_MODE). grid_built: roads where
+    buildings are on the grid (GRID_BUILT_MODE). None reads either from the map's
+    info.json (road_layout; every later step that straightens again must draw the
+    roads where the renderer did), or is off with no map_dir."""
+    if clean is None or grid_built is None:
+        layout = _map_layout(map_dir)
+        if clean is None:
+            clean = layout == CLEAN_MODE
+        if grid_built is None:
+            grid_built = layout == GRID_BUILT_MODE
     if map_dir is not None:
         road_graph_of(map_dir)
     if os.environ.get("KNOXMAP_ROAD_GRAPH"):
@@ -573,6 +773,7 @@ def straighten_roads(features: list, proj, classify, is_polygon, map_dir: str | 
         return len(points) - 1
 
     built = _built_mask(features, proj, is_polygon) if grid_built else None
+    simplify_tol = SIMPLIFY_TILES * (1.5 if clean else 1.0)
     rigid: list[bool] = []            # roads left exactly as they were drawn
     for f in roads:
         px = [proj.to_px(lat, lon) for lat, lon in f.geometry]
@@ -582,7 +783,7 @@ def straighten_roads(features: list, proj, classify, is_polygon, map_dir: str | 
         cuts = [n for n, k in enumerate(keys) if n in (0, len(keys) - 1) or uses[k] >= 2]
         verts = [vertex(px[0], keys[0])]
         for a, b in zip(cuts, cuts[1:]):
-            tol = SIMPLIFY_TILES
+            tol = simplify_tol
             if built is not None and _in_built(built, px[a], px[b]):
                 tol = BUILT_SIMPLIFY_TILES
             kept = _simplify_idx(px[a:b + 1], tol)
@@ -648,6 +849,7 @@ def straighten_roads(features: list, proj, classify, is_polygon, map_dir: str | 
     if not segs:
         return 0
     segs, normals, weights = np.array(segs), np.array(normals), np.array(weights)
+    normals = _square_short_bends(p0, segs, normals, pinned, clean=clean)
     # Two things undo a fit and send it round again (up to four times):
     # - nothing may be dragged a block from where the survey put it
     #   (upstream 1.7.2): whatever wanted to be is pinned, the roads around it
@@ -672,47 +874,76 @@ def straighten_roads(features: list, proj, classify, is_polygon, map_dir: str | 
         moved = _fit(p0, segs, normals, np.where(free, 0.0, weights), pinned)
 
     # --- the roads, from the moved points ---------------------------------
-    snapped = _round_together(moved, segs[~free], normals[~free])
+    snapped = _round_together(moved, segs[~free], normals[~free], p0, pinned, clean=clean)
+    _align_snapped_segments(snapped, road_vertices, rigid, p0, pinned, clean=clean)
     real_lines = []                # each road before and after, in tiles
+    drawn: list = []               # each road as it now stands, in tiles
     for f, held, verts, px in zip(roads, rigid, road_vertices, road_px):
         if held:
             real_lines.append((px, px))   # a roundabout stays as drawn; paths still meet it
+            drawn.append(None)
             continue
         path = [snapped[verts[0]]]
         for u_, v in zip(verts, verts[1:]):
             path += _grid_legs(path[-1], snapped[v]) if (u_, v) in grid_pairs else _legs(path[-1], snapped[v])
         path = _tidy(path)
+        if clean:
+            path = _tidy(_de_dogleg(path))
         if len(path) == 1:
             # A short link between two junctions the straightening brought
             # together: it is the junction now. Left as it was, it stood up to
             # a dozen tiles from both roads it joined.
             path = [path[0], path[0]]
-        if len(path) >= 2:
-            f.geometry = [proj.to_latlon(x, y) for x, y in path]
-            real_lines.append((px, path))
+        if len(path) < 2:
+            drawn.append(None)
+            continue
+        drawn.append(path)
+        f.geometry = [proj.to_latlon(x, y) for x, y in path]
+        real_lines.append((px, path))
 
     # --- everything else moves with the roads near it ---------------------
-    disp = moved - p0
+    # Sampled along each road as it is drawn now, against the line it was
+    # drawn on: a road that comes out as grid and 45-degree runs leaves that
+    # line by up to MAX_MOVE_TILES, and the town has to go with the road that
+    # is really there. Sampling the junctions alone said "nothing moved"
+    # wherever the run between two junctions had been redrawn.
     samples = []
-    for held, verts, px in zip(rigid, road_vertices, road_px):
-        if held:
+    for held, px, path in zip(rigid, road_px, drawn):
+        if held or path is None:
             continue
-        # Sample along each stretch, the move blended between its ends.
-        for a, b in zip(verts, verts[1:]):
-            pa, pb = p0[a], p0[b]
-            steps = max(1, int(np.hypot(*(pb - pa)) / FIELD_CELL))
+        for a, b in zip(path, path[1:]):
+            qa, qb = np.array(a, dtype=float), np.array(b, dtype=float)
+            steps = max(1, int(np.hypot(*(qb - qa)) / FIELD_CELL))
             for t in np.linspace(0.0, 1.0, steps + 1):
-                samples.append((pa + (pb - pa) * t, disp[a] * (1 - t) + disp[b] * t))
+                q = qa + (qb - qa) * t
+                was = np.array(_on_line(px, q), dtype=float)
+                samples.append((was, q - was))
     road_nodes = {_key(lat, lon) for f in roads for lat, lon in f.geometry}
     road_nodes |= set(junction)
-    _carry(features, roads, proj, classify, is_polygon, displacement(samples, proj), real_lines, road_nodes)
+    _carry(features, roads, displacement(samples, proj), proj, classify, is_polygon, real_lines, road_nodes)
     return len(roads)
 
 
+def _on_line(line: list, q) -> tuple[float, float]:
+    """The point of `line` - a road's [(x, y), ...] before it was redrawn -
+    nearest `q` in tiles, so a corner of the redrawn road knows where the
+    road it replaced used to be."""
+    best, best_d = line[0], float("inf")
+    for (ax, ay), (bx, by) in zip(line, line[1:]):
+        dx, dy = bx - ax, by - ay
+        span = dx * dx + dy * dy
+        t = 0.0 if not span else max(0.0, min(1.0, ((q[0] - ax) * dx + (q[1] - ay) * dy) / span))
+        p = (ax + dx * t, ay + dy * t)
+        d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2
+        if d < best_d:
+            best, best_d = p, d
+    return best
+
+
 def displacement(samples, proj):
-    """move(lat, lon) -> (lat, lon): the town's move at a point, from
-    `samples` [(point before, its move)] in tiles along the roads - their
-    moves blended over BLEND_TILES, fading out far from any road."""
+    """move(lat, lon) -> (lat, lon): the town's move at a point, from `samples`
+    [(point before, its move)] in tiles along the roads - their moves blended
+    over BLEND_TILES, fading out far from any road."""
     gw, gh = proj.width // FIELD_CELL + 2, proj.height // FIELD_CELL + 2
     weight = np.zeros((gh, gw))
     shift = np.zeros((gh, gw, 2))
@@ -730,21 +961,33 @@ def displacement(samples, proj):
     field_x *= fade
     field_y *= fade
 
+    # KnoxMap UK (2026-11-02, render review): read between the cells' middles (bilinear), not the
+    # nearest cell - its steps (up to ~7 tiles a cell near a road moved far) put Z-kinks in rivers
+    # and anything else long that crossed one.
     def move(lat, lon):
         x, y = proj.to_px(lat, lon)
-        cx = min(gw - 1, max(0, int(x // FIELD_CELL)))
-        cy = min(gh - 1, max(0, int(y // FIELD_CELL)))
-        return proj.to_latlon(x + field_x[cy, cx], y + field_y[cy, cx])
+        fx = min(gw - 1.0, max(0.0, x / FIELD_CELL - 0.5))
+        fy = min(gh - 1.0, max(0.0, y / FIELD_CELL - 0.5))
+        x0, y0 = min(gw - 2, int(fx)), min(gh - 2, int(fy))
+        tx, ty = fx - x0, fy - y0
+
+        def at(f):
+            return ((f[y0, x0] * (1 - tx) + f[y0, x0 + 1] * tx) * (1 - ty)
+                    + (f[y0 + 1, x0] * (1 - tx) + f[y0 + 1, x0 + 1] * tx) * ty)
+        return proj.to_latlon(x + float(at(field_x)), y + float(at(field_y)))
     return move
 
 
-def _carry(features, roads, proj, classify, is_polygon, move, real_lines, road_nodes) -> None:
-    """Everything in `features` but the roads moved by `move`, in place; a
-    path's ends that meet a road put on it as it is now (_move_path, from
-    real_lines [(road before, after)] in tiles; road_nodes: the roads' node
-    keys before), and paths that shared a node made to share it still."""
+def _carry(features: list, roads: list, move, proj=None, classify=None, is_polygon=None,
+           real_lines=(), road_nodes=()) -> None:
+    """Everything in `features` but the roads moved by `move`, in place. KnoxMap UK:
+    given proj, classify and is_polygon, a path's ends that meet a road are put on it
+    as it is now (_move_path, from real_lines [(road before, after)] in tiles;
+    road_nodes: the roads' node keys before), and paths that shared a node made to
+    share it still."""
     from shapely.geometry import LineString
     from shapely.strtree import STRtree
+    with_paths = proj is not None and classify is not None and is_polygon is not None
     road_ids = {id(f) for f in roads}
     lines = [LineString(before) for before, _after in real_lines]
     index = (lines, STRtree(lines)) if lines else None
@@ -752,7 +995,7 @@ def _carry(features, roads, proj, classify, is_polygon, move, real_lines, road_n
     for f in features:
         if id(f) in road_ids:
             continue
-        if f.kind == "way" and len(f.geometry) >= 2 and not is_polygon(f) \
+        if with_paths and f.kind == "way" and len(f.geometry) >= 2 and not is_polygon(f) \
                 and classify(f.tags) in PATH_CATEGORIES:
             before = list(f.geometry)
             f.geometry = _move_path(f.geometry, proj, move, real_lines, junction_keys=road_nodes,
@@ -781,3 +1024,69 @@ def _carry(features, roads, proj, classify, is_polygon, move, real_lines, road_n
             geom = list(f.geometry)
             geom[n] = (lat, lon)
             f.geometry = geom
+
+
+def apply_road_graph(features: list, graph: dict, proj, classify=None, is_polygon=None) -> int:
+    """The roads as generator/roadgraph routed them, in place of straightening:
+    graph {"ways": {osm id: {"geometry": [[lat, lon], ...], "tags": {...}}},
+    "drop": [osm id, ...], "shift": [[lat, lon, lat, lon], ...]}. Each routed
+    way takes its new line (and any tags given); a dropped way (a lane folded
+    into the road beside it, the second half of a dual carriageway) goes;
+    "shift" - points along the roads, where they were and where they went -
+    moves everything else with the roads near it, as straightening does.
+    KnoxMap UK: given classify and is_polygon, paths that meet a road are kept
+    on it (_carry). Returns how many roads were redrawn."""
+    ways = {int(k): v for k, v in graph.get("ways", {}).items()}
+    drop = set(graph.get("drop", []))
+    kept, roads, real_lines, road_nodes = [], [], [], set()
+    for f in features:
+        if f.kind == "way" and f.osm_id in drop:
+            continue
+        g = ways.get(f.osm_id) if f.kind == "way" else None
+        if g:
+            before = list(f.geometry)
+            road_nodes |= {_key(lat, lon) for lat, lon in before}
+            f.geometry = [tuple(p) for p in g["geometry"]]
+            f.tags = {**f.tags, **g.get("tags", {})}
+            roads.append(f)
+            if proj is not None:
+                real_lines.append(([proj.to_px(lat, lon) for lat, lon in before],
+                                   [proj.to_px(lat, lon) for lat, lon in f.geometry]))
+        kept.append(f)
+    features[:] = kept
+    if graph.get("shift") and proj is not None:
+        samples = []
+        for la0, lo0, la1, lo1 in graph["shift"]:
+            p0, p1 = np.array(proj.to_px(la0, lo0)), np.array(proj.to_px(la1, lo1))
+            samples.append((p0, p1 - p0))
+        _carry(features, roads, displacement(samples, proj), proj, classify, is_polygon,
+               real_lines, road_nodes)
+    return len(roads)
+
+
+def graph_path(map_dir: str, map_name: str) -> str:
+    return os.path.join(map_dir, f"{map_name}_roadgraph.json")
+
+
+def replay(features: list, proj, classify, is_polygon, info: dict, map_dir: str, map_name: str) -> int:
+    """The roads put where the renderer drew them, for a step after Generate (Build,
+    the paper map): straightened again (straight_roads 1 and CLEAN_MODE, which come
+    out the same every time; KnoxMap UK: with the map's own road graph if Building_types'
+    handover made it with one, and GRID_BUILT_MODE), or the map's saved road graph read
+    back (2 and 3: routing again would take minutes). Returns how many roads were
+    redrawn. KnoxMap UK: the mode as road_layout reads it (an older map of ours that
+    says 4 means GRID_BUILT_MODE)."""
+    mode = road_layout(info)
+    if mode == 5:
+        from .vanilla_grid import apply_vanilla_grid
+        return apply_vanilla_grid(features, proj, classify, is_polygon)
+    if mode in (1, CLEAN_MODE, GRID_BUILT_MODE):
+        return straighten_roads(features, proj, classify, is_polygon, clean=mode == CLEAN_MODE,
+                                map_dir=map_dir, grid_built=mode == GRID_BUILT_MODE)
+    if mode in (2, 3):
+        path = graph_path(map_dir, map_name)
+        if not os.path.exists(path):
+            raise RuntimeError(f"{os.path.basename(path)} is missing: generate the map again")
+        with open(path, encoding="utf-8") as fh:
+            return apply_road_graph(features, json.load(fh), proj, classify, is_polygon)
+    return 0
