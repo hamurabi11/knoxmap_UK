@@ -15,14 +15,15 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-sys.path[:0] = [PKG, os.path.join(MAPPING, "Building_types", "src"),
-                os.path.join(MAPPING, "Building_types", "src", "regional")]
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional")]
 from knoxbuild import regional_uk as R  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 KIT = os.path.join(AC, "housing_kit")
 
 

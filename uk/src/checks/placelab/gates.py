@@ -196,11 +196,11 @@ def how_out(M, sx, sy, route):
     x, y = sx, sy
     for nx, ny in route:
         if nx != x:
-            ex, side = max(x, nx), "W"
+            ex, _side = max(x, nx), "W"
             gate, line = M["gateW"][y, ex], boundary_edge(M, ex, y, "W")
             at = (ex, y)
         else:
-            ey, side = max(y, ny), "N"
+            ey, _side = max(y, ny), "N"
             gate, line = M["gateN"][ey, x], boundary_edge(M, x, ey, "N")
             at = (x, ey)
         if gate:
@@ -247,7 +247,7 @@ def path_out(M, doors):
             if not (0 <= nx < W and 0 <= ny < H) or (nx, ny) in seen or M["built"][ny, nx]:
                 continue
             if dx:
-                ex, arr_w, arr_g, at = max(x, nx), "wallW", "gateW", (max(x, nx), y)
+                ex, _arr_w, _arr_g, _at = max(x, nx), "wallW", "gateW", (max(x, nx), y)
                 wall, gate = M["wallW"][y, ex], M["gateW"][y, ex]
                 line = boundary_edge(M, ex, y, "W")
             else:

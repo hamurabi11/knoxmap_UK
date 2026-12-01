@@ -187,7 +187,6 @@ def _upstand(sc, rng, kind, face=None, top=None, dish=(0.5, (214, 214, 208))):
     if top is None:
         top = _tex(np.array(CREAM) * 0.86, 8, 64, rng, 1.5)             # (the art review: it read too bright)
     sc.quad((WALL - UP_BACK, 0.0, UP_TOP), (UP_BACK, 0, 0), (0, 1.0, 0), top)
-    rail = (RAIL_TOP - UP_TOP)
     for a in (0.06, 0.5, 0.94):                           # the rail's posts, and its flat top bar
         sc.box(WALL - 0.09, WALL - 0.07, a - 0.012, a + 0.012, UP_TOP, RAIL_TOP, RAIL)
     sc.box(WALL - 0.10, WALL - 0.06, 0.0, 1.0, RAIL_TOP - 0.025, RAIL_TOP, RAIL, top=tuple(np.array(RAIL) * 1.08))

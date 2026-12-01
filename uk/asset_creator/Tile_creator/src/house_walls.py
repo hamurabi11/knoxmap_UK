@@ -28,11 +28,9 @@ wall, from a roof-tile scan).
 """
 from __future__ import annotations
 
-import io
 import json
 import os
 import urllib.request
-import zipfile
 
 import numpy as np
 from PIL import Image

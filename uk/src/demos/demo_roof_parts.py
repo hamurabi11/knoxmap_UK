@@ -11,7 +11,6 @@ split into rectangles with KnoxMap's own roof_rects, and roofed twice:
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
 

@@ -138,7 +138,7 @@ import ukpaths  # noqa: E402
 sys.path.insert(0, ukpaths.KNOX)
 from generator import pz_colors as C  # noqa: E402
 from generator.renderer import Projector  # noqa: E402
-from knoxbuild.footprint import MIN_TILES, _clear_box, _hug, _largest_component  # noqa: E402
+from knoxbuild.footprint import MIN_TILES, _clear_box, _hug  # noqa: E402
 from area.roofs import mosaic  # noqa: E402
 from buildings.tidy_outlines import fold  # noqa: E402
 

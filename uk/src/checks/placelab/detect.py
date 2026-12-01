@@ -58,7 +58,6 @@ def main():
     clash = Counter()
     for i, r in enumerate(rows):
         x0, y0, x1, y1 = r["box"]
-        sub = over[y0:y1, x0:x1] & (owner[y0:y1, x0:x1] != i + 1)
         r["overlap"] = 0
     ys, xs = np.nonzero(over)
     for y, x in zip(ys, xs):

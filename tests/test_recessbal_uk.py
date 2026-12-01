@@ -19,9 +19,11 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
 MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-BT_SRC = os.path.join(MAPPING, "Building_types", "src")
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+BT_SRC = os.path.join(ukdirs.UK, "src")
 sys.path[:0] = [PKG, BT_SRC, os.path.join(BT_SRC, "regional"), os.path.join(PKG, "tools")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
@@ -30,7 +32,7 @@ from knoxbuild import catalog as C  # noqa: E402
 from knoxbuild.layout import build_building  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEET_DIR = os.path.join(AC, "Tile_creator", "build", "sheets", "other")
 REF = os.path.join(AC, "reference", "housing_periods")
 
@@ -182,6 +184,7 @@ class Kit(unittest.TestCase):
 
 
 class Recess(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_walkable_and_closed(self):
         """Every balcony on the low-rise and tower-sized blocks, several seeds: closed and one door."""
         n = 0
@@ -199,6 +202,7 @@ class Recess(unittest.TestCase):
         g = lambda t: BT.parse_tbx(t).floors[0].rooms                           # noqa: E731
         self.assertEqual(g(text), g(off))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_far_faces(self):
         """A flat with no camera-facing living room gets its balcony on the far side: its open front its
         own N / W edge (the far piece, collideN / collideW), its door on the back edge."""
@@ -284,6 +288,7 @@ class Trims(unittest.TestCase):
 
 
 class Art(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheet(self):
         from PIL import Image
         import numpy as np
@@ -295,6 +300,7 @@ class Art(unittest.TestCase):
             self.assertTrue(a[r * 256:(r + 1) * 256, c * 128:(c + 1) * 128, 3].any(), i)   # no blank slot
         self.assertTrue(os.path.exists(os.path.join(SHEET_DIR, f"DEPTH_{R.RECESS_SHEET}.png")))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_collision(self):
         s = slots(R.RECESS_SHEET)
         self.assertEqual(len(s), 32)
@@ -331,6 +337,7 @@ class Showcase(unittest.TestCase):
             sys.path.remove(os.path.join(AC, "showcase_map"))
         self.SH = SH
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_variants(self):
         ex = self.SH.plan()
         got = {(e["style"], e["kind"]) for e in ex}
@@ -346,6 +353,7 @@ class Showcase(unittest.TestCase):
                          {"recess": True, "recess_front": "spandrel"})
         self.assertNotIn("recess", self.SH.FLAT_SHOW[("uk_council_tower", "tower")])
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_no_overlaps_and_slabs_kept(self):
         ex = self.SH.plan()
         for i, a in enumerate(ex):
@@ -362,6 +370,7 @@ class Showcase(unittest.TestCase):
 
 
 class References(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_photos(self):
         d = os.path.join(REF, "recessed_balconies")
         cat = json.load(open(os.path.join(d, "catalogue.json"), encoding="utf-8"))
@@ -373,6 +382,7 @@ class References(unittest.TestCase):
         top = json.load(open(os.path.join(REF, "catalogue.json"), encoding="utf-8"))
         self.assertEqual(sum(1 for p in top["photos"] if p.get("folder") == "recessed_balconies"), len(cat["photos"]))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sources_row(self):
         text = open(os.path.join(MAPPING, "SOURCES.md"), encoding="utf-8").read()
         self.assertIn("recessed_balconies", text)

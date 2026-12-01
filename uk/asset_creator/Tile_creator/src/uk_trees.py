@@ -847,7 +847,6 @@ def _draw_seg(dr, pay, base, s, snow, rng):
         dr.polygon(quad(ra * 0.35, rb * 0.35, ra * 0.5, rb * 0.5), fill=mid)
     if snow and abs(dx) > abs(dy) * 0.25:
         w = max(SS * 0.8, min(ra, 3 * SS) * 0.7)
-        up = -1 if ny < 0 else 1
         oy = -(ra * 0.8) if True else 0
         dr.line([(xa, ya + oy), (xb, yb - rb * 0.8)], fill=tuple(int(v) for v in SNOW) + (255,), width=max(1, int(w)))
 

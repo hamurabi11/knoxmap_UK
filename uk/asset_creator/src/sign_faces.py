@@ -291,7 +291,7 @@ def police_side(notice: bool):
     w, h = 400, 840                                      # 0.86 x 1.80 m at about 465 px a metre
     im = Image.new("RGBA", (w, h), POLICE_BLUE)
     d = ImageDraw.Draw(im)
-    dark, light = shade(POLICE_BLUE, 0.70), shade(POLICE_BLUE, 1.30)
+    dark, _light = shade(POLICE_BLUE, 0.70), shade(POLICE_BLUE, 1.30)
     d.line([(w / 2, 0), (w / 2, h)], fill=dark, width=8)  # the two leaves
     for k in range(2):
         x0, x1 = k * w / 2 + 22, (k + 1) * w / 2 - 22

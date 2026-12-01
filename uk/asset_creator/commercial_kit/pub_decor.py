@@ -712,7 +712,6 @@ def dartboard():
         d = ImageDraw.Draw(img)
         cx, cy, r = ww // 2, hh // 2, min(ww, hh) // 2 - 2
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(20, 20, 20, 255))
-        import math
         for k in range(20):                                       # the segments, black and cream
             a0, a1 = k * 18 - 9, k * 18 + 9
             col = (230, 214, 170, 255) if k % 2 else (26, 26, 26, 255)

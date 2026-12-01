@@ -37,8 +37,7 @@ import sys
 import numpy as np
 from pyproj import Transformer
 from shapely import affinity
-from shapely.geometry import Polygon, shape
-from shapely.ops import transform
+from shapely.geometry import Polygon
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # (dormer test copy: Building_types/src for our packages; knoxbuild from the copy, sitecustomize pre5)

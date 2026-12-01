@@ -1142,7 +1142,6 @@ def _detect_zones(landscape_path: str, placements, rng_seed: int = 7,
         # any grey pixel in a wide range counted as road.
         return px[x, y] in ASPHALT
 
-    STALL_W, STALL_H = 3, 5
     step = 14           # how often to consider a spot
     taken: set[tuple[int, int]] = set()
 

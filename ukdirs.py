@@ -29,6 +29,10 @@ ASSETS = _first(os.environ.get("KNOXMAP_UK_ASSETS"), os.path.join(BASE, "..", ".
                 os.path.join(BASE, "..", "asset_creator"), os.path.join(UK, "asset_creator"),
                 inside="listed_building_maker")
 
+# The workspace has what the fork does not: the drawn sheets, the reference photos, the review deck
+# and notes. The tests that read them run there alone.
+WORKSPACE = os.path.isdir(os.path.join(BASE, "..", "Building_types"))
+
 
 def assets(*parts: str) -> str | None:
     """A path inside asset_creator, or None without one."""

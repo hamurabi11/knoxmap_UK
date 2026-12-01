@@ -2319,7 +2319,6 @@ def build_diag_fence():
 
 def diag_fence_preview():
     """A 45-degree run and a 2:1 run (a and b in turn) beside the straight stock fence, on pasture."""
-    import diag_walls as DW
     P = {k: _sheet_tile(DIAG_FENCE_SHEET, k) for k in range(48)}
     FU = lambda name: _sheet_tile(FURN_SHEET, [n for n, _f in FURNITURE].index(name))
     G_ = lambda i: _sheet_tile(GROUND_SHEET, i)

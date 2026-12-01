@@ -126,6 +126,7 @@ def outline(path, width: int, extra=(0, 0)):
         return shapely.Polygon()
     left, right = [], []
     for side, out in ((1, left), (-1, right)):
+        out_prev = None
         for n, (a, b, d, offs) in enumerate(segs):
             off = offs[0 if side == 1 else 1]
             pa = (a[0] + side * off[0], a[1] + side * off[1])

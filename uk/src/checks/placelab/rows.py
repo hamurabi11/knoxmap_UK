@@ -10,15 +10,12 @@ rectangle (STEP_RECT of its rotated bounding box) - the steps are the squaring's
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 
 import numpy as np
 import shapely
-from shapely import affinity
-from shapely.geometry import shape
 
 import lab
 import measure

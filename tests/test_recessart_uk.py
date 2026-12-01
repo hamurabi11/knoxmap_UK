@@ -16,9 +16,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-BT_SRC = os.path.join(MAPPING, "Building_types", "src")
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+BT_SRC = os.path.join(ukdirs.UK, "src")
 sys.path[:0] = [PKG, BT_SRC, os.path.join(BT_SRC, "regional"), HERE]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
@@ -27,7 +28,7 @@ from knoxbuild import catalog as C  # noqa: E402
 from knoxbuild.layout import build_building  # noqa: E402
 import test_recessbal_uk as RB  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 DOOR_SHEET = os.path.join(AC, "Tile_creator", "build", "sheets", "building_parts", "doors_balcony_uk_02")
 PANEL = "walls_house_uk_02_concrete_panel_tower_000"
 
@@ -198,6 +199,7 @@ class Sides(unittest.TestCase):
             for k in ((x, y, "N"), (x + 1, y, "N"), (x, y, "W"), (x, y + 1, "W")):
                 self.assertNotIn(k, wl, (z, x, y))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_walkable_and_closed(self):
         """recessbal's offline scan on the panel-faced blocks: 0 open edges, one door a balcony,
         the door the lighter one where the style names none."""
@@ -215,6 +217,7 @@ class Sides(unittest.TestCase):
 
 
 class Art(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheet(self):
         import numpy as np
         from PIL import Image
@@ -234,6 +237,7 @@ class Art(unittest.TestCase):
         for i in range(4):
             self.assertGreater(lum(a, i), lum(old, 8 + i) + 60, i)          # far lighter than balcony_pw
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_shade_lighter(self):
         """The lighter recess pieces (recess_parts 24-31) darken less than the slab's (10-13)."""
         import numpy as np

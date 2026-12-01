@@ -16,9 +16,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-BT_SRC = os.path.join(MAPPING, "Building_types", "src")
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+BT_SRC = os.path.join(ukdirs.UK, "src")
 sys.path[:0] = [PKG, BT_SRC, os.path.join(BT_SRC, "regional"), os.path.join(PKG, "tools")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
@@ -27,7 +28,7 @@ from knoxbuild import catalog as C  # noqa: E402
 from knoxbuild.layout import build_building  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEETS = os.environ.get("KNOX_STAIRS3_SHEETS") or os.path.join(AC, "Tile_creator", "build", "sheets", "other")
 STYLES = ("uk_flats_pw", "uk_flats_iw_council", "uk_flats_vic_model")
 DECK_OF = {"front_flight": "pw_deck", "central_iron": "vic_gallery", "out_flight": "pw_deck",

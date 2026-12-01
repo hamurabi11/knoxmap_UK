@@ -437,7 +437,7 @@ const fx = (() => {
     }
     list.innerHTML = '';
     const newest = data.releases.find(r => r.latest);
-    if (data.managed && newest && !newest.current && !keepNote) {
+    if (data.managed && newest && !newest.current && !keepNote && data.auto_update) {
       // The one thing most people opened this menu to do, before the list of
       // every release there has ever been.
       versionNote('');
@@ -453,7 +453,7 @@ const fx = (() => {
     } else if (!data.managed) {
       versionNote('This copy of KnoxMap is a git checkout: switch versions with git.');
     } else if (!data.auto_update && !keepNote) {
-      versionNote('Automatic updates are off while you are on an older version. Choose the newest to turn them back on.');
+      versionNote('KnoxMap UK does not update itself: these are KnoxMap’s releases, and choosing one replaces KnoxMap UK with it.');
     }
     for (const item of data.releases) {
       const li = document.createElement('li');

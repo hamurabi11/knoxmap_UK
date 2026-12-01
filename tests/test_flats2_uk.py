@@ -16,9 +16,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-BT_SRC = os.path.join(MAPPING, "Building_types", "src")
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+BT_SRC = os.path.join(ukdirs.UK, "src")
 sys.path[:0] = [PKG, BT_SRC, os.path.join(BT_SRC, "regional"), os.path.join(BT_SRC, "area"),
                 os.path.join(BT_SRC, "gardens")]
 from knoxbuild import regional_uk as R  # noqa: E402
@@ -28,7 +29,7 @@ from knoxbuild import assets_uk as AU  # noqa: E402
 import export_regional as X  # noqa: E402
 import subtypes as ST  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 GARDENS = os.path.join(BT_SRC, "gardens", "gardens.json")
 SHEETS = os.path.join(AC, "Tile_creator", "build", "sheets")
 FLAT_STYLES = ("uk_flats_pw", "uk_flats_80s", "uk_flats_80s_red", "uk_flats_edwardian")
@@ -281,6 +282,7 @@ class Gardens(unittest.TestCase):
 
 
 class Art(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheets(self):
         import glob
         import numpy as np
@@ -328,6 +330,7 @@ class Art(unittest.TestCase):
 
 
 class Showcase(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_new_exhibits(self):
         sys.path.insert(0, os.path.join(AC, "showcase_map"))
         try:
@@ -341,6 +344,7 @@ class Showcase(unittest.TestCase):
         self.assertIn(("uk_flats_pw", "deck"), kinds)
         self.assertIn(("uk_flats_pw", "block4"), kinds)
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_reference(self):
         ref = os.path.join(AC, "reference", "housing_periods")
         cat = json.load(open(os.path.join(ref, "catalogue.json"), encoding="utf-8"))["photos"]

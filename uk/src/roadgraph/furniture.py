@@ -55,7 +55,6 @@ No entry signs wait: a one-way link's direction is not kept reliably.
 from __future__ import annotations
 
 import math
-import os
 
 import shapely
 

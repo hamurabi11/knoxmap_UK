@@ -124,7 +124,10 @@ def kerbs_for(mask):
     return road, chosen
 
 
-def sprite(name, cache={}):
+SHEETS = {}
+
+
+def sprite(name, cache=SHEETS):
     sheet, idx = name.rsplit("_", 1)
     if sheet not in cache:
         cache[sheet] = Image.open(os.path.join(TILES, sheet + ".png")).convert("RGBA")

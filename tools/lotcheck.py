@@ -50,7 +50,7 @@ def read_tdef_props(path: str) -> dict:
     n = i32()
     for _ in range(n):
         name = line(); line()
-        cols, rows, _tid, ntiles = i32(), i32(), i32(), i32()
+        _cols, _rows, _tid, ntiles = i32(), i32(), i32(), i32()
         for t in range(ntiles):
             np_ = i32()
             props = {}
@@ -120,7 +120,7 @@ def _ground_squares(lots: str, cx: int, cy: int):
         if q < 0:
             continue
         bx, by = (ci // 32) * 8, (ci % 32) * 8
-        i, skip = 0, 0
+        i, _skip = 0, 0
         while i < 64 * (1 - minz) and i < 64 * (maxz - minz + 1):
             v = struct.unpack_from("<i", p, q)[0]; q += 4
             if v == -1:

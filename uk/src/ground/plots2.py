@@ -1496,7 +1496,6 @@ def main() -> int:
           f"OSM walls/fences on plot land left out: {dropped_osm}, fences under {OSM_MIN_TILES:.0f} tiles left out: {dropped_short}; "
           f"stubs against a wall dropped: {stubs}")
     print("  by style:", dict(Counter(st for _, st in lines).most_common()))
-    sizes = Counter(g for g in (group_of(n_) for n_ in range(len(pieces_))) if g[0] == "back")
     blocks = Counter(root(k_) for (_pp, k_, _o, front_, _kd) in pieces_ if not front_)
     plots_in = Counter(root(k_) for k_ in {pc[1] for pc in pieces_})
     print(f"  boundary groups: {len(run_parts)} front runs, {len(blocks)} blocks of back gardens "

@@ -21,7 +21,6 @@ worse shows at once (the 2026-10-12 plot change doubled the runs unnoticed).
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys

@@ -22,9 +22,9 @@ top): choose() downloads that release the same way and it goes in on restart,
 older ones included. Choosing an older version turns automatic updates off, so
 it is not updated straight back; choosing the newest turns them on again.
 
-A git checkout never updates itself (it has git for that), and the check can
-be turned off with "auto_update": false in knoxmap_config.json or
-KNOXMAP_NO_UPDATE=1.
+A git checkout never updates itself (it has git for that). In KnoxMap UK the
+check is off unless knoxmap_config.json has "auto_update": true: the releases
+are KnoxMap's, and one goes in over KnoxMap UK's files.
 """
 from __future__ import annotations
 
@@ -138,9 +138,11 @@ def enabled() -> bool:
         return False
     try:
         import knoxpaths
-        return knoxpaths.load_config().get("auto_update", True) is not False
+        # KnoxMap UK: off unless asked for. The releases are KnoxMap's, and one would go in
+        # over the fork's own files.
+        return knoxpaths.load_config().get("auto_update", False) is True
     except Exception:  # noqa: BLE001 - no config yet is the default
-        return True
+        return False
 
 
 def status() -> dict:

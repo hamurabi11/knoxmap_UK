@@ -27,7 +27,6 @@ from shapely.ops import unary_union
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))   # src: our packages
 from regional import roof_plan as RP  # noqa: E402
-from buildings.tidy_outlines import snap_rectilinear  # noqa: E402
 
 BUILT_M = 2.5
 REACH = 4

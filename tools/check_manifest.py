@@ -31,6 +31,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / ".knoxmap_files.json"
+# KnoxMap UK: the fork's own files (fork/make_fork.py writes the list). Not in the manifest: an
+# update deletes what the manifest lists and KnoxMap's next release does not have.
+FORK_FILES = ROOT / "uk" / "files.json"
 
 # Copied into each download after `git archive` ran (release.yml), so they are
 # in the release without being in the tree git knows about.
@@ -57,7 +60,8 @@ def main(argv: list[str]) -> int:
               file=sys.stderr)
         return 1 if os.environ.get("CI") else 0
 
-    expected = set(files) | ADDED_BY_RELEASE
+    own = set(json.loads(FORK_FILES.read_text(encoding="utf-8"))) if FORK_FILES.exists() else set()
+    expected = (set(files) | ADDED_BY_RELEASE) - own
     try:
         listed = set(json.loads(MANIFEST.read_text(encoding="utf-8"))["files"])
     except (OSError, ValueError, KeyError) as exc:

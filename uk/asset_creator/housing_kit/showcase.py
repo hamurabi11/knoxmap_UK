@@ -1,6 +1,5 @@
 """Example houses for each housing style, rendered from the compiled lots.
    python ../../asset_creator/housing_kit/showcase.py out_dir [per_style] [style,...]   (from Mapping/Knoxmap/)"""
-import json
 import os
 import sys
 

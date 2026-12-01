@@ -189,7 +189,6 @@ class Rows(unittest.TestCase):
 
     @staticmethod
     def _house(k, deg=0.0, osm=None):
-        from shapely.ops import transform as _t
         p = affinity.rotate(Polygon([(0, 5 * k), (8, 5 * k), (8, 5 * k + 5), (0, 5 * k + 5)]), deg, origin=(4, 10))
         return {"id": osm or str(100 + k), "ft": {"properties": {"building": "house"}}, "bng": p, "px": p, "moved": p}
 

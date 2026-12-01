@@ -19,10 +19,10 @@ osmium==4.3.2
 numpy==2.5.3
 pywebview==6.2.1
 # KnoxMap UK (uk/): the pipeline (scipy), the point cloud (laspy), the room solver (ortools; Build
-# falls back to its own room layouts without it)
+# falls back to its own room layouts without it; it has no Python 3.15 build yet)
 scipy==1.18.1
 laspy[lazrs]==2.7.0
-ortools==9.15.6755
+ortools==9.15.6755; python_version < "3.15"
 # Reads ESA WorldCover land cover (knoxdata/worldcover.py): what grows on
 # ground OpenStreetMap leaves blank. Prebuilt wheels for Windows, Linux, macOS.
 rasterio==1.5.2

@@ -10,7 +10,7 @@ in clusters of varied size over each clump, slightly translucent with a little s
 orthographic at the game's 2:1 view, 64 px a metre across and up as uk_trees.proj draws; one sun
 from the screen's top left, warm, and a cool sky. Each frame is written at SS times the frame.
 """
-import bpy, bmesh, colorsys, json, math, os, random, sys
+import bpy, bmesh, json, math, os, random, sys
 from mathutils import Vector, Matrix
 
 J = json.load(open(sys.argv[sys.argv.index("--") + 1:][0]))
@@ -351,7 +351,6 @@ def leaves(T, season, name, rng):
         k = rng.random()
         return 0 if k < 0.28 else (1 if k < 0.72 else 2)
 
-    zc = T["zc"]
     for c, rad in T["clumps"]:
         C = W(c)
         if dens < 0.6 and rng.random() > 0.4 + dens:
@@ -534,7 +533,7 @@ def toon_mat(name, rgb, burnt=False):
     return m
 
 
-bark_mat = toon_mat       # the wood is painted, not rendered (2026-10-31, the user: trunks too 3D)
+bark_mat = toon_mat  # noqa: F811      # the wood is painted, not rendered (2026-10-31, the user: trunks too 3D)
 M = dict(outline=outline_mat(), bark=bark_mat("bark", bark), twig=bark_mat("twig", twig), burnt=bark_mat("burnt", (40, 35, 32), burnt=True),
          wood=solid_mat("wood", (190, 164, 122)), ring=solid_mat("ring", (160, 132, 96)),
          snow=solid_mat("snow", (232, 238, 244), 0.6))

@@ -17,6 +17,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 sys.path[:0] = [PKG, os.path.join(PKG, "tools")]
+import ukdirs  # noqa: E402
 
 from tests import test_stairs3_uk as S3  # noqa: E402
 from knoxbuild import build as B  # noqa: E402
@@ -295,6 +296,7 @@ class Readback(unittest.TestCase):
 
 
 class Showcase(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_exhibit(self):
         sys.path.insert(0, os.path.join(S3.AC, "showcase_map"))
         import standard_houses as SH

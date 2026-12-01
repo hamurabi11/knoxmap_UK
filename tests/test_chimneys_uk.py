@@ -15,8 +15,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KNOX = os.path.dirname(HERE)
-BT = os.path.join(os.path.dirname(KNOX), "Building_types")
-AC = os.environ.get("CHIMNEYS_AC") or os.path.join(os.path.dirname(os.path.dirname(KNOX)), "asset_creator")
+sys.path.insert(0, KNOX)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+BT = ukdirs.UK
+AC = os.environ.get("CHIMNEYS_AC") or ukdirs.ASSETS or ""
 for p in (KNOX, os.path.join(AC, "housing_kit"), os.path.join(AC, "listed_building_maker")):
     if p not in sys.path:
         sys.path.insert(0, p)

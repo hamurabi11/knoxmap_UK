@@ -17,16 +17,17 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-sys.path[:0] = [PKG, os.path.join(MAPPING, "Building_types", "src"),
-                os.path.join(MAPPING, "Building_types", "src", "regional")]
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
 from knoxbuild import buildtiles as BT  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEETS = os.path.join(AC, "Tile_creator", "build", "sheets")
 WALLS = ("walls_house_uk_02_render_white_incised", "walls_house_uk_02_brick_buff_spandrel_60s")
 NEW_SHEETS = WALLS + (R.FLATART_SHEET, R.FLATART_GALLERY_SHEET)
@@ -267,6 +268,7 @@ class Lay(unittest.TestCase):
 
 
 class Sheets(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheets(self):
         import numpy as np
         from PIL import Image
@@ -319,6 +321,7 @@ class Showcase(unittest.TestCase):
 
 
 class References(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_hampshire_refs(self):
         ref = os.path.join(AC, "reference", "housing_periods")
         cat = json.load(open(os.path.join(ref, "catalogue.json"), encoding="utf-8"))["photos"]
@@ -330,7 +333,7 @@ class References(unittest.TestCase):
             self.assertTrue(p["author"] and p["page"].startswith("https://commons.wikimedia.org/wiki/File:"))
             self.assertIn("Hampshire", p["description"])
             self.assertTrue(os.path.exists(os.path.join(ref, p["folder"], p["local"])), p["local"])
-        cfg = os.path.join(MAPPING, "Building_types", "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
+        cfg = os.path.join(ukdirs.UK, "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
         if os.path.exists(cfg):
             got = {c["style"]: c for c in json.load(open(cfg, encoding="utf-8"))}
             first = [os.path.basename(r["path"])[:2] for r in got["uk_flats_60s_system"]["refs"][:3]]

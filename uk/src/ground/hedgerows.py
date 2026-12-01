@@ -609,7 +609,6 @@ def main() -> int:
     water = colour_mask(ground, (C.WATER,))
     blocked = road | building | water | drive | gpath | (plot > 0)
     plot_core = ndimage.binary_erosion(plot > 0, iterations=PLOT_DEPTH)
-    blocked_d = ndimage.binary_dilation(building | water)
     road_near = ndimage.distance_transform_edt(~(colour_mask(ground, ROAD[:5]) | street)) <= ROADSIDE
 
     fields, hedges, tracks, paths, points = osm_layers(map_dir, info, proj, W, H)

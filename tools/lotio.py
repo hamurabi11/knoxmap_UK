@@ -116,7 +116,6 @@ class Cell:
             bx, by = (ci // CHUNKS) * CHUNK, (ci % CHUNKS) * CHUNK
             recs = bytearray()
             skip = 0
-            anything = False
             for z in range(self.min_z, self.max_z + 1):
                 for x in range(CHUNK):
                     for y in range(CHUNK):
@@ -128,7 +127,6 @@ class Cell:
                             recs += struct.pack("<2I", 0xFFFFFFFF, skip); skip = 0
                         recs += struct.pack("<I", len(ts) + 1) + struct.pack("<i", -1)
                         recs += struct.pack(f"<{len(ts)}I", *(index[t] for t in ts))
-                        anything = True
             if skip:
                 recs += struct.pack("<2I", 0xFFFFFFFF, skip)
             offs.append(head_len + len(body))

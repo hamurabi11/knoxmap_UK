@@ -421,7 +421,7 @@ def eave_pieces(kind: str, strip, along_ns: bool, side: str, spots, dkind: str, 
     an eave with its dormers over the windows below."""
     from .tbx import _NO_CAPS
     bx, by, bw, bh = strip
-    wide, deep = DORMER_WIDE_OF.get(dkind, DORMER_WIDE), DORMER_DEEP_OF.get(dkind, ATTIC_EAVES - 1)
+    deep = DORMER_DEEP_OF.get(dkind, ATTIC_EAVES - 1)
     eave_d = ATTIC_EAVES - deep
     length = bh if along_ns else bw
     cuts = [0]
@@ -1066,7 +1066,7 @@ def roof_plan(overlay, osm_id, x0: int, y0: int, mask, roof30: bool = True,
     """
     import numpy as np
     from .layout import roof_rects
-    from .tbx import _NO_CAPS, _peak_depth
+    from .tbx import _NO_CAPS
 
     e = _entry(overlay, osm_id)
     if e and e.get("lockup"):

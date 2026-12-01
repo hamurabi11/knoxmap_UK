@@ -53,7 +53,6 @@ import os
 import re
 import subprocess
 import sys
-import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PZ = os.path.normpath(os.path.join(HERE, "..", ".."))

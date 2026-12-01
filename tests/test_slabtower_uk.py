@@ -18,9 +18,11 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
 MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-BT_SRC = os.path.join(MAPPING, "Building_types", "src")
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+BT_SRC = os.path.join(ukdirs.UK, "src")
 sys.path[:0] = [PKG, BT_SRC, os.path.join(BT_SRC, "regional"), os.path.join(PKG, "tools")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
@@ -29,7 +31,7 @@ from knoxbuild import catalog as C  # noqa: E402
 from knoxbuild.layout import build_building  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEETS = os.path.join(AC, "Tile_creator", "build", "sheets")
 NEW_SHEETS = {"walls_house_uk_02_concrete_band_slab": "walls_house", "walls_house_uk_02_panel_dark_slab": "walls_house",
               "walls_house_uk_02_brick_buff_band_slab": "walls_house", "fixtures_slab_uk_01": "other"}
@@ -297,6 +299,7 @@ class Canopy(unittest.TestCase):
 
 
 class Art(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheets(self):
         from PIL import Image
         import numpy as np
@@ -314,6 +317,7 @@ class Art(unittest.TestCase):
             self.assertTrue(a[r * 256:(r + 1) * 256, c * 128:(c + 1) * 128, 3].any(), i)
         self.assertTrue(os.path.exists(os.path.join(SHEETS, "other", f"DEPTH_{R.SLAB_SHEET}.png")))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_collision(self):
         slots = json.load(open(os.path.join(SHEETS, "other", R.SLAB_SHEET + ".slots.json"), encoding="utf-8"))
         for i in list(range(0, R.SLAB_RECESS)) + [R.SLAB_CANOPY, R.SLAB_CANOPY + 1]:
@@ -351,6 +355,7 @@ class Showcase(unittest.TestCase):
     def tearDown(self):
         sys.path.remove(os.path.join(AC, "showcase_map"))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_exhibits(self):
         SH = self.SH
         plan = SH.plan()
@@ -371,6 +376,7 @@ class Showcase(unittest.TestCase):
                 self.assertFalse(px < ox + ow and ox < px + pw and py < oy + oh and oy < py + ph, (e["style"], o["style"]))
         self.assertEqual(plan[-len(slabs):], slabs)                                 # last: no other plot moved
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_setting(self):
         SH = self.SH
         e = next(e for e in SH.plan() if e["kind"] == "slab")
@@ -382,13 +388,15 @@ class Showcase(unittest.TestCase):
             self.assertTrue(0 <= x < e["plot"][2] and 0 <= y < e["plot"][3])
         self.assertFalse(set(SH.slab_dryers(e)) & set(ground))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_deck_label(self):
-        deck = open(os.path.join(MAPPING, "Building_types", "out", "session_2026-11-17b", "tools", "build_deck.py"),
+        deck = open(os.path.join(ukdirs.UK, "out", "session_2026-11-17b", "tools", "build_deck.py"),
                     encoding="utf-8").read()
         self.assertIn('"slab": "council slab block"', deck)
 
 
 class References(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_catalogue(self):
         ref = os.path.join(AC, "reference", "housing_periods")
         cat = json.load(open(os.path.join(ref, "catalogue.json"), encoding="utf-8"))["photos"]
@@ -401,8 +409,9 @@ class References(unittest.TestCase):
             self.assertEqual((p["use"], p["period"]), ("look", "Flats"))
             self.assertTrue(p["licence"].startswith("CC BY") and p["author"], p["local"])
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_deck_refs_and_sources(self):
-        cfg_path = os.path.join(MAPPING, "Building_types", "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
+        cfg_path = os.path.join(ukdirs.UK, "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
         cfg = {c["style"]: c for c in json.load(open(cfg_path, encoding="utf-8"))}
         for name in SLABS:
             self.assertEqual(len(cfg[name]["refs"]), 3)

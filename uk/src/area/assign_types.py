@@ -228,7 +228,6 @@ def type_of(b) -> str:
 def listings_read(blds) -> dict:
     """{list entry: lexicon Reading} for the listed buildings, from
     asset_creator's listed_building_maker cache (none if it is not there)."""
-    here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # src: ukpaths (where KnoxMap and asset_creator are)
     import ukpaths  # noqa: E402
     maker = ukpaths.assets("listed_building_maker") or ""

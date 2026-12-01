@@ -275,6 +275,7 @@ class RailingFronts(unittest.TestCase):
             self.assertEqual(_diag_tile("uk_brick_railing", slot), _diag_tile("uk_brick_low", slot))
 
     def test_a_gate_between_two_piers(self):
+        from knoxbuild.fronts_uk import pier_tile       # (some have a stone ball or a lion)
         directory = _enter(self, TemporaryDirectory())
         bdir = os.path.join(directory, "buildings")
         os.mkdir(bdir)
@@ -295,8 +296,8 @@ class RailingFronts(unittest.TestCase):
             for obj in root.findall(".//floor/object"):
                 tiles.setdefault((placement.tile_x + int(obj.get("x")), placement.tile_y + int(obj.get("y"))),
                                  set()).add(names[int(obj.get("FurnitureTiles"))])
-        self.assertEqual(tiles[(7, 8)], {"walls_garden_uk_02_9", "walls_garden_uk_02_5"})   # the gate, a pier
-        self.assertIn("walls_garden_uk_02_5", tiles[(8, 8)])                               # the other pier
+        self.assertEqual(tiles[(7, 8)], {"walls_garden_uk_02_9", pier_tile(7, 8, False)})   # the gate, a pier
+        self.assertIn(pier_tile(7, 8, False), tiles[(8, 8)])                               # the other pier
         self.assertEqual(tiles[(12, 8)], {"walls_garden_uk_02_5"})                         # the run's end
 
 

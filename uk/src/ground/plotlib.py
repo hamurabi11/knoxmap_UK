@@ -11,7 +11,6 @@ import sys
 
 import numpy as np
 import shapely
-from scipy import ndimage
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))   # src: our packages

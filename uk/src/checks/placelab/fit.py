@@ -20,7 +20,6 @@ Squares no method can clear are trimmed.
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
 
@@ -28,7 +27,6 @@ import numpy as np
 import shapely
 from shapely import affinity
 from scipy import ndimage
-from shapely.geometry import shape
 
 import lab
 import measure

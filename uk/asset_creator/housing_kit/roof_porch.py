@@ -48,7 +48,6 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAKERS = os.path.normpath(os.path.join(HERE, "..", "listed_building_maker", "makers"))

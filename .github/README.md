@@ -26,6 +26,10 @@ UK mode.
 
 `KnoxMap.bat --uk` starts with UK mode on.
 
+Automatic updates are off in this fork: they would fetch KnoxMap's own releases and
+replace KnoxMap UK with them. Choosing a version from the menu at the top does the same.
+To update KnoxMap UK, download it again or `git pull`.
+
 From the command line, the same two steps are `uk/src/area/setup_area.py` and
 `uk/src/uk_pipeline.py`. Both are run with KnoxMap's environment, from this folder.
 

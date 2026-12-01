@@ -113,7 +113,7 @@ def project(tex: np.ndarray, side: str, piece: int) -> tuple[np.ndarray, np.ndar
     square's edge into the next piece's)."""
     vt = WK.vanilla_tile("walls_exterior_house_01", 4 if side == "W" else 5)
     alpha = vt[..., 3] > 0
-    xs, ys = WK._xs, WK._ys
+    xs, _ys = WK._xs, WK._ys
     s = (63 + 64 * WK.T - xs) / 64 if side == "W" else (xs - 63 + 64 * WK.T) / 64
     _u, v, _panel, dep = WK.FACES[side]
     col = np.clip(PX + PX * piece + np.floor(s * 64).astype(int), 0, tex.shape[1] - 1)

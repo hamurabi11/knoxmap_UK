@@ -34,7 +34,6 @@ World cells 134-139 x 0-5 (256 tiles): clear of vanilla, the UK maps and the tes
 from __future__ import annotations
 
 import argparse
-import collections
 import csv
 import json
 import os

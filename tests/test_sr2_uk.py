@@ -14,18 +14,19 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
 LISTED = os.path.join(AC, "listed_building_maker")
-sys.path[:0] = [PKG, os.path.join(MAPPING, "Building_types", "src"),
-                os.path.join(MAPPING, "Building_types", "src", "regional"), LISTED,
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional"), LISTED,
                 os.path.join(AC, "Tile_creator", "src"), AC]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import buildtiles as BT  # noqa: E402
 import design as D  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEETS = os.path.join(AC, "Tile_creator", "build", "sheets")
 
 
@@ -109,6 +110,7 @@ class Palette(unittest.TestCase):
             if s.get("plinth"):
                 self.assertTrue(s["plinth"] in R.HOUSE_TRIMS or s["plinth"] in R.TRIMS, name)
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_every_uk_sheet_is_drawn(self):
         if not os.path.isdir(SHEETS):
             self.skipTest("no Tile_creator sheets")

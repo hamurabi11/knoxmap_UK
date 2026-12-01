@@ -21,7 +21,6 @@ import math
 import os
 import shutil
 import subprocess
-import sys
 import time
 
 import numpy as np
@@ -73,7 +72,7 @@ def chains(t):
     """The skeleton as continuous chains (one swept tube each in Blender): from the root the thickest child
     carries a chain on; every other child starts one at its parent's node (a collar there, 1.3 times its
     own radius at most). Then the extra pieces (spurs, buttresses, willow strands) joined end to end."""
-    P, kids, rad, nt = t.P, t.kids, t.rad, t.n_trunk
+    P, kids, rad, _nt = t.P, t.kids, t.rad, t.n_trunk
     out = []
     low = max(0.4, t.clear * 0.55) if t.s["shape"] != "weep" else -1
     dropped = set()

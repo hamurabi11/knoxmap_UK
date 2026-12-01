@@ -296,7 +296,6 @@ def piece_along(p0, p1, style, rng, dep=None, post_at_start=True, infill=True) -
     L = math.hypot(*seg)
     d = seg / L if L else np.array([1.0, 0.0])
     n = np.array([d[1], -d[0]])
-    pw = spec["post_w"]
     todo = []
     if infill and L:
         grow = 1.5 / W.PX                                     # a pixel and a half past each end: no seam

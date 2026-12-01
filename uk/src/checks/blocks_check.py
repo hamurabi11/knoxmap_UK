@@ -15,7 +15,6 @@ import os
 import sys
 
 import numpy as np
-import shapely
 from PIL import Image, ImageDraw
 from shapely import affinity
 from shapely.geometry import shape

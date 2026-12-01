@@ -68,7 +68,8 @@ class TheShippedFileList(unittest.TestCase):
 class WhatSetupInstalls(unittest.TestCase):
     def requirements(self) -> list[str]:
         text = (ROOT / "requirements.txt").read_text(encoding="utf-8")
-        return [line.strip() for line in text.splitlines()
+        # (the pin, without a "; python_version < ..." after it)
+        return [line.split(";")[0].strip() for line in text.splitlines()
                 if line.strip() and not line.strip().startswith("#")]
 
     def test_every_package_is_pinned(self):

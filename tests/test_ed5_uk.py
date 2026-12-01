@@ -13,9 +13,10 @@ from types import SimpleNamespace
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 KNOX = PKG
-sys.path[:0] = [PKG, os.path.join(os.path.dirname(PKG), "Building_types", "src"),
-                os.path.join(os.path.dirname(PKG), "Building_types", "src", "regional")]
-import ukdirs  # noqa: E402
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
 from knoxbuild import buildtiles as BT  # noqa: E402
@@ -300,7 +301,7 @@ class Export(unittest.TestCase):
 
     def test_palette_fields(self):
         import json
-        pal = json.load(open(os.path.join(os.path.dirname(PKG), "Building_types", "palettes", "english.json"), encoding="utf-8"))
+        pal = json.load(open(os.path.join(ukdirs.UK, "palettes", "english.json"), encoding="utf-8"))
         f = {s["name"]: s for s in pal["palette"]["add"]}
         for name, v in f.items():
             for key in ("alarm_box", "meter_box", "hanging_baskets", "window_boxes", "garage_doors"):

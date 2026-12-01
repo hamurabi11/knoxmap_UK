@@ -18,15 +18,16 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-sys.path[:0] = [PKG, os.path.join(MAPPING, "Building_types", "src"),
-                os.path.join(MAPPING, "Building_types", "src", "regional")]
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import buildtiles as BT  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEETS = os.path.join(AC, "Tile_creator", "build", "sheets")
 NEW = ("uk_flats_vic_mansion", "uk_flats_vic_model", "uk_flats_edw_cottage", "uk_flats_iw_council",
        "uk_flats_iw_moderne", "uk_flats_50s", "uk_flats_60s_system", "uk_flats_70s_vernacular")
@@ -148,6 +149,7 @@ class Kit(unittest.TestCase):
         self.assertIsNone(R.flats_kit({"balcony": None, "juliet": None, "panel": False}))
         self.assertIn(sheet + "_", BT.ED5_SHEETS)
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheets(self):
         import numpy as np
         from PIL import Image
@@ -180,6 +182,7 @@ class Showcase(unittest.TestCase):
     def tearDown(self):
         sys.path.remove(os.path.join(AC, "showcase_map"))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_flats_section_by_period(self):
         SH = self.SH
         blocks = [e["style"] for e in SH.plan() if e["kind"] == "period"]
@@ -192,14 +195,16 @@ class Showcase(unittest.TestCase):
         for n in NEW:
             self.assertLessEqual(max(lv for lv, _h in SH.FLATS[n].values()), 4)   # the room solver's four
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_deck_order(self):
-        src = open(os.path.join(MAPPING, "Building_types", "out", "session_2026-11-17b", "tools", "build_deck.py"),
+        src = open(os.path.join(ukdirs.UK, "out", "session_2026-11-17b", "tools", "build_deck.py"),
                    encoding="utf-8").read()
         self.assertIn("FLAT_PERIOD.get(s[\"style\"], 50)", src)
         self.assertIn("FLAT_PERIOD = " + repr(self.SH.FLAT_PERIOD).replace("'", '"')[:30], src.replace("\n", "").replace("               ", " "))
 
 
 class References(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_refs(self):
         ref = os.path.join(AC, "reference", "housing_periods")
         cat = json.load(open(os.path.join(ref, "catalogue.json"), encoding="utf-8"))["photos"]
@@ -209,7 +214,7 @@ class References(unittest.TestCase):
             self.assertEqual(p["period"], "Flats")
             self.assertEqual(p["use"], "look")
             self.assertTrue(os.path.exists(os.path.join(ref, p["folder"], p["local"])), p["local"])
-        cfg = os.path.join(MAPPING, "Building_types", "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
+        cfg = os.path.join(ukdirs.UK, "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
         if os.path.exists(cfg):
             got = {c["style"]: c for c in json.load(open(cfg, encoding="utf-8"))}
             for n in NEW:

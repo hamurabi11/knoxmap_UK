@@ -14,18 +14,19 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
 LISTED = os.path.join(AC, "listed_building_maker")
-sys.path[:0] = [PKG, os.path.join(MAPPING, "Building_types", "src"),
-                os.path.join(MAPPING, "Building_types", "src", "regional"), LISTED,
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional"), LISTED,
                 os.path.join(AC, "Tile_creator", "src"), AC]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
 from knoxbuild import assets_uk as A  # noqa: E402
 import design as D  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 CAP = {"cappedW": True, "cappedN": True, "cappedE": True, "cappedS": True}
 SHEET = "trims_overhang_uk_01"
 

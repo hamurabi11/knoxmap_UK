@@ -8,7 +8,6 @@ two-storey walkways on again (the palette's deck_levels 2). Run from Knoxmap:
 """
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest

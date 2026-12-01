@@ -16,15 +16,16 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-sys.path[:0] = [PKG, os.path.join(MAPPING, "Building_types", "src"),
-                os.path.join(MAPPING, "Building_types", "src", "regional")]
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEETS = os.path.join(AC, "Tile_creator", "build", "sheets")
 NEW_SHEETS = {"walls_house_uk_02_concrete_panel_tower": "walls_house", "walls_house_uk_02_brick_brown_tower": "walls_house",
               "roofs_uk_02_felt_grey": "roofs", "roofs_30_uk_02_felt_grey": "roofs", "fixtures_tower_uk_01": "other"}
@@ -266,6 +267,7 @@ class RoofAccess(unittest.TestCase):
         for ux, uy in units:
             self.assertTrue(max(abs(ux - x), abs(uy - y)) > 1 and max(abs(ux - x), abs(uy - y - 1)) > 1)
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_walkable_roof_and_parapet_sheet(self):
         roof = json.load(open(os.path.join(SHEETS, "roofs", "roofs_uk_02_felt_grey.slots.json"), encoding="utf-8"))
         self.assertEqual(roof[22], {"like": "roofs_02_22", "props": [["solidfloor", ""]]})
@@ -300,6 +302,7 @@ class Windows(unittest.TestCase):
 
 
 class Art(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheets(self):
         from PIL import Image
         for sheet, folder in NEW_SHEETS.items():
@@ -337,6 +340,7 @@ class Showcase(unittest.TestCase):
     def tearDown(self):
         sys.path.remove(os.path.join(AC, "showcase_map"))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_tower_exhibit(self):
         SH = self.SH
         towers = [e for e in SH.plan() if e["kind"] == "tower"]
@@ -350,6 +354,7 @@ class Showcase(unittest.TestCase):
         self.assertLessEqual(hx + hw, e["plot"][0] + e["plot"][2])
         self.assertIn("tower", SH.KIND_LABEL)
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_setting(self):
         SH = self.SH
         e = next(e for e in SH.plan() if e["kind"] == "tower")
@@ -367,13 +372,15 @@ class Showcase(unittest.TestCase):
         for x, y in dryers:
             self.assertTrue(y >= hy + hh and y < e["plot"][3])
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_deck_labels(self):
-        deck = open(os.path.join(MAPPING, "Building_types", "out", "session_2026-11-17b", "tools", "build_deck.py"),
+        deck = open(os.path.join(ukdirs.UK, "out", "session_2026-11-17b", "tools", "build_deck.py"),
                     encoding="utf-8").read()
         self.assertIn('"tower": "council tower block"', deck)
 
 
 class References(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_catalogue(self):
         ref = os.path.join(AC, "reference", "housing_periods")
         cat = json.load(open(os.path.join(ref, "catalogue.json"), encoding="utf-8"))["photos"]
@@ -384,8 +391,9 @@ class References(unittest.TestCase):
             self.assertEqual((p["use"], p["period"]), ("look", "Flats"))
             self.assertTrue(p["licence"].startswith("CC BY") and p["author"], p["local"])
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_deck_refs(self):
-        cfg_path = os.path.join(MAPPING, "Building_types", "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
+        cfg_path = os.path.join(ukdirs.UK, "out", "session_2026-11-17b", "tools", "hp", "cfg.json")
         cfg = {c["style"]: c for c in json.load(open(cfg_path, encoding="utf-8"))}
         refs = cfg[X.TOWER_STYLE]["refs"]
         self.assertEqual(len(refs), 3)

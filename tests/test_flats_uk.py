@@ -16,16 +16,17 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
-MAPPING = os.path.dirname(PKG)
-AC = os.environ.get("KNOX_ASSET_CREATOR") or os.path.join(os.path.dirname(MAPPING), "asset_creator")
-sys.path[:0] = [PKG, os.path.join(MAPPING, "Building_types", "src"),
-                os.path.join(MAPPING, "Building_types", "src", "regional")]
+sys.path.insert(0, PKG)
+import ukdirs  # noqa: E402 - where the UK chain is, in either layout
+AC = os.environ.get("KNOX_ASSET_CREATOR") or ukdirs.ASSETS or ""
+sys.path[:0] = [PKG, os.path.join(ukdirs.UK, "src"),
+                os.path.join(ukdirs.UK, "src", "regional")]
 from knoxbuild import regional_uk as R  # noqa: E402
 from knoxbuild import tbx as T  # noqa: E402
 from knoxbuild import buildtiles as BT  # noqa: E402
 import export_regional as X  # noqa: E402
 
-PALETTE = os.path.join(MAPPING, "Building_types", "palettes", "english.json")
+PALETTE = os.path.join(ukdirs.UK, "palettes", "english.json")
 SHEETS = os.path.join(AC, "Tile_creator", "build", "sheets")
 SHEET = R.FLATS_SHEET
 FLAT_STYLES = ("uk_flats_pw", "uk_flats_80s", "uk_flats_80s_red", "uk_flats_edwardian")
@@ -187,6 +188,7 @@ class Lay(unittest.TestCase):
 
 
 class Art(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_sheet(self):
         import numpy as np
         from PIL import Image
@@ -215,6 +217,7 @@ class Showcase(unittest.TestCase):
     def tearDown(self):
         sys.path.remove(os.path.join(AC, "showcase_map"))
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_flats_section(self):
         SH = self.SH
         plan = SH.plan()
@@ -227,6 +230,7 @@ class Showcase(unittest.TestCase):
         for (style, kind), show in SH.FLAT_SHOW.items():
             self.assertIn(kind, SH.FLATS[style])
 
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_new_semis(self):
         SH = self.SH
         semis = {e["style"] for e in SH.plan() if e["kind"] == "semi"}
@@ -235,6 +239,7 @@ class Showcase(unittest.TestCase):
 
 
 class References(unittest.TestCase):
+    @unittest.skipUnless(ukdirs.WORKSPACE, "reads the drawn sheets, photos or notes")
     def test_catalogue_periods(self):
         ref = os.path.join(AC, "reference", "housing_periods")
         cat = json.load(open(os.path.join(ref, "catalogue.json"), encoding="utf-8"))["photos"]

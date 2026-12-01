@@ -130,7 +130,6 @@ def preview() -> int:
     import json
     from PIL import Image
 
-    rdir = os.path.join(ROOT, "renders", SHEET)
     out = os.path.join(ROOT, "build", "preview", "bridge_parts")
     os.makedirs(out, exist_ok=True)
     tiles = {}
@@ -145,7 +144,7 @@ def preview() -> int:
     road = Image.fromarray(F.sheet_tile(os.path.join(ROOT, "Tile_creator", "build", "sheets", "ground",
                                                       "blends_street_uk_02.png"), 0))
     B, R = SHEET, "car_ramps_uk_01"
-    W_, X0, X1 = 4, 3, 6                                # ramp and deck x 3..6
+    X0, X1 = 3, 6                                # ramp and deck x 3..6
     DECK = range(2, 8)                                  # deck y 2..7 (level 1)
     RAMP_Y = {k: 28 - k for k in range(1, 21)}          # y 27 (k=1) .. 8 (k=20)
     nx, ny = 11, 31
